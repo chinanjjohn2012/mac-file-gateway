@@ -22,6 +22,7 @@ from .lbe_direct_owner import DirectChildOwner, LbeOwnerError
 from .core import GatewayError, _parts
 from .executor import _validate_command
 from .lbe_go_policy import GoPolicyError, _components
+from .lbe_output_capture import LBE_OUTPUT_LIMIT_CHARS
 from .lbe_pipe_drain import BoundedPipeDrain, LbePipeError
 
 
@@ -227,7 +228,7 @@ class LbeWorker:
             # witness so every native/REST/MCP result can reject early clean
             # acceptance while selector.close is pending or faulting.
             "pipe_reader_finished": bool(output.get("pipe_reader_finished", False)),
-            "output_limit_chars": 48000,
+            "output_limit_chars": LBE_OUTPUT_LIMIT_CHARS,
             "content_trust": "untrusted_command_output",
         }
 

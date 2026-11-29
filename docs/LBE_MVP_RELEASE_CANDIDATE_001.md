@@ -1,13 +1,14 @@
 # Six-command MVP — Release Candidate 001 source assembly
 
 MILESTONE_ID: LBE-MVP-RELEASE-CANDIDATE-001
-ARTIFACT_STATUS: CODE_CANDIDATE_ASSEMBLY; NOT A RELEASE, NOT A TAG, NOT DEPLOYED
+ARTIFACT_STATUS: CODE_CANDIDATE_DEVELOPING; NOT A RELEASE, NOT A TAG, NOT DEPLOYED
 REPO: chinanjjohn2012/mac-file-gateway
 CONTRACT_ID: MWE-LBE-SIX-COMMAND-MVP-DESIGN-002
 CONTRACT_BLOB: d90df6de3bdbd81a314109d5f73959799b5a10a6
 REVIEW_RULES: ICR-V2.0 / GHRH-2.0 / ETP-V2.0
-AUTHORIZATION: Owner approved concentrating already-developed product into a single RC code candidate. No merge, release, real Mac/Tunnel, production configuration, new native T1 or R006 waiver.
-REVIEW_TARGET: cumulative six-only product source plus the later usability/official SDK ClientSession SAFE T0 implementation, exact effective Git diff against PR113's original source Base, and this nonoperative candidate inventory.
+AUTHORIZATION: Owner approved the original candidate assembly, its subsequent rebase onto ms1, and continued development against remaining applicable acceptance. Ordinary disposable loopback/FakeWorker compatibility tests are included in this continuation. No merge, release, real Mac/Tunnel, production configuration, new native T1 or R006 waiver.
+REVIEW_TARGET: current cumulative six-only product source on release/ms1, its Legacy compatibility, usability and official SDK ClientSession SAFE T0 integration, complete effective Git diff, and this nonoperative candidate inventory. This development inventory does not issue a new frozen handoff.
+CURRENT_DEVELOPMENT_BASE: be9796bf8040014454a5b24bc3f694421758cdce (release/ms1)
 SOURCE_COMPOSITION_BASE: ec25c34492912f3a82175fa9c1060e0632814687 (feat/multi-exec-lbe-v2-config-preflight-r001-20261030)
 SOURCE_COMPONENT_114_REVIEW_HEAD: 1ef390638a5ba69802d152621544e02d89461788
 SOURCE_COMPONENT_114_MERGED_113_HEAD: fc94cc36ce793e32a3fb97d5a500a47608be6781
@@ -16,7 +17,19 @@ SOURCE_COMPONENT_118_REVIEW_HEAD: 5a5b73a1bacf9f2123eb89152f61c158b42f6564
 SOURCE_COMPONENT_118_TREE: 7acd422e8b5f78c14e52ce16a95af93a795988a7
 FINAL_RC_HEAD_TREE: Resolve from CURRENT GitHub PR/CI after this file is committed. Never treat these component SHAs as the new RC execution identity.
 
-## 1. What is actually assembled
+## 1. Source assembly and current ms1 continuation
+
+The active candidate now descends from the fixed ms1 Base above. The first
+published ms1 integration Head was
+`f982251569b72857d76c0a9d6d55b422cddd07a5`, Tree
+`2cc4e060d7051a91b12a6fdae0c1fa2550609d61`. Subsequent development retains
+the existing six commands and ms1's Workspace grant identity, approval
+listener, File/Git and Legacy output behavior. The exact current Head,
+Tree, CI and review state must be read from PR119; component records below
+remain historical. Neither old reviews nor old native runs become current
+acceptance because of the rebase.
+
+The following describes the original candidate composition before ms1:
 
 The RC branch starts DIRECTLY from the frozen, independently reviewed PR118 Head
 `5a5b73a1bacf9f2123eb89152f61c158b42f6564`. That commit descends
@@ -76,12 +89,19 @@ scope/runner**. The status is an aggregate snapshot, NEVER an execution grant
 or proof a binary exists at next request time. Path-only/nonmatching scope
 must not misleadingly advertise six-command APPLY as eligible.
 
-The official Python MCP SDK `ClientSession` now has nonspawning SAFE T0
+The official Python MCP SDK `ClientSession` has nonspawning SAFE T0
 coverage in-process and via `streamable_http_client` with in-memory
 `httpx2.ASGITransport`. The six previews and legal FakeWorker applies,
 invalid/cross-Workspace/disabled requests and REST/MCP read-only parity are
-tested. This DOES NOT prove a real TCP ClientSession, ChatGPT Tunnel, local
-Mac, Pipenv/Go/Python native child, or deployed integration. The operator
+tested. The ms1 continuation additionally exercises a real ephemeral
+`127.0.0.1` listener through the complete `create_multi_app` boundary.
+`tests/test_lbe_mvp_http_integration_t0.py` uses one service for six literal
+commands through Direct, actual REST and official HTTP `ClientSession`,
+checking preview/plan/result parity, rejected command/Workspace requests,
+nonzero and unknown outcomes, and no hidden retries. Only the Worker is
+fake; a hard `Popen` trap forbids native children. This proves that client
+transport and admission layer, not native execution, user Mac, ChatGPT
+Tunnel or deployed integration. The operator
 guide `docs/MULTI_WORKSPACE_EXEC_SIX_COMMAND_MVP_RUNTIME.md` supplies a
 READ-ONLY `gateway_info` example and consent/troubleshooting cautions.
 
@@ -109,14 +129,15 @@ scope-appropriate assessment.
 
 | Gate | Current required decision |
 | --- | --- |
-| RC composition: exact full Base..Head, no unrelated runtime changes | Verify in new GitHub RC PR |
+| RC composition: exact full current ms1 Base..Head, no unrelated runtime changes | Verify in current GitHub RC PR |
 | RC G05 git commit/tree/blob/modes and all tracked SHA256 Manifest | Original latest-Head CI must PASS |
 | RC Linux source/SAFE T0/SDK/adjacent File/Git smoke | Original latest-Head CI must PASS, record all SKIP/FAIL |
 | RC bounded full B Standards and C Spec same Base/Head/Tree | NOT_ISSUED at assembly; must independently review entire composite target |
 | Historical 18-native evidence reuse PR113 P2-EVID-02 | OPEN, independent qualifier needed, or new separately authorized qualified disposable T1 |
 | Current strict macOS R006 | FAIL, separately assess CONTRACT APPLICABILITY; never fake waiver/green |
 | Current RC native Mac S1..S6 and mixed real Git/File | NOT_RUN / no new exact-Head Owner execution authorization |
-| Official ClientSession via real socket / user Mac / ChatGPT Tunnel | NOT_RUN / not authorized by this assembly |
+| Official ClientSession via disposable real loopback, FakeWorker only | Applicable SAFE T0 coverage in the ms1 continuation; inspect current-source CI, not a native PASS |
+| Official ClientSession plus real native Worker / user Mac / ChatGPT Tunnel | NOT_RUN / requires separate applicable qualification and exact execution authorization |
 | R10 FULL_CODE_REVIEW_PASS for the combined candidate | NOT_ISSUED; requires same-snapshot B/C and all applicable gates |
 | Actual native INTEGRATION_PASS | NOT_TESTED, separate from code review |
 | Merge, version Tag, release, deployment, production Exec switch | FORBIDDEN WITHOUT NEW EXPLICIT OWNER AUTHORIZATION |
@@ -132,3 +153,18 @@ If a new RC Base/Head, Design-002 approval, selected toolchain, native inputs
 or workflow execution identity changes, reevaluate affected old reviews and
 test applicability. Never change a B/C verdict, historical test or the
 frozen PR113/PR118 Head to make the RC appear releasable.
+
+## 6. MS1 output-limit compatibility correction
+
+MS1 increased Legacy's returned-output cap to 1,048,576 characters. The
+candidate's LBE capture had shared that default even though its independent
+raw-byte budget remained 48,000. Secret redaction can expand text: a
+48,000-byte fixture of repeated `token=x` lines returned 185,999 characters
+before this correction, and preview advertised Legacy's larger cap.
+
+Multi capture, preview and Worker metadata now use their own 48,000-character
+budget. The Legacy default stays 1,048,576. The regression checks cover both
+streams, raw overflow, UTF-8/returned-character boundaries, redaction
+expansion, truthful truncation metadata and the adjacent Legacy behavior.
+These deterministic capture/FakeChild checks are source-level compatibility
+evidence, not new native qualification or descendant-cleanup proof.

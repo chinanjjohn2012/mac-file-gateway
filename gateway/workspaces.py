@@ -398,7 +398,7 @@ class WorkspaceService:
         before this route, REST or the official MCP adapter can launch it.
         """
         from .lbe_plan import prepare_lbe_work_plan
-        from .executor import _MAX_OUTPUT_CHARS
+        from .lbe_output_capture import LBE_OUTPUT_LIMIT_CHARS
 
         plan = prepare_lbe_work_plan(
             ctx, cwd=cwd, argv=argv, timeout_seconds=timeout_seconds)
@@ -421,7 +421,7 @@ class WorkspaceService:
             "stderr": "",
             "stdout_truncated": False,
             "stderr_truncated": False,
-            "output_limit_chars": _MAX_OUTPUT_CHARS,
+            "output_limit_chars": LBE_OUTPUT_LIMIT_CHARS,
             "content_trust": "untrusted_command_output",
             "status": "preview",
             "mode": "local_best_effort",

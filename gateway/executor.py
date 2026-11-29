@@ -132,14 +132,15 @@ def _drain(stream: Any, limit: int, result: dict[str, Any], key: str) -> None:
     result[key + "_truncated"] = truncated
 
 
-def _bounded_text(data: bytes) -> tuple[str, bool]:
+def _bounded_text(data: bytes, *,
+                  limit_chars: int = _MAX_OUTPUT_CHARS) -> tuple[str, bool]:
     text = data.decode("utf-8", errors="replace")
     lines, _ = _redact(text)
     redacted = "\n".join(lines)
-    if len(redacted) <= _MAX_OUTPUT_CHARS:
+    if len(redacted) <= limit_chars:
         return redacted, False
     marker = "\n[...output truncated...]"
-    keep = max(0, _MAX_OUTPUT_CHARS - len(marker))
+    keep = max(0, limit_chars - len(marker))
     return redacted[:keep] + marker, True
 
 

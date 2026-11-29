@@ -17,6 +17,9 @@ from typing import Any
 
 _STREAMS = frozenset({"stdout", "stderr"})
 _KEEP_PER_STREAM = 48_000
+# Independent of both the raw-byte buffer and Legacy Exec's larger limit:
+# replacing short credential lines can expand the returned character count.
+LBE_OUTPUT_LIMIT_CHARS = 48_000
 
 
 class LbeCaptureError(ValueError):
@@ -71,12 +74,14 @@ class BoundedCapture:
             truncated = dict(self._truncated)
             eof = dict(self._eof)
 
-        # Reuse the existing source-reviewed output redaction and char cap.
+        # Reuse the redactor with LBE's own returned-character budget.
         # Redaction happens on the combined retained bytes, not each chunk.
         from .executor import _bounded_text
 
-        stdout, out_char_trunc = _bounded_text(data["stdout"])
-        stderr, err_char_trunc = _bounded_text(data["stderr"])
+        stdout, out_char_trunc = _bounded_text(
+            data["stdout"], limit_chars=LBE_OUTPUT_LIMIT_CHARS)
+        stderr, err_char_trunc = _bounded_text(
+            data["stderr"], limit_chars=LBE_OUTPUT_LIMIT_CHARS)
         return {
             "stdout": stdout,
             "stderr": stderr,

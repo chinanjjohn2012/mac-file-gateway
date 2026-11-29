@@ -13,9 +13,10 @@ from collections.abc import Mapping
 
 REPO = "chinanjjohn2012/mac-file-gateway"
 RC_PR = 119
-RC_HEAD = "33c30b6c2710cac0f8533370c1ca42f31ef6747a"
-RC_TREE = "27e26c423e700cdbad0aeca27efcdf82594507c1"
-RC_BASE = "ec25c34492912f3a82175fa9c1060e0632814687"
+# Current candidate identity; historical designs retain their original pins.
+RC_HEAD = "f982251569b72857d76c0a9d6d55b422cddd07a5"
+RC_TREE = "2cc4e060d7051a91b12a6fdae0c1fa2550609d61"
+RC_BASE = "be9796bf8040014454a5b24bc3f694421758cdce"
 OWNER = "chinanjjohn2012"
 NATIVE_EXECUTION_ENABLED = False
 SOURCE_GRADE = "STATIC_METADATA_ONLY_NOT_EXTERNAL_BYTE_PROOF"

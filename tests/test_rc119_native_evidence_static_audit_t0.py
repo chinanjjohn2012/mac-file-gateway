@@ -144,6 +144,40 @@ def test_json_grades_source_unattested_and_no_release():
     assert AUDIT.PR119_TREE != x["source_tree"]
 
 
+def test_report_keeps_historical_ci_bound_to_the_old_checkout(tmp_path, monkeypatch):
+    native = _native_receipt()
+    native["tools"].update(go_path="/fixture/go", python_path="/fixture/python",
+                           pipenv_path="/fixture/pipenv")
+    receipts = {AUDIT.ARTIFACTS[0][0]: native, AUDIT.ARTIFACTS[1][0]: _mixed_receipt()}
+    monkeypatch.setattr(AUDIT, "load_original", lambda name, _member, _digest: (receipts[name], 1))
+    output = tmp_path / "audit.json"
+    AUDIT.main(output_path=output)
+    report = json.loads(output.read_text(encoding="utf-8"))
+
+    historical = report["historical_original_ci"]
+    for key, run, job in (("linux", 43838736072, 133201796713),
+                          ("macos_strict_r006", 43838736229, 133201797399)):
+        row = historical[key]
+        assert (row["run"], row["job"]) == (run, job)
+        assert row["checkout"] == "33c30b6c2710cac0f8533370c1ca42f31ef6747a"
+        assert row["tree"] == "27e26c423e700cdbad0aeca27efcdf82594507c1"
+    assert historical["macos_strict_r006"]["conclusion"] == "FAIL"
+    assert report["current_original_ci"] == {
+        "status": "NOT_EMBEDDED", "lookup": "READ_CURRENT_GITHUB_PR",
+    }
+    assert report["target"] == {
+        "repo": "chinanjjohn2012/mac-file-gateway", "pr": 119, "files": 279,
+        "base_sha": "be9796bf8040014454a5b24bc3f694421758cdce",
+        "head_sha": "f982251569b72857d76c0a9d6d55b422cddd07a5",
+        "tree_sha": "2cc4e060d7051a91b12a6fdae0c1fa2550609d61",
+    }
+    assert report["input_lock"]["template_blob"] == "ee0fe2f24bb4643730729819ee474d1449416748"
+    assert report["input_lock"]["historical_template_blob"] == "205122891870f753718c807975b6a09319e8a1b8"
+    assert report["contract"]["profileb_applicability_to_target"] == "NOT_ESTABLISHED"
+    assert report["historical_blocked_role_verdicts"]["pr119_reviewed_head"] == historical["linux"]["checkout"]
+    assert report["grades"]["actual_one_shot_owner_native_run_authorized"] is False
+
+
 def test_no_product_launcher_or_network_imported_into_audit():
     source=SOURCE.read_text()
     assert "import subprocess" not in source

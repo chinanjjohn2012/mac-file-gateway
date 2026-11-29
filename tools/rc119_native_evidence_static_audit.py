@@ -16,9 +16,11 @@ ROOT = Path(__file__).resolve().parent
 REPO = "chinanjjohn2012/mac-file-gateway"
 PR114_HEAD = "1ef390638a5ba69802d152621544e02d89461788"
 PR114_TREE = "fa51d2a7a881f8e4915badcfe0fb088f2fca0ee3"
-PR119_HEAD = "33c30b6c2710cac0f8533370c1ca42f31ef6747a"
-PR119_TREE = "27e26c423e700cdbad0aeca27efcdf82594507c1"
-PR119_BASE = "ec25c34492912f3a82175fa9c1060e0632814687"
+PR119_HEAD = "f982251569b72857d76c0a9d6d55b422cddd07a5"
+PR119_TREE = "2cc4e060d7051a91b12a6fdae0c1fa2550609d61"
+PR119_BASE = "be9796bf8040014454a5b24bc3f694421758cdce"
+PRE_REBASE_PR119_HEAD = "33c30b6c2710cac0f8533370c1ca42f31ef6747a"
+PRE_REBASE_PR119_TREE = "27e26c423e700cdbad0aeca27efcdf82594507c1"
 PROFILEB_PROPOSAL = "1df5ccf9dbf920ff243e04d0e57f45a82e1b2a13"
 PROFILEB_HEAD = "22bae3bf359ccc0678a6f691b1e8188a4872cee2"
 PRODUCT_CONTRACT = "d90df6de3bdbd81a314109d5f73959799b5a10a6"
@@ -172,10 +174,11 @@ def main(archive_dir: Path | None = None, output_path: Path | None = None) -> No
     output = {
         "kind": "RC119_PROFILEB_NATIVE_QUALIFICATION_PREPARATION_NONOPERATIVE",
         "authority": "A_DEVELOPER_STATIC_SAFE_T0_ONLY",
-        "target": {"repo":REPO,"pr":119,"base_sha":PR119_BASE,"head_sha":PR119_HEAD,"tree_sha":PR119_TREE,"files":173},
+        "target": {"repo":REPO,"pr":119,"base_sha":PR119_BASE,"head_sha":PR119_HEAD,"tree_sha":PR119_TREE,"files":279},
         "contract": {"product_blob":PRODUCT_CONTRACT,"retained_pr102_gateb_blob":PR102_GATEB,
                      "proposed_profileb_blob":PROFILEB_PROPOSAL,"profileb_pr_head":PROFILEB_HEAD,
-                     "profileb_status":"PROPOSED_NOT_EFFECTIVE", "owner_exact_risk_ratification":"DIRECT_OWNER_CHAT_ACCEPTED_A_RELAY_NOT_AUTHENTICATED_GITHUB",
+                     "profileb_status":"PROPOSED_NOT_EFFECTIVE", "profileb_applicability_to_target":"NOT_ESTABLISHED",
+                     "owner_exact_risk_ratification":"DIRECT_OWNER_CHAT_ACCEPTED_A_RELAY_NOT_AUTHENTICATED_GITHUB",
                      "owner_a_relay":"https://github.com/chinanjjohn2012/mac-file-gateway/pull/121#issuecomment-6954483933"},
         "original_artifacts": [
             {"artifact_id":z[3],"workflow_run":z[4],"job_id":z[5],"zip_name":z[0],
@@ -188,18 +191,28 @@ def main(archive_dir: Path | None = None, output_path: Path | None = None) -> No
             "pipenv": {"path":tool_observations["pipenv_path"],"sha256":tool_observations["pipenv_sha256"]},
             "historical_only":True, "current_rc119_attestation": "NOT_ATTESTED"
         },
-        "input_lock": {"parent_pr":120,"template_blob":"205122891870f753718c807975b6a09319e8a1b8",
+        "input_lock": {"parent_pr":120,"template_blob":"ee0fe2f24bb4643730729819ee474d1449416748",
+                       "historical_template_blob":"205122891870f753718c807975b6a09319e8a1b8",
                        "categories_total":len(INPUT_LOCK_CATEGORIES),
                        "categories":[{"id":i,"actual_current_rc_selected_bytes":"NOT_ATTESTED"} for i in INPUT_LOCK_CATEGORIES],
                        "owner_native_test_permission":"NOT_GRANTED","global_one_shot_controller":"NOT_IMPLEMENTED"},
-        "current_original_ci": {
-          "linux":{"run":43838736072,"job":133201796713,"checkout":PR119_HEAD,"tree":PR119_TREE,
+        "current_original_ci": {"status": "NOT_EMBEDDED", "lookup": "READ_CURRENT_GITHUB_PR"},
+        "historical_original_ci": {
+          "linux":{"run":43838736072,"job":133201796713,
+                   "checkout":PRE_REBASE_PR119_HEAD,"tree":PRE_REBASE_PR119_TREE,
                    "g05_blob_mode":"PASS 433","g05_manifest":"PASS 432","pytest":"4239 PASSED / 19 SKIPPED / 52 subtests", "third_party_provenance":"NOT_ATTESTED","integration":"NOT_TESTED"},
-          "macos_strict_r006":{"run":43838736229,"job":133201797399,"checkout":PR119_HEAD,
+          "macos_strict_r006":{"run":43838736229,"job":133201797399,
+                                "checkout":PRE_REBASE_PR119_HEAD,"tree":PRE_REBASE_PR119_TREE,
                                 "conclusion":"FAIL", "exception":"D4R006HostAllowlistDenied: ambient credential-bearing environment is present"}
         },
-        "blocked_role_verdicts":{"pr119_standards":"BLOCKED / INSUFFICIENT / FULL","pr119_spec":"BLOCKED / INSUFFICIENT / FULL",
-                                 "pr113_standards_p2_evid_02":"OPEN","pr120_standards":"BLOCKED / INSUFFICIENT / TARGETED"},
+        "historical_blocked_role_verdicts": {
+            "pr119_reviewed_head": PRE_REBASE_PR119_HEAD,
+            "pr119_reviewed_tree": PRE_REBASE_PR119_TREE,
+            "pr119_standards": "BLOCKED / INSUFFICIENT / FULL",
+            "pr119_spec": "BLOCKED / INSUFFICIENT / FULL",
+            "pr113_standards_p2_evid_02": "OPEN",
+            "pr120_standards": "BLOCKED / INSUFFICIENT / TARGETED",
+        },
         "grades":grade,
         "safe_t0_audit":{"historical_matrix_checked":18,"deliberate_negative_cases_rejected":negative_count,
                          "exec_or_network_test":"NOT_RUN","result":"PASS_ONLY_FOR_OFFLINE_RECEIPT_CONSISTENCY"},

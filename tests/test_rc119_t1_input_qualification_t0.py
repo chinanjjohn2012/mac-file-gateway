@@ -28,7 +28,8 @@ def sample_template() -> dict:
 
 
 def test_exact_22_unattested_categories_are_not_source_pass():
-    report = q.inspect_input_template(sample_template())
+    template = Path(__file__).resolve().parents[1] / "docs/LBE_RC119_T1_INPUT_LOCK_TEMPLATE_V1.json"
+    report = q.inspect_input_template(json.loads(template.read_text(encoding="utf-8")))
     assert report["valid_nonattested_template"] is True
     assert len(report["observed_categories"]) == 22
     assert report["selected_sources_attested"] is False

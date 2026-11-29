@@ -56,6 +56,8 @@ def test_exact_synthetic_two_phase_success_never_grants_native(tmp_path):
 @pytest.mark.parametrize("changes", [
     {"repo":"other/other"}, {"product_pr":113}, {"product_head":"9"*40},
     {"product_tree":"8"*40}, {"profile_blob":"a"*40},
+    {"product_head": "33c30b6c2710cac0f8533370c1ca42f31ef6747a"},
+    {"product_tree": "27e26c423e700cdbad0aeca27efcdf82594507c1"},
     {"actor":"unauthorized"}, {"event_name":"push"},
     {"run_attempt":2}, {"run_attempt":True}, {"run_id":0},
     {"control_head":"invalid"}, {"control_tree":"missing"},

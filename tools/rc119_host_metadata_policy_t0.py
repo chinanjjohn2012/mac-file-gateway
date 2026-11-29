@@ -2,15 +2,16 @@
 
 Only evaluate caller-supplied SYNTHETIC SAFE T0 categorical fixtures. This is
 NOT a host collector, not a run authorization and not a future N1-B admission.
-The precise design Blob has independent B/C TARGETED DESIGN reviews only.
+The fixed scope Blob was reviewed for the pre-rebase product. It is a
+historical design reference here, not approval for the current target.
 """
 from __future__ import annotations
 
 import json
 
 SCOPE_BLOB = "fed1cdae899d38fb300b860eb307c2d027ae8b39"
-PRODUCT_HEAD = "33c30b6c2710cac0f8533370c1ca42f31ef6747a"
-PRODUCT_TREE = "27e26c423e700cdbad0aeca27efcdf82594507c1"
+PRODUCT_HEAD = "f982251569b72857d76c0a9d6d55b422cddd07a5"
+PRODUCT_TREE = "2cc4e060d7051a91b12a6fdae0c1fa2550609d61"
 OWNER_HOST_RUN_AUTHORIZED = False
 N1B_QUALIFIED_PRE_FOREIGN = False
 NATIVE_T1_AUTHORIZED = False

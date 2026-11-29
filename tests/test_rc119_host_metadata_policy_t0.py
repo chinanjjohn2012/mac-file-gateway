@@ -31,6 +31,18 @@ def test_clean_synthetic_is_never_native_or_real_host_pass():
     assert len(m.render_categorical_receipt(result)) < m.MAX_OUTPUT_BYTES
 
 
+@pytest.mark.parametrize("field, value", [
+    ("product_head", "33c30b6c2710cac0f8533370c1ca42f31ef6747a"),
+    ("product_tree", "27e26c423e700cdbad0aeca27efcdf82594507c1"),
+])
+def test_pre_rebase_product_identity_is_rejected(field, value):
+    x = fixture()
+    x[field] = value
+    result = m.evaluate_synthetic_fixture(x)
+    assert result["reason_codes"] == ["IDENTITY_MISMATCH"]
+    assert result["native_execution_authorized"] is False
+
+
 @pytest.mark.parametrize('risk', sorted(m.CATEGORIES))
 def test_each_risk_denies_even_if_other_categories_say_clear(risk):
     x=fixture();x['categories'][risk]='RISK'

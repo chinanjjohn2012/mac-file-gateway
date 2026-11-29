@@ -1,6 +1,7 @@
 """Adversarial offline tests; never install/extract/import archived Go/Wheels."""
 import hashlib
 import io
+import json
 import stat
 import sys
 import zipfile
@@ -79,6 +80,14 @@ def test_invalid_zip_fails_closed(garbage):
 def test_test_oracle_refuses_unbounded_bytes():
     with pytest.raises(m.SourceBridgeDenied):
         m.audit_fixture_zip(b'a' * 2_000_001, {})
+
+
+def test_candidate_head_follows_input_lock_without_changing_pr101_provenance():
+    template = Path(__file__).resolve().parents[1] / "docs/LBE_RC119_T1_INPUT_LOCK_TEMPLATE_V1.json"
+    target_head = json.loads(template.read_text(encoding="utf-8"))["target_head"]
+    assert m.RC119_HEAD == target_head
+    assert m.PR101_HEAD == "ec25c34492912f3a82175fa9c1060e0632814687"
+    assert m.PR101_TREE == "3a127bf341a0363b9fa77a570d88436a6fd48696"
 
 
 def test_real_bundle_read_only_evidence_from_previous_source_only_job():

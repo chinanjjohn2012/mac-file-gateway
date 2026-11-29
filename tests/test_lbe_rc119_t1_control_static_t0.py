@@ -79,6 +79,30 @@ def test_template_is_pure_unattested_and_has_complete_required_categories(monkey
     assert NATIVE_EXECUTION_ENABLED is False
 
 
+def test_pre_ms1_input_lock_cannot_describe_current_candidate():
+    lock = _manifest()
+    lock.update(
+        target_head="33c30b6c2710cac0f8533370c1ca42f31ef6747a",
+        target_tree="27e26c423e700cdbad0aeca27efcdf82594507c1",
+    )
+    decision = inspect_input_lock(lock)
+    assert "wrong_target_identity" in decision["blocking_codes"]
+    assert decision["declaration_format_valid"] is False
+    assert decision["native_execution_authorized"] is False
+
+
+def test_pre_ms1_owner_event_cannot_match_current_candidate():
+    event = _event()
+    event.update(
+        head="33c30b6c2710cac0f8533370c1ca42f31ef6747a",
+        tree="27e26c423e700cdbad0aeca27efcdf82594507c1",
+    )
+    decision = inspect_event(event, _approval(event))
+    assert "target_drift" in decision["blocking_codes"]
+    assert decision["declaration_format_valid"] is False
+    assert decision["native_execution_authorized"] is False
+
+
 @pytest.mark.parametrize("mutation,reason", [
     (lambda l: l.update(target_head="f" * 40), "wrong_target_identity"),
     (lambda l: l.update(schema_version=2), "unsupported_lock_schema"),

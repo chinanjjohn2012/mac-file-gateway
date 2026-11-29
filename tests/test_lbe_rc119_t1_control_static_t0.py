@@ -65,6 +65,10 @@ def test_template_is_pure_unattested_and_has_complete_required_categories(monkey
     monkeypatch.setattr(subprocess, "Popen", lambda *_a, **_k:
                         pytest.fail("STATIC T0 MUST NEVER START NATIVE"))
     lock = _manifest()
+    assert (lock["target_head"], lock["target_tree"]) == (
+        "6b984e5a7ffb6dc80c96bb33841465503ad6b584",
+        "bcd0340ac4903012c8f6caa5026954342142e3c8",
+    )
     assert len(REQUIRED_INPUT_IDS) == 22
     assert len(lock["inputs"]) == len(REQUIRED_INPUT_IDS)
     assert {row["id"] for row in lock["inputs"]} == set(REQUIRED_INPUT_IDS)

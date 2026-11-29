@@ -166,12 +166,12 @@ def test_report_keeps_historical_ci_bound_to_the_old_checkout(tmp_path, monkeypa
         "status": "NOT_EMBEDDED", "lookup": "READ_CURRENT_GITHUB_PR",
     }
     assert report["target"] == {
-        "repo": "chinanjjohn2012/mac-file-gateway", "pr": 119, "files": 279,
+        "repo": "chinanjjohn2012/mac-file-gateway", "pr": 119, "files": 282,
         "base_sha": "be9796bf8040014454a5b24bc3f694421758cdce",
-        "head_sha": "f982251569b72857d76c0a9d6d55b422cddd07a5",
-        "tree_sha": "2cc4e060d7051a91b12a6fdae0c1fa2550609d61",
+        "head_sha": "6b984e5a7ffb6dc80c96bb33841465503ad6b584",
+        "tree_sha": "bcd0340ac4903012c8f6caa5026954342142e3c8",
     }
-    assert report["input_lock"]["template_blob"] == "ee0fe2f24bb4643730729819ee474d1449416748"
+    assert report["input_lock"]["template_blob"] == "4caf95dbaf096ca84c25d2658ca92d7f35fd9d66"
     assert report["input_lock"]["historical_template_blob"] == "205122891870f753718c807975b6a09319e8a1b8"
     assert report["contract"]["profileb_applicability_to_target"] == "NOT_ESTABLISHED"
     assert report["historical_blocked_role_verdicts"]["pr119_reviewed_head"] == historical["linux"]["checkout"]

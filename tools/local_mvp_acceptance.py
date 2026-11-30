@@ -288,7 +288,12 @@ def mixed_body(service, root, private, *, before_case, check_live, record, deadl
     record("mixed_overlap_before", first)
     require(not done.is_set() and first["running_direct_children"] == 1
             and first["reserved_slots"] == 1, "MIXED_NO_ORIGINAL_CHILD")
-    _git_file(service, root, "BEFORE\n", "DURING\n", "during", record, admit_operation)
+    def admit_overlap():
+        admit_operation()
+        live = service._lbe_owner.snapshot()
+        require(not done.is_set() and live["running_direct_children"] == 1
+                and live["reserved_slots"] == 1, "MIXED_NO_OVERLAP")
+    _git_file(service, root, "BEFORE\n", "DURING\n", "during", record, admit_overlap)
     last = service._lbe_owner.snapshot()
     record("mixed_overlap_after", last)
     require(not done.is_set() and last["running_direct_children"] == 1
@@ -399,17 +404,27 @@ class ReceiptWriter:
             result.append(json.loads(raw))
         return result
 
-    def verify_six(self):
+    def verify_six_prefix(self, count):
         rows = self.records()
-        six = [x["value"] for x in rows if x["kind"] == "six_result"]
-        expected = [(case, route) for case in CASES for route in ROUTES]
-        require(len(six) == len(expected), "INCOMPLETE_REPORT")
+        expected = [(case, route) for case in CASES for route in ROUTES][:count]
+        relevant = [x for x in rows if x["kind"] in {"six_result", "go_output", "six_error"}]
+        sequence = []
+        for case, route in expected:
+            sequence.append(("six_result", case.name, route))
+            if case.name == "S6":
+                sequence.append(("go_output", None, route))
+        require([(x["kind"], x["value"].get("case"), x["value"].get("route"))
+                 for x in relevant] == sequence, "SIX_RECEIPT_SEQUENCE")
+        six = [x["value"] for x in relevant if x["kind"] == "six_result"]
+        require(len(six) == count, "INCOMPLETE_REPORT")
         for value, (case, route) in zip(six, expected):
             require(value.get("case") == case.name and value.get("route") == route,
                     "SIX_MATRIX_MISMATCH")
             check_result(case, value["result"], value["owner"])
         builds = [x["value"] for x in rows if x["kind"] == "go_output"]
-        require([x.get("route") for x in builds] == list(ROUTES), "GO_OUTPUT_RECEIPTS_MISSING")
+        require([x.get("route") for x in builds] ==
+                [route for case, route in expected if case.name == "S6"],
+                "GO_OUTPUT_RECEIPTS_MISSING")
         for value in builds:
             require(value.get("after") and value["after"]["size"] > 0
                     and value["after"] != value["before"], "GO_OUTPUT_NOT_OBSERVED")
@@ -418,6 +433,9 @@ class ReceiptWriter:
         return hashlib.sha256(json.dumps(
             [x for x in rows if x["kind"] in {"six_result", "go_output"}],
             sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+    def verify_six(self):
+        return self.verify_six_prefix(18)
 
     def verify_mixed(self):
         rows = self.records()
@@ -528,6 +546,7 @@ class LocalEvent:
                     and time.monotonic() < min(self.deadline, self.overall_deadline),
                     "RUN_STOPPED_REVOKED_OR_EXPIRED")
             self.journal.records()
+            self.report.records()
         except BaseException:
             self.stopped = True
             raise
@@ -541,6 +560,10 @@ class LocalEvent:
             require(self.next_case < len(expected)
                     and expected[self.next_case] == (name, route), "WRONG_OR_REPEATED_CASE")
             budget(self.deadline)
+            if phase == "SIX":
+                self.report.verify_six_prefix(self.next_case)
+            else:
+                require(self.report.verify_six() == self.six_hash, "SIX_RECEIPT_CHANGED")
             self.next_case += 1
         except BaseException:
             self.stopped = True
@@ -578,8 +601,55 @@ class LocalEvent:
     def stop(self, status="BLOCKED"):
         # No cleanup, signals or rearm. Even if persistence fails, consumed
         # directory forbids a second event with this run_id.
+        require(self.phase != "COMPLETE", "EVENT_ALREADY_COMPLETE")
         self.stopped = True
         self.phase = "STOPPED"
         self.journal.record("event_stopped", {"status": status})
         if not self.report.finished:
             self.report.finish(status)
+
+
+def run_bodies(event, six_service, six_root, mixed_service_factory, mixed_root,
+               mixed_private, token):
+    """The single sequence behind the future entrypoint; NOT a launch grant.
+
+    Caller must first qualify and consume the actual approved event, select
+    the precise product and control checkouts, provision only the approved
+    new fixture roots, and supply the real selected-source witness. No CLI
+    reaches this function today. Test-only factories are not native evidence.
+    MIXED factory is never called until SIX is durably complete. Failure or
+    uncertain teardown must not trigger another service, child or retry.
+    """
+    try:
+        event.check_live()
+        try:
+            with loopback(six_service, token) as port:
+                asyncio.run(six_body(
+                    six_service, six_root, port, token,
+                    before_case=event.before_case, record=event.report.record,
+                    deadline=event.deadline))
+        finally:
+            # Graceful close only; may wait for actual leased operations.
+            # No forcibly terminating a child or recycling a live descriptor.
+            six_service.close()
+        event.enter_mixed()
+        event.check_live()
+        mixed_service = mixed_service_factory()
+        try:
+            mixed_body(mixed_service, mixed_root, mixed_private,
+                       before_case=event.before_case, check_live=event.check_live,
+                       record=event.report.record, deadline=event.deadline)
+        finally:
+            mixed_service.close()
+        event.finish()
+    except BaseException:
+        if event.phase != "COMPLETE":
+            # Mark the event stopped before attempting best-effort receipt
+            # preservation. A disk failure cannot make this event reusable.
+            event.stopped = True
+            try:
+                event.stop()
+            except BaseException:
+                # Retain partial records and original exception. No repair.
+                pass
+        raise

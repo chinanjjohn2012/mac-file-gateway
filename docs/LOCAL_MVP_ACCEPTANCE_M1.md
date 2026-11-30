@@ -36,7 +36,10 @@ bootstrap bound to the actual approved domain/input/control and one event.
 - Minimal local event storage candidate: exclusive consumed directory,
   persisted phase transition after readback of valid SIX receipts, deadline,
   revocation marker and no replay after a failure. This is not an
-  authenticated approval or qualified first-foreign bootstrap.
+  authenticated approval or qualified first-foreign bootstrap. Each next
+  SIX row requires complete persisted prior results; MIXED starts only
+  after the exact 18-row receipt set and SIX service teardown. The
+  run_bodies sequence preserves failure evidence and never retries.
 - Focused SAFE T0 real TCP with official client, FakeWorker and Popen veto,
   missing/wrong/duplicate bearer rejection before Exec dispatch, correct
   bearer but forbidden Workspace/command rejection, receipt and result

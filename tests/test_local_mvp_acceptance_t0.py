@@ -196,12 +196,10 @@ def test_event_requires_exact_identity_and_fresh_scope(tmp_path):
 
 def test_six_phase_cannot_advance_on_count_only_or_drift(tmp_path):
     one = event(tmp_path)
-    for case in local.CASES:
-        for route in local.ROUTES:
-            one.before_case("SIX", case.name, route)
-            one.report.record("six_result", {"case": "S1", "route": "Direct"})
+    one.before_case("SIX", "S1", "Direct")
+    one.report.record("six_result", {"case": "S1", "route": "Direct"})
     with pytest.raises((local.AcceptanceBlocked, KeyError)):
-        one.enter_mixed()
+        one.before_case("SIX", "S1", "REST")
     assert one.stopped and one.phase == "SIX"
     with pytest.raises(FileExistsError):
         event(tmp_path)
@@ -215,3 +213,65 @@ def test_go_artifact_hash_does_not_use_atime_and_rejects_link(tmp_path):
     alias.symlink_to(path)
     with pytest.raises(local.AcceptanceBlocked, match="UNSAFE_GO_OUTPUT"):
         local.artifact_identity(alias)
+
+
+def _synthetic_receipt(case, route):
+    from types import SimpleNamespace
+    plan = SimpleNamespace(workspace="a", cwd=case.cwd, requested_argv=case.argv,
+                           effective_argv=case.effective, runner=case.runner,
+                           runner_project=case.cwd, planned_go_output=None,
+                           planned_script_sha256=None, planned_pipfile_sha256=None)
+    owner = {"unavailable": False, "closing": False, "reserved_slots": 0,
+             "running_direct_children": 0}
+    return {"case": case.name, "route": route, "result": fake_result(plan), "owner": owner}
+
+
+def test_event_advances_only_after_exact_persisted_six_receipts(tmp_path):
+    one = event(tmp_path)
+    for case in local.CASES:
+        for route in local.ROUTES:
+            one.before_case("SIX", case.name, route)
+            one.report.record("six_result", _synthetic_receipt(case, route))
+            if case.name == "S6":
+                one.report.record("go_output", {"route": route, "before": None,
+                                                 "after": {"size": 1, "sha256": "T0"}})
+    one.enter_mixed()
+    assert one.phase == "MIXED"
+    assert one.journal.records()[-1]["value"]["six_receipt_sha256"] == one.six_hash
+    one.before_case("MIXED", "S1", "Direct")
+    with pytest.raises(local.AcceptanceBlocked):
+        one.finish()  # No MIXED evidence: not a completed event.
+    assert one.stopped
+    with pytest.raises(FileExistsError):
+        event(tmp_path)
+
+
+def test_missing_previous_receipt_stops_before_next_row(tmp_path):
+    one = event(tmp_path)
+    one.before_case("SIX", "S1", "Direct")
+    with pytest.raises(local.AcceptanceBlocked, match="SIX_RECEIPT_SEQUENCE"):
+        one.before_case("SIX", "S1", "REST")
+    assert one.stopped
+
+
+def test_orchestration_never_builds_mixed_when_six_fails(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+    one = event(tmp_path)
+    closed = []
+    service = SimpleNamespace(close=lambda: closed.append("SIX"))
+    @contextmanager
+    def listener(*args):
+        yield 12345
+    async def failed(*args, **kwargs):
+        kwargs["before_case"]("SIX", "S1", "Direct")
+        raise local.AcceptanceBlocked("T0_SIX_FAILURE")
+    monkeypatch.setattr(local, "loopback", listener)
+    monkeypatch.setattr(local, "six_body", failed)
+    def forbidden_mixed():
+        pytest.fail("MIXED may not start after SIX failure")
+    with pytest.raises(local.AcceptanceBlocked, match="T0_SIX_FAILURE"):
+        local.run_bodies(one, service, tmp_path, forbidden_mixed, tmp_path, tmp_path, "unused")
+    assert closed == ["SIX"]
+    assert one.phase == "STOPPED"
+    assert json.loads((one.report.directory / "summary.json").read_text())["status"] == "BLOCKED"

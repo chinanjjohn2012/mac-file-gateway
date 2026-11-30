@@ -88,6 +88,64 @@ one-run permission remain separate.
   bearer but forbidden Workspace/command rejection, receipt and result
   regressions, event replay/expiry/revocation and receipt mismatch checks.
 
+## Concentrated LOCAL-M1 preparation (nonoperative)
+
+User approval permits creation of a new private test resource root, fixed
+synthetic files, existing tool/dependency metadata and hash collection,
+candidate input inventory and ordinary T0. It does not grant downloads,
+installation, unverified tool execution, native execution or changes to
+the current Gateway. The actual user Mac is not a CI runner or an
+independently isolated execution domain.
+
+From the separately maintained control checkout, after inspecting the
+fixed preparation source and consenting to this exact operation, run
+the preparation-only entry with the approved parent directory and UID.
+For the current user-approved UID 501 and an owner-controlled HOME parent:
+
+```sh
+/usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="$HOME" LC_ALL=C \
+  /bin/bash --noprofile --norc tools/local_mvp_prepare.sh \
+  --confirm-preparation-only "$HOME" 501
+```
+
+This clean environment is for the OS-only **preparation** utility, not an
+override of the real product execution environment. It does not prove
+the future product parent is qualified. No Python/Pipenv/Go/Git tool,
+product import, package installer, network command or real test is invoked.
+The selected three alias/target/byte identities and Go VERSION-file claim
+are the fixed current user-reported candidates, rechecked rather than
+silently replaced. Pipenv's absolute shebang target is resolved and hashed
+without launching it. Installed-file inventories are restricted to the
+known Python/Pipenv/Go installation directories; links are listed, not
+followed recursively. Known global site distribution METADATA/RECORD
+files are candidates only; no HOME/cache/credential scan.
+
+The current exact PR119 product Tree has 442 regular tracked blobs:
+441 non-Manifest blobs and modes are identical to the control checkout
+at ba07211ef94887954682c2e2ab5bda7fb417059b. The product's exact
+Manifest (Git Blob 07a2bd6bcd80c303b23901ddcda9779fcb410ddd,
+SHA256 64455ca2d9bedfd42db4f47aa5ed0a4a63a5b3612fea6d3e4bad169617dc18cf)
+is retained as tools/local_mvp_product_source.sha256. The utility stages
+only that fixed list, refuses symlink paths, checks every source and
+staged byte digest, preserves logical Git executable modes and does not
+copy ignored files or Git metadata. The resulting product-source
+directory is a separate **byte-verified staged candidate**, not a
+Git checkout, not G05, and not proof of the actual clean control Head
+or future execution identity. Those remain required. No Git acquisition
+or execution is performed by this utility.
+
+A newly allocated mfg-local-m1.* root contains product-source, ten exact
+SIX/MIXED synthetic files, an empty events directory and private evidence.
+No Pipfile/lock or .venv is invented, no Git repository is initialized,
+and no runtime state is created. The generated inputs-candidate.tsv,
+file/hash inventories and reported digest are not an approved final input
+lock. Missing dependencies and not-attested actual site/cache/selected
+inputs, install provenance, first-foreign control and domain remain
+explicit gaps. A preparation refusal leaves any partial root untouched;
+do not automatically retry or clean it. Share only the reviewed summary,
+not unrelated local files or inventory contents. A successful result is
+PREPARATION_CANDIDATE_CREATED_NOT_QUALIFIED / NATIVE=NOT_RUN.
+
 ## Remaining actual M1 integration
 The body is not a runnable native harness yet. It does not establish
 authorization, actual source identity or selected execution inputs, actual

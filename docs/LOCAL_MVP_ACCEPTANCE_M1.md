@@ -27,19 +27,28 @@ bootstrap bound to the actual approved domain/input/control and one event.
   observed before and after (not executed), stop immediately on failure.
 - Separate MIXED body with real S1 overlap and local File/Git status/write;
   synthetic old UNKNOWN after original exit, no global Popen trap during
-  real Git. Fixed small synthetic source contents; no environment seeding.
-- Private exclusive report directory, per-observation raw JSON, summary.md
-  equivalent report.md, summary.json and SHA256SUMS. No resumption or
-  replacing receipts. Report cannot certify native/FULL/R10.
+  real Git. Includes scoped Git add for only the synthetic safe.txt.
+  Fixed small synthetic source contents; no environment seeding.
+- Private exclusive report directory, per-observation JSON (product-redacted
+  command results), report.md, summary.json and SHA256SUMS. No resumption or
+  replacing receipts. Validate the exact ordered six-by-three matrix and
+  MIXED receipts, not just counts. Report cannot certify native/FULL/R10.
+- Minimal local event storage candidate: exclusive consumed directory,
+  persisted phase transition after readback of valid SIX receipts, deadline,
+  revocation marker and no replay after a failure. This is not an
+  authenticated approval or qualified first-foreign bootstrap.
 - Focused SAFE T0 real TCP with official client, FakeWorker and Popen veto,
-  missing/wrong/duplicate bearer rejection before Exec dispatch, report
-  and result-contract regressions.
+  missing/wrong/duplicate bearer rejection before Exec dispatch, correct
+  bearer but forbidden Workspace/command rejection, receipt and result
+  regressions, event replay/expiry/revocation and receipt mismatch checks.
 
 ## Remaining actual M1 integration
 The body is not a runnable native harness yet. It does not establish
-authorization, source identity, selected execution inputs, actual
-first-foreign qualification, a durable once-only phase admission ledger,
-actual fixture provisioning or resource identity. Those are mandatory.
+authorization, actual source identity or selected execution inputs, actual
+first-foreign qualification, actual fixture provisioning or resource identity.
+The event storage implementation is present but is not an actual qualified
+one-run control until a reviewed, authorized bootstrap integrates and binds it
+to the real domain, input lock and approval. These are mandatory.
 Do not invoke body functions directly on a real service. The current fixture
 needs actual approved Pipfile/lock, existing trusted .venv, all selected
 inputs including actual Go defaults, and a private preexisting test domain.

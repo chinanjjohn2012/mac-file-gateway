@@ -75,9 +75,11 @@ def check_result(case, result, owner):
             and result[k] == v for k, v in expected.items()), "RESULT_NOT_COMPLETE_EXIT")
     require(all(type(result.get(k)) is str and len(result[k]) <= 48000
                 for k in ("stdout", "stderr")), "OUTPUT_CONTRACT")
-    require(owner.get("unavailable") is False and owner.get("closing") is False
-            and owner.get("reserved_slots") == 0
-            and owner.get("running_direct_children") == 0, "OWNER_NOT_IDLE")
+    require(type(owner) is dict and owner.get("unavailable") is False
+            and owner.get("closing") is False
+            and type(owner.get("reserved_slots")) is int and owner["reserved_slots"] == 0
+            and type(owner.get("running_direct_children")) is int
+            and owner["running_direct_children"] == 0, "OWNER_NOT_IDLE")
 
 def artifact_identity(path):
     """Observe an output; never execute it, remove it or follow a symlink."""
@@ -87,9 +89,16 @@ def artifact_identity(path):
         return None
     require(stat.S_ISREG(s.st_mode) and not path.is_symlink()
             and s.st_nlink == 1, "UNSAFE_GO_OUTPUT")
-    with path.open("rb") as f:
+    def identity(st):
+        # atime can change solely because we read the file.
+        return (st.st_dev, st.st_ino, st.st_mode, st.st_nlink, st.st_size,
+                st.st_mtime_ns, st.st_ctime_ns)
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as f:
+        require(identity(os.fstat(f.fileno())) == identity(s), "GO_OUTPUT_CHANGED_BEFORE_READ")
         digest = hashlib.file_digest(f, "sha256").hexdigest()
-    require(path.lstat() == s, "GO_OUTPUT_CHANGED_WHILE_READING")
+        require(identity(os.fstat(f.fileno())) == identity(s), "GO_OUTPUT_CHANGED_WHILE_READING")
+    require(identity(path.lstat()) == identity(s), "GO_OUTPUT_CHANGED_WHILE_READING")
     return {"sha256": digest, "size": s.st_size, "inode": s.st_ino,
             "mtime_ns": s.st_mtime_ns, "ctime_ns": s.st_ctime_ns}
 
@@ -205,25 +214,39 @@ async def six_body(service, root, port, token, *, before_case, record, deadline)
     require(count == 18, "SIX_INCOMPLETE")
     return count
 
-def _git_file(service, root, before, after, phase, record):
+def _check_git(result):
+    require(type(result) is dict and type(result.get("exit_code")) is int
+            and result["exit_code"] == 0 and result.get("execute_started") is True
+            and result.get("repository_checked") is True
+            and result.get("cleanup_status") == "complete", "MIXED_GIT_FAILED")
+
+def _git_file(service, root, before, after, phase, record, check_live):
     path = Path(root) / "py-direct" / "safe.txt"
+    check_live()
     git = service.invoke_git("a", "status", timeout_seconds=30, dry_run=False)
-    record("mixed_git", {"phase": phase, "result": git})
-    require(git.get("exit_code") == 0 and git.get("execute_started") is True
-            and git.get("repository_checked") is True
-            and git.get("cleanup_status") == "complete", "MIXED_GIT_FAILED")
+    record("mixed_git", {"phase": phase, "command": "status", "result": git})
+    _check_git(git)
+    check_live()
     original = service.invoke("a", "read_file", "py-direct/safe.txt")
     require(path.read_text() == before and original.get("file_sha256")
             == hashlib.sha256(before.encode()).hexdigest(), "MIXED_BEFORE_HASH")
+    check_live()
     service.invoke("a", "write_file", "py-direct/safe.txt", after,
                    original["file_sha256"], dry_run=False)
+    check_live()
     updated = service.invoke("a", "read_file", "py-direct/safe.txt")
     require(path.read_text() == after and updated.get("file_sha256")
             == hashlib.sha256(after.encode()).hexdigest(), "MIXED_AFTER_HASH")
     record("mixed_file", {"phase": phase, "before_sha256": original["file_sha256"],
                            "after_sha256": updated["file_sha256"]})
+    check_live()
+    added = service.invoke_git("a", "add", paths=["py-direct/safe.txt"],
+                               timeout_seconds=30, dry_run=False)
+    record("mixed_git", {"phase": phase, "command": "add",
+                         "paths": ["py-direct/safe.txt"], "result": added})
+    _check_git(added)
 
-def mixed_body(service, root, private, *, before_case, record, deadline):
+def mixed_body(service, root, private, *, before_case, check_live, record, deadline):
     """Separate prepared service: S1 really overlaps real local File/Git.
     
     Caller must have durably completed SIX and admitted MIXED. Fixture is
@@ -233,9 +256,14 @@ def mixed_body(service, root, private, *, before_case, record, deadline):
     from gateway.core import GatewayError
     from unittest.mock import patch
 
+    def admit_operation():
+        check_live()
+        require(time.monotonic() + 30 + RESERVE <= deadline, "MIXED_BUDGET_EXHAUSTED")
+
     budget(deadline)
-    before_case("MIXED", "S1", "Direct")
-    _git_file(service, root, "INITIAL\n", "BEFORE\n", "before", record)
+    require(not (Path(root) / "py-direct" / "native-started.marker").exists(),
+            "MIXED_STALE_START_MARKER")
+    _git_file(service, root, "INITIAL\n", "BEFORE\n", "before", record, admit_operation)
     done = threading.Event()
     box = {}
     def run_s1():
@@ -247,19 +275,20 @@ def mixed_body(service, root, private, *, before_case, record, deadline):
         finally:
             done.set()
     budget(deadline)
-    before_case("MIXED", "S1", "launch")
+    before_case("MIXED", "S1", "Direct")
     child = threading.Thread(target=run_s1, daemon=True, name="local-mvp-mixed-s1")
     child.start()
     marker = Path(root) / "py-direct" / "native-started.marker"
     started_by = min(time.monotonic() + 20, deadline)
     while not marker.is_file():
+        check_live()
         require(not done.is_set() and time.monotonic() < started_by, "MIXED_START_UNCERTAIN")
         time.sleep(.04)
     first = service._lbe_owner.snapshot()
     record("mixed_overlap_before", first)
     require(not done.is_set() and first["running_direct_children"] == 1
             and first["reserved_slots"] == 1, "MIXED_NO_ORIGINAL_CHILD")
-    _git_file(service, root, "BEFORE\n", "DURING\n", "during", record)
+    _git_file(service, root, "BEFORE\n", "DURING\n", "during", record, admit_operation)
     last = service._lbe_owner.snapshot()
     record("mixed_overlap_after", last)
     require(not done.is_set() and last["running_direct_children"] == 1
@@ -270,7 +299,9 @@ def mixed_body(service, root, private, *, before_case, record, deadline):
     require(not child.is_alive() and "error" not in box and "value" in box,
             "MIXED_RESULT_UNCERTAIN")
     check_result(CASES[0], box["value"], service._lbe_owner.snapshot())
-    _git_file(service, root, "DURING\n", "AFTER\n", "after", record)
+    check_live()
+    _git_file(service, root, "DURING\n", "AFTER\n", "after", record, admit_operation)
+    check_live()
     # Synthetic historical record only, after the actual original exit.
     st = Path(root).stat()
     store = service._exec_state
@@ -289,7 +320,7 @@ def mixed_body(service, root, private, *, before_case, record, deadline):
         else:
             raise AcceptanceBlocked("UNKNOWN_ALLOWED_EXEC")
     record("mixed_unknown_denial", {"code": "exec_quarantined"})
-    _git_file(service, root, "AFTER\n", "UNDER_UNKNOWN\n", "under-UNKNOWN", record)
+    _git_file(service, root, "AFTER\n", "UNDER_UNKNOWN\n", "under-UNKNOWN", record, admit_operation)
     require(store.durability_state == "quarantined" and old.read_bytes() == old_bytes,
             "UNKNOWN_RECORD_CHANGED")
     return 1
@@ -311,7 +342,7 @@ MIXED_FIXTURE = {
     "py-direct/test_native_overlap.py":
         "import time\nfrom pathlib import Path\ndef test_native_overlap():\n"
         "    Path(__file__).with_name('native-started.marker').write_text('STARTED')\n"
-        "    time.sleep(8)\n    assert 6 * 7 == 42\n",
+        "    time.sleep(15)\n    assert 6 * 7 == 42\n",
 }
 
 class ReceiptWriter:
@@ -332,6 +363,8 @@ class ReceiptWriter:
     def _write(self, name, raw):
         fd = os.open(self.directory / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "wb") as out:
+            require(stat.S_IMODE(os.fstat(out.fileno()).st_mode) == 0o600,
+                    "REPORT_FILE_NOT_PRIVATE")
             out.write(raw)
             out.flush()
             os.fsync(out.fileno())
@@ -349,13 +382,73 @@ class ReceiptWriter:
                                       ensure_ascii=True, sort_keys=True) + "\n").encode())
         self.kinds.append(kind)
 
+    def records(self):
+        """Read back the bytes, not just in-memory counts."""
+        require(not self.finished, "REPORT_ALREADY_FINALIZED")
+        require({p.name for p in self.directory.iterdir()} == {n for n, _ in self.files},
+                "REPORT_FILE_SET_CHANGED")
+        result = []
+        for name, expected in self.files:
+            path = self.directory / name
+            st = path.lstat()
+            require(stat.S_ISREG(st.st_mode) and st.st_nlink == 1
+                    and st.st_uid == os.geteuid()
+                    and stat.S_IMODE(st.st_mode) == 0o600, "UNSAFE_RECEIPT")
+            raw = path.read_bytes()
+            require(hashlib.sha256(raw).hexdigest() == expected, "RECEIPT_CHANGED")
+            result.append(json.loads(raw))
+        return result
+
+    def verify_six(self):
+        rows = self.records()
+        six = [x["value"] for x in rows if x["kind"] == "six_result"]
+        expected = [(case, route) for case in CASES for route in ROUTES]
+        require(len(six) == len(expected), "INCOMPLETE_REPORT")
+        for value, (case, route) in zip(six, expected):
+            require(value.get("case") == case.name and value.get("route") == route,
+                    "SIX_MATRIX_MISMATCH")
+            check_result(case, value["result"], value["owner"])
+        builds = [x["value"] for x in rows if x["kind"] == "go_output"]
+        require([x.get("route") for x in builds] == list(ROUTES), "GO_OUTPUT_RECEIPTS_MISSING")
+        for value in builds:
+            require(value.get("after") and value["after"]["size"] > 0
+                    and value["after"] != value["before"], "GO_OUTPUT_NOT_OBSERVED")
+        require(not any(x["kind"] == "six_error" for x in rows), "SIX_ERROR_RECORDED")
+        # Hash of the exact ordered SIX and output receipts; not a native verdict.
+        return hashlib.sha256(json.dumps(
+            [x for x in rows if x["kind"] in {"six_result", "go_output"}],
+            sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+    def verify_mixed(self):
+        rows = self.records()
+        def values(kind):
+            return [x["value"] for x in rows if x["kind"] == kind]
+        phases = ["before", "during", "after", "under-UNKNOWN"]
+        git = values("mixed_git")
+        require([(x.get("phase"), x.get("command")) for x in git] ==
+                [(p, c) for p in phases for c in ("status", "add")], "MIXED_GIT_INCOMPLETE")
+        for item in git:
+            _check_git(item["result"])
+            if item["command"] == "add":
+                require(item.get("paths") == ["py-direct/safe.txt"], "MIXED_ADD_PATH")
+        require([x.get("phase") for x in values("mixed_file")] == phases,
+                "MIXED_FILE_INCOMPLETE")
+        for kind in ("mixed_overlap_before", "mixed_overlap_after"):
+            overlap = values(kind)
+            require(len(overlap) == 1 and overlap[0].get("running_direct_children") == 1
+                    and overlap[0].get("reserved_slots") == 1, "MIXED_NO_OVERLAP")
+        child = values("mixed_child")
+        require(len(child) == 1 and child[0].get("error") is None, "MIXED_RESULT_UNCERTAIN")
+        check_result(CASES[0], child[0]["result"], child[0]["owner"])
+        require(values("mixed_unknown_denial") == [{"code": "exec_quarantined"}],
+                "MIXED_UNKNOWN_NOT_PROVED")
+
     def finish(self, status):
         require(not self.finished and status in {"OBSERVATIONS_COMPLETE", "BLOCKED", "FAIL"},
                 "INVALID_REPORT_STATUS")
         if status == "OBSERVATIONS_COMPLETE":
-            require(self.kinds.count("six_result") == 18
-                    and self.kinds.count("mixed_child") == 1
-                    and self.kinds.count("mixed_unknown_denial") == 1, "INCOMPLETE_REPORT")
+            self.verify_six()
+            self.verify_mixed()
         self.finished = True
         data = {"status": status, "product_head": PRODUCT_HEAD, "product_tree": PRODUCT_TREE,
                 "design_blob": DESIGN_BLOB, "six_result_count": self.kinds.count("six_result"),
@@ -367,3 +460,126 @@ class ReceiptWriter:
                                  + "\n".join(f"- {k}: {v}" for k, v in data.items()) + "\n").encode())
         self._write("SHA256SUMS", "".join(f"{digest}  {name}\n"
                                           for name, digest in self.files).encode())
+
+# This is the single-machine event storage required by LOCAL section 3.B.3.
+# It is not an Owner authentication mechanism or a runnable bootstrap. The
+# approved first-foreign bootstrap must verify the actual approval provenance,
+# host identity, checkouts and input lock BEFORE constructing this object.
+# All current uses are disposable SAFE T0 with synthetic identity records.
+class LocalEvent:
+    IDENTITY_KEYS = {"run_id", "attempt", "host_id", "uid", "product_head",
+                     "product_tree", "control_head", "control_tree", "design_blob",
+                     "input_lock_sha256"}
+
+    def __init__(self, control_root, approved, observed, *, expires_at, preflight_started):
+        require(type(approved) is dict and type(observed) is dict
+                and set(approved) == set(observed) == self.IDENTITY_KEYS
+                and approved == observed, "RUN_IDENTITY_MISMATCH")
+        require(type(approved["attempt"]) is int and approved["attempt"] == 1
+                and type(approved["uid"]) is int and approved["uid"] > 0
+                and type(approved["host_id"]) is str and bool(approved["host_id"]),
+                "INVALID_RUN_IDENTITY")
+        for key, length in (("run_id", 32), ("control_head", 40), ("control_tree", 40),
+                            ("input_lock_sha256", 64)):
+            value = approved[key]
+            require(type(value) is str and len(value) == length
+                    and all(c in "0123456789abcdef" for c in value), "INVALID_RUN_IDENTITY")
+        require(approved["product_head"] == PRODUCT_HEAD
+                and approved["product_tree"] == PRODUCT_TREE
+                and approved["design_blob"] == DESIGN_BLOB, "WRONG_CONTRACT")
+        now = time.monotonic()
+        require(type(expires_at) in (float, int) and time.time() < expires_at
+                and type(preflight_started) in (float, int)
+                and 0 <= now - preflight_started <= 900, "RUN_EXPIRED_OR_PREFLIGHT_BUDGET")
+        root = Path(control_root)
+        st = root.lstat()
+        require(root.is_absolute() and root.resolve(strict=True) == root
+                and stat.S_ISDIR(st.st_mode) and st.st_uid == os.geteuid()
+                and stat.S_IMODE(st.st_mode) == 0o700, "CONTROL_ROOT_NOT_PRIVATE")
+        self.directory = root / approved["run_id"]
+        # Atomic create; NEVER resume/reuse, even if a prior run crashed before
+        # writing consumed.json. Keep all partial evidence on disk.
+        self.directory.mkdir(mode=0o700, exist_ok=False)
+        self.expires_at = expires_at
+        self.overall_deadline = preflight_started + 4800
+        self.deadline = min(now + 2700, self.overall_deadline)
+        self.phase = "SIX"
+        self.stopped = False
+        self.six_hash = None
+        self.next_case = 0
+        self.binding = dict(approved)
+        self.journal = ReceiptWriter(self.directory / "journal")
+        self.journal.record("consumed", {"identity": self.binding, "expires_at": expires_at,
+                                         "phase": "SIX", "attempt": 1})
+        # Directory entry itself must be durable before subsequent execution.
+        for directory in (self.directory, root):
+            fd = os.open(directory, os.O_RDONLY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        self.report = ReceiptWriter(self.directory / "observations")
+
+    def check_live(self):
+        try:
+            require(not self.stopped and self.phase in {"SIX", "MIXED"}
+                    and not os.path.lexists(self.directory / "REVOKED")
+                    and time.time() < self.expires_at
+                    and time.monotonic() < min(self.deadline, self.overall_deadline),
+                    "RUN_STOPPED_REVOKED_OR_EXPIRED")
+            self.journal.records()
+        except BaseException:
+            self.stopped = True
+            raise
+
+    def before_case(self, phase, name, route):
+        self.check_live()
+        try:
+            require(phase == self.phase, "WRONG_PHASE")
+            expected = ([(c.name, r) for c in CASES for r in ROUTES]
+                        if phase == "SIX" else [("S1", "Direct")])
+            require(self.next_case < len(expected)
+                    and expected[self.next_case] == (name, route), "WRONG_OR_REPEATED_CASE")
+            budget(self.deadline)
+            self.next_case += 1
+        except BaseException:
+            self.stopped = True
+            raise
+
+    def enter_mixed(self):
+        self.check_live()
+        try:
+            require(self.phase == "SIX" and self.next_case == 18, "SIX_NOT_COMPLETE")
+            digest = self.report.verify_six()
+            self.journal.record("six_complete", {"six_receipt_sha256": digest, "phase": "MIXED"})
+            self.six_hash = digest
+            self.phase = "MIXED"
+            self.next_case = 0
+            self.deadline = min(time.monotonic() + 1200, self.overall_deadline)
+        except BaseException:
+            self.stopped = True
+            raise
+
+    def finish(self):
+        self.check_live()
+        try:
+            require(self.phase == "MIXED" and self.next_case == 1
+                    and self.report.verify_six() == self.six_hash, "INCOMPLETE_EVENT")
+            self.report.verify_mixed()
+            self.report.finish("OBSERVATIONS_COMPLETE")
+            self.journal.record("event_complete", {"phase": "COMPLETE",
+                                                    "six_receipt_sha256": self.six_hash})
+            self.phase = "COMPLETE"
+            self.stopped = True
+        except BaseException:
+            self.stopped = True
+            raise
+
+    def stop(self, status="BLOCKED"):
+        # No cleanup, signals or rearm. Even if persistence fails, consumed
+        # directory forbids a second event with this run_id.
+        self.stopped = True
+        self.phase = "STOPPED"
+        self.journal.record("event_stopped", {"status": status})
+        if not self.report.finished:
+            self.report.finish(status)

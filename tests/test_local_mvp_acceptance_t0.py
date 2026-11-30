@@ -65,6 +65,28 @@ def test_local_native_body_auth_on_real_tcp_t0(mvp, monkeypatch, tmp_path):
                     assert denied.status_code == 401
                     assert denied.json() == {"error": "unauthorized"}
             assert not dispatch and not reached
+        # Correct credentials do not waive the ordinary Workspace or exact-six gates.
+        async with httpx2.AsyncClient(base_url=f"http://127.0.0.1:{port}",
+                                      headers={"Authorization": "Bearer " + token},
+                                      trust_env=False, timeout=10) as http:
+            from mcp.client.session import ClientSession
+            from mcp.client.streamable_http import streamable_http_client
+            async with streamable_http_client(f"http://127.0.0.1:{port}/mcp",
+                                              http_client=http) as (reader, writer):
+                async with ClientSession(reader, writer) as sdk:
+                    await sdk.initialize()
+                    await sdk.list_tools()
+                    for invalid, status, code in (
+                        ({**valid, "workspace": "absent"}, 404, "workspace_not_found"),
+                        ({**valid, "cwd": "go-project",
+                          "argv": ["go", "test", "./another"]}, 403, "command_not_allowed"),
+                    ):
+                        denied = await http.post("/run", json=invalid)
+                        assert denied.status_code == status and denied.json()["error"] == code
+                        reply = await sdk.call_tool("run_command", invalid)
+                        assert reply.is_error and reply.structured_content == {"error": code}
+            assert not reached
+            dispatch.clear()
         assert await local.six_body(
             service, root, port, token,
             before_case=lambda *row: calls.append(row),
@@ -132,3 +154,64 @@ def test_failed_or_truncated_original_result_refused():
         local.check_result(case, good, {**owner, "reserved_slots": 1})
     with pytest.raises(local.AcceptanceBlocked):
         local.budget(time.monotonic() + 299)
+
+
+def event(tmp_path, **kw):
+    root = tmp_path / "events"
+    root.mkdir(mode=0o700, exist_ok=True)
+    grant = {"run_id": "a"*32, "attempt": 1, "host_id": "SYNTHETIC-T0",
+             "uid": 501, "product_head": local.PRODUCT_HEAD,
+             "product_tree": local.PRODUCT_TREE, "design_blob": local.DESIGN_BLOB,
+             "control_head": "b"*40, "control_tree": "c"*40, "input_lock_sha256": "d"*64}
+    return local.LocalEvent(root, grant, kw.pop("observed", grant),
+                            expires_at=kw.pop("expires_at", time.time()+4800),
+                            preflight_started=time.monotonic(), **kw)
+
+
+def test_event_consumed_before_case_and_never_resumes(tmp_path):
+    one = event(tmp_path)
+    assert one.journal.records()[0]["kind"] == "consumed"
+    with pytest.raises(FileExistsError):
+        event(tmp_path)
+    one.before_case("SIX", "S1", "Direct")
+    with pytest.raises(local.AcceptanceBlocked, match="WRONG_OR_REPEATED_CASE"):
+        one.before_case("SIX", "S1", "Direct")
+    with pytest.raises(local.AcceptanceBlocked):
+        one.before_case("SIX", "S1", "REST")
+    one.stop()
+    with pytest.raises(FileExistsError):
+        event(tmp_path)
+
+
+def test_event_requires_exact_identity_and_fresh_scope(tmp_path):
+    with pytest.raises(local.AcceptanceBlocked, match="RUN_IDENTITY_MISMATCH"):
+        event(tmp_path, observed={})
+    with pytest.raises(local.AcceptanceBlocked, match="RUN_EXPIRED"):
+        event(tmp_path, expires_at=time.time()-1)
+    one = event(tmp_path)
+    (one.directory / "REVOKED").touch()
+    with pytest.raises(local.AcceptanceBlocked, match="REVOKED"):
+        one.before_case("SIX", "S1", "Direct")
+
+
+def test_six_phase_cannot_advance_on_count_only_or_drift(tmp_path):
+    one = event(tmp_path)
+    for case in local.CASES:
+        for route in local.ROUTES:
+            one.before_case("SIX", case.name, route)
+            one.report.record("six_result", {"case": "S1", "route": "Direct"})
+    with pytest.raises((local.AcceptanceBlocked, KeyError)):
+        one.enter_mixed()
+    assert one.stopped and one.phase == "SIX"
+    with pytest.raises(FileExistsError):
+        event(tmp_path)
+
+
+def test_go_artifact_hash_does_not_use_atime_and_rejects_link(tmp_path):
+    path = tmp_path / "app"
+    path.write_bytes(b"synthetic executable output, never executed")
+    assert local.artifact_identity(path)["sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
+    alias = tmp_path / "alias"
+    alias.symlink_to(path)
+    with pytest.raises(local.AcceptanceBlocked, match="UNSAFE_GO_OUTPUT"):
+        local.artifact_identity(alias)

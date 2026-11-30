@@ -162,7 +162,10 @@ def event(tmp_path, **kw):
     grant = {"run_id": "a"*32, "attempt": 1, "host_id": "SYNTHETIC-T0",
              "uid": 501, "product_head": local.PRODUCT_HEAD,
              "product_tree": local.PRODUCT_TREE, "design_blob": local.DESIGN_BLOB,
+             "design_sha256": local.DESIGN_SHA256, "design_parent_blob": local.DESIGN_PARENT_BLOB,
+             "design_parent_sha256": local.DESIGN_PARENT_SHA256,
              "control_head": "b"*40, "control_tree": "c"*40, "input_lock_sha256": "d"*64}
+    grant.update(kw.pop("grant_overrides", {}))
     return local.LocalEvent(root, grant, kw.pop("observed", grant),
                             expires_at=kw.pop("expires_at", time.time()+4800),
                             preflight_started=time.monotonic(), **kw)
@@ -192,6 +195,33 @@ def test_event_requires_exact_identity_and_fresh_scope(tmp_path):
     (one.directory / "REVOKED").touch()
     with pytest.raises(local.AcceptanceBlocked, match="REVOKED"):
         one.before_case("SIX", "S1", "Direct")
+
+
+@pytest.mark.parametrize("changes,reason", [
+    ({"design_blob": local.DESIGN_PARENT_BLOB}, "WRONG_CONTRACT"),
+    ({"design_sha256": "0"*64}, "WRONG_CONTRACT"),
+    ({"design_parent_blob": "0"*40}, "WRONG_CONTRACT"),
+    ({"design_parent_sha256": "0"*64}, "WRONG_CONTRACT"),
+    ({"uid": 0}, "INVALID_RUN_IDENTITY"),
+    ({"uid": -1}, "INVALID_RUN_IDENTITY"),
+])
+def test_event_rejects_wrong_composite_or_root_claim_before_consume(tmp_path, changes, reason):
+    with pytest.raises(local.AcceptanceBlocked, match=reason):
+        event(tmp_path, grant_overrides=changes)
+    assert list((tmp_path / "events").iterdir()) == []
+
+
+def test_event_receipts_bind_both_exact_designs(tmp_path):
+    one = event(tmp_path)
+    binding = one.journal.records()[0]["value"]["identity"]
+    one.stop()
+    summary = json.loads((one.report.directory / "summary.json").read_text())
+    expected = {"design_blob": local.DESIGN_BLOB,
+                "design_sha256": local.DESIGN_SHA256,
+                "design_parent_blob": local.DESIGN_PARENT_BLOB,
+                "design_parent_sha256": local.DESIGN_PARENT_SHA256}
+    for key, value in expected.items():
+        assert binding[key] == summary[key] == value
 
 
 def test_six_phase_cannot_advance_on_count_only_or_drift(tmp_path):

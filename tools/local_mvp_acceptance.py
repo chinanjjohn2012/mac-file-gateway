@@ -1,4 +1,4 @@
-"""LOCAL rev1.1 acceptance *body* candidate, not a native entrypoint.
+"""LOCAL rev1.2 acceptance *body* candidate, not a native entrypoint.
 
 No CLI, product imports, host probes, installation or permission grant on
 import. A separately reviewed first-foreign controller must supply the actual
@@ -22,7 +22,11 @@ from typing import NamedTuple
 
 PRODUCT_HEAD = "6b984e5a7ffb6dc80c96bb33841465503ad6b584"
 PRODUCT_TREE = "bcd0340ac4903012c8f6caa5026954342142e3c8"
-DESIGN_BLOB = "3aabbb1488c8d2aa5d0e7d2e19b579d63388dfd0"
+# Rev1.2 is a scoped amendment; both immutable design identities are required.
+DESIGN_BLOB = "5c405c77e49d96ca778dcebea1831e1a2eda9011"
+DESIGN_SHA256 = "91e7c782dcce65ad1db7c4af7758338da6f18ce4af450263b83fb2d530de7d90"
+DESIGN_PARENT_BLOB = "3aabbb1488c8d2aa5d0e7d2e19b579d63388dfd0"
+DESIGN_PARENT_SHA256 = "513b2d23614f2474eae902a3cf2f08497baeb944eafaa3d230f7c4086ac69c85"
 TIMEOUT = 120
 RESERVE = 180
 ROUTES = ("Direct", "REST", "MCP")
@@ -469,7 +473,9 @@ class ReceiptWriter:
             self.verify_mixed()
         self.finished = True
         data = {"status": status, "product_head": PRODUCT_HEAD, "product_tree": PRODUCT_TREE,
-                "design_blob": DESIGN_BLOB, "six_result_count": self.kinds.count("six_result"),
+                "design_blob": DESIGN_BLOB, "design_sha256": DESIGN_SHA256,
+                "design_parent_blob": DESIGN_PARENT_BLOB, "design_parent_sha256": DESIGN_PARENT_SHA256,
+                "six_result_count": self.kinds.count("six_result"),
                 "native_acceptance": "NOT_ASSESSED", "integration": "NOT_TESTED",
                 "r10": "BLOCKED", "execution_identity": "REQUIRES_QUALIFIED_CONTROLLER",
                 "dynamic_execution": "NOT_EXHAUSTIVELY_ATTESTED"}
@@ -487,6 +493,7 @@ class ReceiptWriter:
 class LocalEvent:
     IDENTITY_KEYS = {"run_id", "attempt", "host_id", "uid", "product_head",
                      "product_tree", "control_head", "control_tree", "design_blob",
+                     "design_sha256", "design_parent_blob", "design_parent_sha256",
                      "input_lock_sha256"}
 
     def __init__(self, control_root, approved, observed, *, expires_at, preflight_started):
@@ -504,7 +511,10 @@ class LocalEvent:
                     and all(c in "0123456789abcdef" for c in value), "INVALID_RUN_IDENTITY")
         require(approved["product_head"] == PRODUCT_HEAD
                 and approved["product_tree"] == PRODUCT_TREE
-                and approved["design_blob"] == DESIGN_BLOB, "WRONG_CONTRACT")
+                and approved["design_blob"] == DESIGN_BLOB
+                and approved["design_sha256"] == DESIGN_SHA256
+                and approved["design_parent_blob"] == DESIGN_PARENT_BLOB
+                and approved["design_parent_sha256"] == DESIGN_PARENT_SHA256, "WRONG_CONTRACT")
         now = time.monotonic()
         require(type(expires_at) in (float, int) and time.time() < expires_at
                 and type(preflight_started) in (float, int)

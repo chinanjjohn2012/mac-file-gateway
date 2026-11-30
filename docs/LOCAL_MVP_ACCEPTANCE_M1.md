@@ -146,6 +146,85 @@ do not automatically retry or clean it. Share only the reviewed summary,
 not unrelated local files or inventory contents. A successful result is
 PREPARATION_CANDIDATE_CREATED_NOT_QUALIFIED / NATIVE=NOT_RUN.
 
+## CPython 3.14 dependency preparation (candidate; no installer admission)
+
+Owner approved preparing the dependency acquisition/verification, offline
+installation and initialization tools for the existing private test root.
+Actual installation and initialization require qualified preparation
+execution first; native acceptance is a separate grant. No global Python,
+real Gateway, daily project or product-source modifications.
+
+The existing product macOS CPython 3.13 wheel lock (Git Blob
+f6310fef4596ce20bfa8da35ae8d4883e6b714b5) supplies 36 exact distribution
+versions. Preserve 33 wheel identities (including the cp311-abi3
+cryptography wheel), and replace only these three platform-specific files
+with the corresponding non-free-threaded cp314 macOS 11+ ARM64 wheels.
+Public PyPI release file details checked 2026-12-01:
+
+- https://pypi.org/project/cffi/2.1.1/#files — cffi-2.1.1-cp314-cp314-macosx_11_0_arm64.whl, SHA256 661c298b4821edebead0c91edd2b00374d67ad7c5a1f7a91d4442633b79d6a72.
+- https://pypi.org/project/pydantic-core/2.50.1/#files — pydantic_core-2.50.1-cp314-cp314-macosx_11_0_arm64.whl, SHA256 4df197990c15b5a37c5a277d131d9f2c67de6133f2e5dafd80d9bba4b99f46f9. Published without PyPI provenance; digest is not publisher attestation.
+- https://pypi.org/project/rpds-py/2026.9.1/#files — rpds_py-2026.9.1-cp314-cp314-macosx_11_0_arm64.whl, SHA256 3f0e9ac28fc067d4d34b88ae43c48e9489455c97fee9633d851f7eeed5a05d35.
+- https://pypi.org/project/pip/26.3/#files — separate pip-26.3-py3-none-any.whl bootstrap, SHA256 f3b60b20ffaadd4415ed7957212a38ac63fa4c5fa375bd0f4a797777940fad13.
+
+Candidate lock tools/local_mvp_wheels_cp314_arm64.sha256 is 37 entries,
+Git Blob 136498c90206240d47623c2d71d438d080402819, SHA256
+dc69c1a55949deb977175db56c7d1758c9d6d5b69167d79ac7a510cddd09364a.
+Python 3.14 tag compatibility is not actual resolver/installation/import
+closure. The exact full closure must still be checked with the actual
+approved interpreter and wheel metadata; no fallback or version upgrades.
+
+The OS-only tools/local_mvp_wheels.sh has --download-only and --verify-only
+entries, no installer entry. It binds the exact uploaded initial
+inputs-candidate.tsv SHA256 and actual UID 501/private root, the wheel
+lock, and a clean preparation environment. With specific consent for
+source synchronization and this exact network acquisition, the user may
+run the pinned script from the control checkout:
+
+```sh
+/usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="$HOME" LC_ALL=C \
+  /bin/bash --noprofile --norc tools/local_mvp_wheels.sh \
+  --download-only "$APPROVED_TEST_ROOT"
+```
+
+Replace APPROVED_TEST_ROOT with the existing approved preparation root
+before invocation (not a new directory). No automatic invocation. The
+script requests only exact PyPI release JSON, selects the fixed filename
+and SHA256, requires non-yanked wheel metadata, accepts only an exact
+files.pythonhosted.org content-addressed path and requires HTTPS 200
+without redirect/proxy/retry. It creates fresh private wheelhouse and
+wheel-acquisition directories, preserves release JSON and source index,
+checks byte hashes and exact wheel set, and retains partial output on
+failure. No downloads from Git or other domains in this entry. Bounded
+15-minute acquisition candidate, 60-second maximum per request. The
+system curl/plutil acquisition has synthetic T0 coverage, not actual
+Mac acquisition evidence. The user may later use --verify-only without
+network; it verifies archive bytes, not source metadata provenance.
+WHEELHOUSE_BYTES_VERIFIED_NOT_QUALIFIED is not install/native permission.
+
+tools/local_mvp_dependency_plan.py is deliberately nonoperative. It
+describes exact local-only candidate file writes, venv --without-pip
+--copies, no-site copied-prefix verification, pip-from-pinned-wheel
+offline hash-required resolver/installer with explicit private prefix,
+no compilation or online fallback, and later installed-file/startup
+qualification before enabling site. Use a copied Python executable
+outside every Workspace for the ordinary product-selected Python;
+the product resolves symlinks, so a bare venv symlink is not sufficient.
+The Pipenv fixture gets a separate real project-local copied venv and
+file:// index, exact pytest closure candidate and a genuine lock-generation
+step; it does not invent Pipfile.lock. Actual resolver/lock compatibility
+and installed RECORD/site/.pth/seed verification are still pending.
+The plan includes separately qualified local-only product clone/checkout
+and MIXED synthetic Git init/add, using a private empty template/hooks
+and isolated preparation Git config. Actual MIXED product Git uses its
+real HOME/config selection; the preparation env cannot qualify it.
+The plan has no apply or subprocess executor and cannot grant authority.
+Before executing any step, a reviewed first-foreign preparation controller
+must verify actual base interpreter/tool/stdlib/loader/inputs, complete
+wheel bytes, fresh owned targets, bound approval, resource/budget and
+stop conditions. No actual foreign code executed on the user Mac under
+this candidate, no new installation and no native run. Do not execute
+the command arrays manually to bypass qualification.
+
 ## Remaining actual M1 integration
 The body is not a runnable native harness yet. It does not establish
 authorization, actual source identity or selected execution inputs, actual

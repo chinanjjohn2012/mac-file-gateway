@@ -317,6 +317,34 @@ PRIVATE_INITIALIZATION_COMPLETE_NOT_NATIVE_QUALIFIED. Native authority,
 actual L04-A runtime inputs/Go defaults and independent current product
 acceptance remain separate. No formal native handoff yet.
 
+## Selected-input candidate collection (data only)
+
+Use the fixed control checkout and existing private test root. The user may
+run the OS Perl collector with a clean environment, after synchronizing and
+verifying the reviewed source bytes:
+
+```sh
+/usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="$HOME" LC_ALL=C \
+  /usr/bin/perl tools/local_mvp_selected_evidence.pl \
+  --collect-selected-candidate "$PRIVATE_ROOT"
+```
+
+This reads the existing candidate inventories, selected Homebrew installation
+receipts, known external site and startup-hook paths, and candidate Apple
+developer Git paths; records static arm64 Mach-O load names and explicitly
+unresolved selections. The trusted OS probes are sw_vers, xcode-select -p,
+and ioreg (only the platform identity digest is retained). No candidate
+Python, Pipenv, Go or Git executable is invoked. No installation, download,
+native launch, or approval generation. All outputs are exclusive private
+files under evidence/selected-candidate; the original candidate and wheel
+artifacts are unchanged. Review the output privately before sharing.
+The output is SELECTED_INPUT_CANDIDATE_NOT_QUALIFIED even with zero recorded
+gaps: this is not an exhaustive dynamic import/loader trace, and it does
+not produce the operative selected lock or exact owner grant. Any missing
+or ambiguous selected source must be resolved before independent
+qualification and actual installation. Do not copy candidate files into
+operative positions merely because collection succeeds.
+
 ## Remaining actual M1 integration
 The body is not a runnable native harness yet. It does not establish
 authorization, actual source identity or selected execution inputs, actual

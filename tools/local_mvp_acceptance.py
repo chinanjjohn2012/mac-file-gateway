@@ -653,3 +653,188 @@ def run_bodies(event, six_service, six_root, mixed_service_factory, mixed_root,
                 # Retain partial records and original exception. No repair.
                 pass
         raise
+
+
+# Fresh ordinary product service assembly. Only a separately qualified
+# first-foreign bootstrap may call this in a real local acceptance event.
+# No auto-install, Git init, state repair, or public authorization entrypoint.
+class FixturePaths(NamedTuple):
+    boundary: Path
+    workspace: Path
+    private: Path
+    runtime: Path
+
+def _owned_directory(path, *, private=False):
+    path = Path(path)
+    require(path.is_absolute() and path.resolve(strict=True) == path,
+            "FIXTURE_PATH_NOT_CANONICAL")
+    st = path.lstat()
+    require(stat.S_ISDIR(st.st_mode) and st.st_uid == os.geteuid()
+            and not st.st_mode & 0o022, "FIXTURE_DIRECTORY_NOT_OWNED")
+    if private:
+        require(stat.S_IMODE(st.st_mode) == 0o700, "FIXTURE_NOT_PRIVATE")
+    return path
+
+def _exclusive_bytes(path, content):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "wb") as out:
+        out.write(content)
+        out.flush()
+        os.fsync(out.fileno())
+
+def _phase_paths(test_root, phase):
+    require(phase in {"SIX", "MIXED"}, "WRONG_FIXTURE_PHASE")
+    root = _owned_directory(test_root, private=True)
+    b = root / phase.lower()
+    return FixturePaths(b, b / "workspace", b / "private", b / "runtime")
+
+def prepare_fixture_sources(test_root, phase):
+    """Only fixed synthetic sources, in a NEW separately approved test root.
+
+    No execution, environment seeding, or repair. Pipfile/lock, existing
+    trusted .venv and local Git repository are separate qualified inputs.
+    """
+    paths = _phase_paths(test_root, phase)
+    paths.boundary.mkdir(mode=0o700, exist_ok=False)
+    paths.workspace.mkdir(mode=0o700, exist_ok=False)
+    fixtures = SIX_FIXTURE if phase == "SIX" else MIXED_FIXTURE
+    for relative, content in fixtures.items():
+        target = paths.workspace / relative
+        target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        _exclusive_bytes(target, content.encode("utf-8"))
+    if phase == "SIX":
+        (paths.workspace / "go-project/bin").mkdir(mode=0o700, exist_ok=False)
+    return paths
+
+def _check_fixture_sources(paths, phase):
+    """Check exact synthetic source set; no symlink or shadow project source.
+
+    The actual contents/selection inside .venv and .git must additionally
+    be established by the separate selected-input qualification.
+    """
+    _owned_directory(paths.boundary, private=True)
+    _owned_directory(paths.workspace, private=True)
+    expected = SIX_FIXTURE if phase == "SIX" else MIXED_FIXTURE
+    opaque = {"py-pipenv/.venv"} if phase == "SIX" else {".git"}
+    extra = {"py-pipenv/Pipfile", "py-pipenv/Pipfile.lock"} if phase == "SIX" else set()
+    allowed_dirs = {str(p) for name in (*expected, *opaque, *extra)
+                    for p in Path(name).parents if str(p) != "."}
+    allowed_dirs |= opaque
+    if phase == "SIX":
+        allowed_dirs.add("go-project/bin")
+    actual = set()
+    actual_dirs = set()
+    def walk(directory):
+        for item in directory.iterdir():
+            rel = item.relative_to(paths.workspace).as_posix()
+            st = item.lstat()
+            require(st.st_uid == os.geteuid() and not st.st_mode & 0o022,
+                    "FIXTURE_INPUT_NOT_OWNED")
+            if stat.S_ISDIR(st.st_mode):
+                require(rel in allowed_dirs, "UNEXPECTED_FIXTURE_DIRECTORY")
+                actual_dirs.add(rel)
+                if rel not in opaque:
+                    walk(item)
+                else:
+                    _owned_directory(item)
+            else:
+                require(stat.S_ISREG(st.st_mode) and st.st_nlink == 1
+                        and rel in set(expected) | extra, "UNEXPECTED_FIXTURE_SOURCE")
+                actual.add(rel)
+                if rel in expected:
+                    require(item.read_bytes() == expected[rel].encode("utf-8"),
+                            "FIXTURE_SOURCE_CHANGED")
+    walk(paths.workspace)
+    require(actual == set(expected) | extra and actual_dirs == allowed_dirs,
+            "FIXTURE_INPUT_MISSING")
+    if phase == "SIX":
+        _owned_directory(paths.workspace / "py-pipenv/.venv/bin")
+        require((paths.workspace / "py-pipenv/.venv/bin/python").is_file(),
+                "VENV_INTERPRETER_MISSING")
+
+def open_fixture_service(event, test_root, phase, selected_tools, *, verify_inputs):
+    """Real WorkspaceService factory for a previously qualified phase.
+
+    Not an authority check on its own. The reviewed bootstrap must verify
+    actual approval, executable sources, inputs and domain before first
+    foreign execution. verify_inputs is its live input recheck, not a
+    self-reported grant. SAFE T0 supplies an inert oracle instead.
+    """
+    event.check_live()
+    require(event.phase == phase and event.next_case == 0, "WRONG_SERVICE_PHASE")
+    paths = _phase_paths(test_root, phase)
+    require(not os.path.lexists(paths.private) and not os.path.lexists(paths.runtime),
+            "FIXTURE_STATE_ALREADY_EXISTS")
+    require(type(selected_tools) is dict and set(selected_tools) == {"python", "pipenv", "go"}
+            and all(type(p) is str and Path(p).is_absolute()
+                    for p in selected_tools.values()), "TOOL_SELECTION_INVALID")
+    _check_fixture_sources(paths, phase)
+    verify_inputs(paths, selected_tools, phase)
+    event.check_live()
+    paths.private.mkdir(mode=0o700, exist_ok=False)
+    paths.runtime.mkdir(mode=0o700, exist_ok=False)
+    _exclusive_bytes(paths.private / "mvp-exec-tools.json",
+                     json.dumps({"executables": selected_tools}, sort_keys=True).encode())
+    from gateway.lbe_mvp_first_setup import initialize_fresh_v2_exec_state
+    from gateway.workspaces import ActiveRuntimeInventory, WorkspaceService
+    from gateway.workspaces_config import parse_workspace_config
+
+    event.check_live()
+    initialize_fresh_v2_exec_state(
+        paths.private, operator_confirmed_first_install=True,
+        operator_confirmed_gateway_stopped=True)
+    workspace = {"root": str(paths.workspace), "exec": {
+        "enabled": True, "paths": ["py-direct", "py-pipenv", "go-project"]
+        if phase == "SIX" else ["py-direct"],
+        "runners": ["py-pipenv=pipenv"] if phase == "SIX" else []}}
+    server = {"port": 8765, "transport": "http", "exec": {"enabled": True}}
+    if phase == "MIXED":
+        server["git"] = {"enabled": True}
+        workspace["git"] = {"allowed_commands": ["status", "add"]}
+        workspace["write"] = {"enabled": True, "paths": ["py-direct"]}
+    config = parse_workspace_config({"schema_version": 2, "server": server,
+                                     "workspaces": {"a": workspace}})
+    event.check_live()
+    service = WorkspaceService(config, config_dir=paths.private,
+                               inventory=ActiveRuntimeInventory(paths=(paths.runtime,)))
+    try:
+        policy = service.info()["exec_policy"]
+        require(policy.get("available") is True and policy.get("apply_configured") is True
+                and policy.get("tool_selection_ready") is True
+                and policy.get("quarantined") is False, "SERVICE_ADMISSION_NOT_READY")
+        event.check_live()
+        return service
+    except BaseException:
+        service.close()
+        raise
+
+def run_prepared_event(event, test_root, selected_tools, *, verify_inputs):
+    """Connect both separately prepared roots to the existing one-event body.
+
+    No CLI activates this yet. An ephemeral token stays in this process.
+    A failure cannot open a second event or repair old state.
+    """
+    import secrets
+    try:
+        six = _phase_paths(test_root, "SIX")
+        mixed = _phase_paths(test_root, "MIXED")
+        event.check_live()
+        _check_fixture_sources(six, "SIX")
+        _check_fixture_sources(mixed, "MIXED")
+        verify_inputs(six, selected_tools, "SIX")
+        verify_inputs(mixed, selected_tools, "MIXED")
+        token = secrets.token_urlsafe(32)
+        service = open_fixture_service(event, test_root, "SIX", selected_tools,
+                                       verify_inputs=verify_inputs)
+        run_bodies(event, service, six.workspace,
+                   lambda: open_fixture_service(
+                       event, test_root, "MIXED", selected_tools, verify_inputs=verify_inputs),
+                   mixed.workspace, mixed.private, token)
+    except BaseException:
+        if event.phase not in {"STOPPED", "COMPLETE"}:
+            event.stopped = True
+            try:
+                event.stop()
+            except BaseException:
+                pass
+        raise

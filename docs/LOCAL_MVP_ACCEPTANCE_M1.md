@@ -19,12 +19,36 @@ the historical PR114 hosted scripts locally. The eventual same one-command
 entry must use an independently reviewed, separately authorized first-foreign
 bootstrap bound to the actual approved domain/input/control and one event.
 
+## Limited metadata discovery
+After separate user consent for this read-only scope, run from the
+candidate checkout in the proposed test account:
+
+```sh
+bash tools/local_mvp_acceptance.sh --preflight --confirm-metadata-only
+```
+
+Reports OS/build/architecture, numeric UID, admin-group status, CPU/RAM,
+available disk space, checkout directory, and candidate executable paths.
+Only reports presence of ambient selectors, never values. No Python,
+Pipenv, Go, Git, import, install, external network, credentials, serial
+number, or report file creation. An unsupported platform, admin account,
+missing executable or ambient selector refuses. This is candidate
+metadata, not actual source or domain qualification. Tool versions/hashes,
+real dedicated account/domain and actual selected dependencies remain
+NOT_ATTESTED. Review the output paths before sharing it.
+
 ## What is implemented
 - Literal six-command matrix and real same-service Direct/REST/official
   ClientSession TCP body. Mandatory private nonempty token uses existing
   Boundary, not a second auth system. No real native execution in T0.
 - Original result/owner completion checks, per-command budget, Go output
   observed before and after (not executed), stop immediately on failure.
+- Explicit fresh synthetic fixture preparation and ordinary WorkspaceService
+  factory for the two separate phases; use the existing first-install
+  helper, exact source set, no shadow source or old state reuse. Only MIXED
+  has scoped Git status/add and File write. The prepared roots are wired to
+  the existing one-event sequence with an ephemeral token. No environment
+  seeding, Git initialization, or actual qualification implied by this code.
 - Separate MIXED body with real S1 overlap and local File/Git status/write;
   synthetic old UNKNOWN after original exit, no global Popen trap during
   real Git. Includes scoped Git add for only the synthetic safe.txt.
@@ -48,7 +72,7 @@ bootstrap bound to the actual approved domain/input/control and one event.
 ## Remaining actual M1 integration
 The body is not a runnable native harness yet. It does not establish
 authorization, actual source identity or selected execution inputs, actual
-first-foreign qualification, actual fixture provisioning or resource identity.
+first-foreign qualification, separately approved dependency/Git provisioning or resource identity. Synthetic source and service assembly are implemented; actual qualification is not.
 The event storage implementation is present but is not an actual qualified
 one-run control until a reviewed, authorized bootstrap integrates and binds it
 to the real domain, input lock and approval. These are mandatory.

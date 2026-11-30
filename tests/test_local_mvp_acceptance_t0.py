@@ -275,3 +275,90 @@ def test_orchestration_never_builds_mixed_when_six_fails(tmp_path, monkeypatch):
     assert closed == ["SIX"]
     assert one.phase == "STOPPED"
     assert json.loads((one.report.directory / "summary.json").read_text())["status"] == "BLOCKED"
+
+
+def test_preflight_requires_metadata_only_consent():
+    entry = Path(__file__).parents[1] / "tools/local_mvp_acceptance.sh"
+    result = subprocess.run(["/bin/bash", str(entry), "--preflight"],
+                            capture_output=True, text=True)
+    assert result.returncode == 78
+    assert "metadata-only consent required" in result.stderr
+    assert "TOOL_CANDIDATE" not in result.stdout
+
+
+def _prepared_six(tmp_path):
+    root = tmp_path.resolve() / "fixtures"
+    root.mkdir(mode=0o700)
+    paths = local.prepare_fixture_sources(root, "SIX")
+    pip = paths.workspace / "py-pipenv"
+    (pip / "Pipfile").write_text("[packages]\n")
+    (pip / "Pipfile.lock").write_text("{}")
+    (pip / ".venv/bin").mkdir(parents=True)
+    (pip / ".venv/bin/python").write_bytes(b"INERT T0")
+    (pip / ".venv/bin/python").chmod(0o700)
+    return root, paths
+
+
+def test_fresh_fixture_factory_real_service_t0(tmp_path, mvp, monkeypatch):
+    _, _, _, _, bin_dir = mvp
+    root, paths = _prepared_six(tmp_path)
+    one = event(tmp_path)
+    tools = {n: str(bin_dir / n) for n in ("python", "pipenv", "go")}
+    seen = []
+    def verify(p, t, phase):
+        assert p == paths and t == tools and phase == "SIX"
+        seen.append(phase)
+    def forbidden(*args, **kwargs):
+        pytest.fail("fixture construction must not spawn")
+    monkeypatch.setattr(subprocess, "Popen", forbidden)
+    service = local.open_fixture_service(one, root, "SIX", tools, verify_inputs=verify)
+    try:
+        assert seen == ["SIX"]
+        assert service.info()["exec_policy"]["available"] is True
+        assert (paths.private / "exec-state/owner.lock").is_file()
+        with pytest.raises(local.AcceptanceBlocked, match="FIXTURE_STATE_ALREADY_EXISTS"):
+            local.open_fixture_service(one, root, "SIX", tools, verify_inputs=verify)
+        assert service.invoke_exec("a", "py-direct", ["python", "-m", "pytest", "-q"],
+                                   timeout_seconds=120, dry_run=True)["executed"] is False
+    finally:
+        service.close()
+
+
+@pytest.mark.parametrize("mutation", ["extra", "changed", "symlink", "old-state", "wrong-phase"])
+def test_factory_refuses_before_new_state(tmp_path, mvp, monkeypatch, mutation):
+    _, _, _, _, bin_dir = mvp
+    root, paths = _prepared_six(tmp_path)
+    one = event(tmp_path)
+    tools = {n: str(bin_dir / n) for n in ("python", "pipenv", "go")}
+    if mutation == "extra":
+        (paths.workspace / "py-direct/sitecustomize.py").write_text("UNREVIEWED")
+    elif mutation == "changed":
+        (paths.workspace / "py-direct/src/example.py").write_text("ANSWER=0")
+    elif mutation == "symlink":
+        (paths.workspace / "py-direct/alias.py").symlink_to(paths.workspace / "py-direct/src/example.py")
+    elif mutation == "old-state":
+        paths.private.mkdir(mode=0o700)
+        (paths.private / "sentinel").write_text("preserve")
+    else:
+        one.phase = "MIXED"
+    def forbidden(*args, **kwargs):
+        pytest.fail("invalid fixture must not reach source hook or child")
+    monkeypatch.setattr(subprocess, "Popen", forbidden)
+    with pytest.raises(local.AcceptanceBlocked):
+        local.open_fixture_service(one, root, "SIX", tools, verify_inputs=forbidden)
+    assert not paths.runtime.exists()
+    if mutation == "old-state":
+        assert (paths.private / "sentinel").read_text() == "preserve"
+    else:
+        assert not paths.private.exists()
+
+
+def test_prepare_fixture_preserves_existing_phase(tmp_path):
+    root = tmp_path.resolve() / "fixtures"
+    root.mkdir(mode=0o700)
+    paths = local.prepare_fixture_sources(root, "MIXED")
+    with pytest.raises(FileExistsError):
+        local.prepare_fixture_sources(root, "MIXED")
+    assert (paths.workspace / "py-direct/safe.txt").read_text() == "INITIAL\n"
+    assert not paths.private.exists()
+    assert not paths.runtime.exists()

@@ -111,7 +111,7 @@ def test_receipts_never_overwrite_or_claim_native(tmp_path):
     writer.record("six_result", {"fake": True})
     with pytest.raises(FileExistsError):
         local.ReceiptWriter(target)
-    with pytest.raises(local.AcceptanceBlocked, match="INCOMPLETE_REPORT"):
+    with pytest.raises(local.AcceptanceBlocked, match="SIX_RECEIPT_SEQUENCE"):
         writer.finish("OBSERVATIONS_COMPLETE")
     writer.finish("BLOCKED")
     data = json.loads((target / "summary.json").read_text())

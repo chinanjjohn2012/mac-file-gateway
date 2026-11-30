@@ -225,6 +225,98 @@ stop conditions. No actual foreign code executed on the user Mac under
 this candidate, no new installation and no native run. Do not execute
 the command arrays manually to bypass qualification.
 
+## Actual offline initialization controller candidate (not admitted)
+
+The acquired 37 wheel archives and public release metadata were independently
+read as bytes in the A development container, without executing archive code
+(PR122 #7285225000). The four known Homebrew startup-file observations are
+recorded in #7285344959 and #7285504912. No new wheel download is required.
+The existing Pipenv has include-system-site-packages=true, startup hooks
+for setuptools and certifi, and external site selection. The verified
+Homebrew sitecustomize may also append Tk/GDBM split formula paths.
+Do not alter these global installations or infer actual startup safety.
+
+tools/local_mvp_initialize.sh and tools/local_mvp_initialize.py implement an
+actual private offline initialization execution candidate. The shell is the
+OS-only pre-first-foreign boundary and consumes a fresh private preparation
+event before starting Python with -I -S -B. The Python controller executes
+the fixed plan (not a caller-supplied command list), verifies actual copied
+venv/pyvenv.cfg and pip's prefix scheme before writes, performs hash-required
+wheel-only offline install, reconciles actual pip report and installed
+RECORD against archive bytes and exact site set, checks normal startup
+origins, generates and verifies a real Pipenv lock, independently clones
+the exact product checkout locally, and initializes/stages the MIXED
+synthetic Git fixture. No product import or native test. Preparation uses
+a private HOME/cache/tmp only for initialization; it is NOT a replacement
+for the later product's real L04-A env. The existing plan remains a
+nonoperative description, not a grant.
+
+No real activation approval or selected-source lock is shipped. No one
+should invoke the controller until separate independent assessment of the
+actual execution inputs and control source and exact Owner approval. The
+private local trusted operator supplies the externally fixed approval
+digest; matching a local JSON file is not authentication or proof of B/C
+review. A/B/C must independently trace the referenced Owner/review records.
+A prior broad preparation authorization does not issue this exact grant.
+No control source, host, Git helper or selected loader facts are guessed.
+
+Required private evidence files in the already prepared root/evidence:
+- initialize-approval.json: scope LOCAL_M1_PRIVATE_OFFLINE_INITIALIZATION;
+  exact root/control, actual uid 501, hashed IOPlatformUUID, unique run_id,
+  attempt=1, expires_epoch, budget_seconds (positive <=1800, separate
+  preparation budget), owner_approval, standards_review, spec_review
+  (actual PR122 references); control_head, control_tree,
+  control_manifest_sha256, control_manifest_rows; product_head/tree,
+  design/parent and both SHA256 values; input_candidate_sha256,
+  wheel_lock_sha256, source_index_sha256; selected_sha256,
+  selected_links_sha256, selected_absent_sha256, selected_dirs_sha256;
+  actual canonical git_executable and git_exec_path.
+- initialize-selected.sha256: reviewed exact selected supplemental regular
+  files (SHA256 + two spaces + canonical absolute path), including actual
+  Git binary/helpers and necessary loader, external site and hook inputs.
+  Only selected installation paths are accepted; no arbitrary HOME or
+  real-project scans.
+- initialize-selected.links: reviewed actual symlink path and exact
+  readlink value, separated by a tab, including every original
+  cpython_stdlib/pipenv_libexec link and necessary external aliases.
+- initialize-selected.absent: one exact required absent path per line.
+- initialize-selected.dirs: logical directory path, canonical resolved
+  path, SHA256 of sorted immediate child absolute names with newline,
+  tab-separated. Covers known global/Library site, certifi site, split
+  formula paths and Git helper directory, or explicitly absent paths.
+  The shell verifies the known startup directories and top-level
+  startup hooks. These lists do not establish coverage of every possible
+  runtime dependency: independent actual selected-input review remains
+  required, particularly actual loader, Pipenv and Git inputs.
+
+The shell validates platform/build/UID, host hash, external approval,
+current detached control HEAD and exact tracked file set and hashes, both
+original installed-tool inventories, selected additional file/link/dir
+identities and absence constraints, exact wheel set and original fixture
+bytes. It retains an exclusive consumed event in root/events before
+first foreign. Original Git metadata/Tree/clean status are checked using
+the separately selected qualified actual Git binary before installation.
+It accepts only ordinary clone config without includes, filters,
+alternates or redirections; no remote interaction. Each child has
+private start/PID/exit records and raw output files, no shell, retry,
+timeout kill or cleanup. Expiry, revocation marker, source drift,
+nonzero or unknown child exit stops new steps. Partial resources and
+uncertain process state are preserved. The reviewed operator model does
+not provide an adversarial same-UID boundary, hard resource quotas or
+exhaustive loader/network proof. The shell's initial read-only budget is
+<=900 seconds; actual preparation budget is separately approved, not
+native SIX/MIXED time. No activation command is supplied before the
+selected inputs and independent execution qualification are complete.
+
+All actual Mac installer/lock/Git steps remain NOT_RUN. Synthetic archive,
+RECORD, installed site, startup origin, Git config, original child
+receipt and shell bootstrap-sentinel tests are T0 only. A real installation
+may expose actual Homebrew/venv/pip/Pipenv incompatibility; no online
+fallback or system change. Successful private initialization is only
+PRIVATE_INITIALIZATION_COMPLETE_NOT_NATIVE_QUALIFIED. Native authority,
+actual L04-A runtime inputs/Go defaults and independent current product
+acceptance remain separate. No formal native handoff yet.
+
 ## Remaining actual M1 integration
 The body is not a runnable native harness yet. It does not establish
 authorization, actual source identity or selected execution inputs, actual

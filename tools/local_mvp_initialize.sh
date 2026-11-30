@@ -11,6 +11,8 @@ export LC_ALL=C
 unset CDPATH
 BASE=/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14
 PIPENV_ROOT=/opt/homebrew/Cellar/pipenv/2026.7.1/libexec
+CA_FILE=/opt/homebrew/etc/ca-certificates/cert.pem
+CA_SHA=2907fa07d144ade2c5afb3abaad65610ff9e88e31bb576bcb0b09ebff3b8295a
 INPUT_SHA=d0e7078e07e6e8b3b673eff238382d29e506d0d46fa965d0e0135093bfd1a075
 WHEEL_SHA=dc69c1a55949deb977175db56c7d1758c9d6d5b69167d79ac7a510cddd09364a
 SOURCES_SHA=7dfc31384b0522545974539003669f5680533e0bcec07a6f0d74446efc5e0846
@@ -179,11 +181,26 @@ source_path "$git" && source_path "$git_exec" &&
 git_seen=0; files=0
 while IFS= read -r line; do
     hash=${line%% *}; path=${line#*  }
-    [[ "$line" = "$hash  $path" ]] && source_path "$path" && match_file "$path" "$hash" || deny SELECTED_FILE
+    [[ "$line" = "$hash  $path" ]] || deny SELECTED_FILE
+    if [[ "$path" = "$CA_FILE" ]]; then
+        [[ "$hash" = "$CA_SHA" ]] || deny CA_IDENTITY
+    else
+        source_path "$path" || deny SELECTED_FILE
+    fi
+    match_file "$path" "$hash" || deny SELECTED_FILE
     if [[ "$path" = "$git" ]]; then git_seen=$((git_seen+1)); fi
     files=$((files+1))
 done < "$selected"
 [[ "$git_seen" = 1 && "$files" -gt 0 ]] || deny GIT_SELECTED
+# The actual supplemental CA is a single pinned regular data file, not
+# permission to select other files from /opt/homebrew/etc.
+/usr/bin/grep -Fxq "$CA_SHA  $CA_FILE" "$selected" || deny CA_SELECTED
+resolve_file() { /usr/bin/perl -MCwd=realpath -e 'my $p=realpath($ARGV[0]); defined($p) && -f $p or exit 1; print $p' "$1"; }
+[[ "$(resolve_file "$PIPENV_ROOT/bin/python")" = "$BASE/bin/python3.14" ]] || deny PIPENV_INTERPRETER
+for alias in /opt/homebrew/lib/python3.14/site-packages/certifi/cacert.pem \
+             /opt/homebrew/Cellar/certifi/2026.7.22/lib/python3.14/site-packages/certifi/cacert.pem; do
+    [[ "$(resolve_file "$alias")" = "$CA_FILE" ]] || deny CA_ALIAS
+done
 /usr/bin/awk '{p=substr($0,67); if(seen[p]++) exit 1}' "$selected" || deny SELECTED_DUPLICATE
 while IFS=$'\t' read -r path target extra; do
     source_path "$path" && [[ -L "$path" && -n "$target" && -z "$extra" &&

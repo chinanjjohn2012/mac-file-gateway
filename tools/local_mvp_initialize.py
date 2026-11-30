@@ -27,6 +27,14 @@ from urllib.parse import unquote, urlsplit
 import zipfile
 
 BASE_SHA256 = "87d4df53fd91304be5bac391fb204643c36b7df2023c04a0953bcbc7d4fdf634"
+CA_FILE = Path("/opt/homebrew/etc/ca-certificates/cert.pem")
+CA_SHA256 = "2907fa07d144ade2c5afb3abaad65610ff9e88e31bb576bcb0b09ebff3b8295a"
+CA_ALIASES = (
+    Path("/opt/homebrew/lib/python3.14/site-packages/certifi/cacert.pem"),
+    Path("/opt/homebrew/Cellar/certifi/2026.7.22/lib/python3.14/site-packages/certifi/cacert.pem"),
+)
+PIPENV_INTERPRETER = Path("/opt/homebrew/Cellar/pipenv/2026.7.1/libexec/bin/python")
+BASE_PYTHON = Path("/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14")
 APPROVAL_NAME = "initialize-approval.json"
 SELECTED_NAME = "initialize-selected.sha256"
 EVENT_NAME = "dependency-initialize"
@@ -90,6 +98,19 @@ def digest(path):
 
 def exact(path, expected):
     require(HEX64.fullmatch(expected) and digest(path) == expected, "INPUT_DRIFT")
+
+
+def verify_observed_aliases(hashes):
+    """Revalidate the exact supplemented data source and interpreter.
+
+    The separately reviewed selected lock must include the CA file. A
+    previously observed first-hop link alone is not a resolved identity.
+    """
+    require(hashes.get(str(CA_FILE)) == CA_SHA256, "CA_SELECTED")
+    exact(CA_FILE, CA_SHA256)
+    require(all(p.resolve(strict=True) == CA_FILE for p in CA_ALIASES), "CA_ALIAS")
+    require(PIPENV_INTERPRETER.resolve(strict=True) == BASE_PYTHON, "PIPENV_INTERPRETER")
+    exact(BASE_PYTHON, BASE_SHA256)
 
 
 def write_new(path, value):
@@ -668,6 +689,7 @@ def main(argv=None):
         selected = root / "evidence" / SELECTED_NAME
         exact(selected, grant["selected_sha256"])
         hashes = parse_hashes(selected)
+        verify_observed_aliases(hashes)
         require(grant["git_executable"] in hashes and grant["git_exec_path"].startswith("/"),
                 "GIT_SELECTED_IDENTITY")
         link_lock = root / "evidence/initialize-selected.links"
@@ -731,6 +753,7 @@ def main(argv=None):
                 exact(link_lock, grant["selected_links_sha256"])
                 exact(absent_lock, grant["selected_absent_sha256"])
                 exact(dirs_lock, grant["selected_dirs_sha256"])
+                verify_observed_aliases(hashes)
                 require(all(file_stamp(path) == stamp for path, stamp in fixed.items()),
                         "SELECTED_INPUT_DRIFT")
                 require(all(path.is_symlink() and os.readlink(path) == target

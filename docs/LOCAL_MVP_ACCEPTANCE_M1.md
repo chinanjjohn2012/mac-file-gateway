@@ -345,6 +345,29 @@ or ambiguous selected source must be resolved before independent
 qualification and actual installation. Do not copy candidate files into
 operative positions merely because collection succeeds.
 
+## Selected-source supplement from actual operator observations
+
+The original selected-candidate archive has two reported FILE_UNRESOLVED
+entries for the Homebrew certifi CA aliases, because their final public
+data-file target is outside the original selected roots. The operator
+subsequently reports the canonical target
+/opt/homebrew/etc/ca-certificates/cert.pem with SHA256
+2907fa07d144ade2c5afb3abaad65610ff9e88e31bb576bcb0b09ebff3b8295a, and the existing
+Pipenv interpreter resolves to the already locked CPython 3.14.7 binary
+(SHA256 87d4df53fd91304be5bac391fb204643c36b7df2023c04a0953bcbc7d4fdf634).
+This is supplemental user-reported evidence, not a new live A rehash.
+No repeat acquisition or broad site scan. Preserve the original archive.
+For independent review, supplement the candidate selected-file list with
+exactly the CA path and digest above; do not activate that list or generate
+a run grant without the separate qualification. The bootstrap accepts
+only this additional regular data-file path and exact digest, requires
+its selected-file row, and checks both CA aliases and the Pipenv
+interpreter resolve to the fixed actual targets before foreign execution.
+The controller rechecks these identities before new child launches.
+No general /etc or Homebrew configuration access is added. No TLS request,
+installation, host modification or native launch was performed to prove
+these observations.
+
 ## Remaining actual M1 integration
 The body is not a runnable native harness yet. It does not establish
 authorization, actual source identity or selected execution inputs, actual

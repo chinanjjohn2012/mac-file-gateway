@@ -326,6 +326,12 @@ def bootstrap(tmp_path):
     (stdlib/"site-packages").symlink_to(global_site)
     pe = put(pipenv/"bin/pipenv", "not executed", 0o700)
     (pipenv/"bin/python").symlink_to(python)
+    ca = put(brew/"etc/ca-certificates/cert.pem", "synthetic public CA data")
+    ca_alias = global_site/"certifi/cacert.pem"
+    ca_cellar = brew/"Cellar/certifi/2026.7.22/lib/python3.14/site-packages/certifi/cacert.pem"
+    for alias in (ca_alias, ca_cellar):
+        alias.parent.mkdir(parents=True, exist_ok=True)
+        alias.symlink_to(ca)
     git = put(brew/"Cellar/git/1/bin/git", "#!/bin/bash\nexit 99\n", 0o700)
     git_exec = brew/"Cellar/git/1/libexec/git-core"
     git_exec.mkdir(parents=True)
@@ -347,7 +353,9 @@ def bootstrap(tmp_path):
         put(root/"evidence"/name, data)
     candidate = put(root/"evidence/inputs-candidate.tsv",
                     f"ROOT\t{root}\nCONTROL_DIRECTORY\t{control}\nUID\t501\n")
-    selected = put(root/"evidence/initialize-selected.sha256", init.digest(git)+"  "+str(git)+"\n")
+    selected = put(root/"evidence/initialize-selected.sha256",
+                   init.digest(git)+"  "+str(git)+"\n"+
+                   init.digest(ca)+"  "+str(ca)+"\n")
     link_lock = put(root/"evidence/initialize-selected.links",
                     "".join(f"{p}\t{os.readlink(p)}\n" for p in
                             (stdlib/"site-packages", pipenv/"bin/python")))
@@ -357,7 +365,8 @@ def bootstrap(tmp_path):
                     framework/"bin/python3.14._pth", framework/"bin/pyvenv.cfg", framework/"pyvenv.cfg"]
     absent = put(root/"evidence/initialize-selected.absent", "".join(str(p)+"\n" for p in absent_paths))
     dirs = put(root/"evidence/initialize-selected.dirs",
-               "".join(f"{p}\t{p}\t{hash_text('')}\n" for p in (global_site, git_exec)))
+               "".join(f"{p}\t{p}\t{hash_text(''.join(str(c)+chr(10) for c in sorted(p.iterdir())))}\n"
+                       for p in (global_site, git_exec)))
     wheel = put(root/"wheelhouse/fixture-1.0-py3-none-any.whl", "synthetic, no import")
     wl = put(control/"tools/local_mvp_wheels_cp314_arm64.sha256",
              init.digest(wheel)+"  "+wheel.name+"\n")
@@ -394,6 +403,7 @@ print(v)
         "/usr/bin/stat": str(fake_stat), "/usr/bin/plutil": str(fake_plutil),
         init.INPUT_SHA256: init.digest(candidate), init.WHEEL_SHA256: init.digest(wl),
         init.SOURCES_SHA256: init.digest(sources), init.BASE_SHA256: init.digest(python),
+        init.CA_SHA256: init.digest(ca),
         "b112695af23f5e46d84a7c4ef6057603b70b94aacc32e9d548808c2875759d47": init.digest(dylib),
         "5e30c5f6fb6d3901b382443d8af985cd1aef7493e05874792cb36ae577c57780": init.digest(pe),
         "345297502ac3320c6d2e5262348a78634bc2ef02a0fa83c57e065cfd68fb0f24": hash_text(stdhash),
@@ -439,7 +449,8 @@ print(v)
                               capture_output=True, text=True, timeout=90)
     return dict(run=run, root=root, control=control, marker=marker, python=python,
                 wheel=wheel, approval=approval, grant=grant, global_site=global_site,
-                absent_paths=absent_paths)
+                absent_paths=absent_paths, ca=ca, ca_alias=ca_alias,
+                ca_cellar=ca_cellar, selected=selected, pipenv_python=pipenv/"bin/python")
 
 
 def test_shell_full_synthetic_gate_consumes_before_sentinel_and_refuses_replay(bootstrap):
@@ -461,6 +472,8 @@ def test_shell_full_synthetic_gate_consumes_before_sentinel_and_refuses_replay(b
     ("approval", "APPROVAL"), ("expired", "EXPIRED_OR_BUDGET"),
     ("source", "CONTROL_SET"), ("tool", "PYTHON"), ("wheel", "WHEEL_DRIFT"),
     ("startup", "DIRECTORY_SET"), ("redirect", "ABSENT_DRIFT"), ("ambient", "AMBIENT"),
+    ("ca_drift", "SELECTED_FILE"), ("ca_unselected", "CA_SELECTED"),
+    ("ca_alias", "CA_ALIAS"), ("pipenv_alias", "PIPENV_INTERPRETER"),
 ])
 def test_shell_refuses_before_first_foreign(bootstrap, mutation, reason):
     b = bootstrap
@@ -483,6 +496,20 @@ def test_shell_refuses_before_first_foreign(bootstrap, mutation, reason):
         put(b["absent_paths"][-1], "unapproved")
     elif mutation == "ambient":
         env = {"PYTHONPATH":"SYNTHETIC_DO_NOT_PRINT"}
+    elif mutation == "ca_drift":
+        b["ca"].write_text("changed")
+    elif mutation == "ca_unselected":
+        b["selected"].write_text("".join(line for line in
+            b["selected"].read_text().splitlines(keepends=True)
+            if not line.rstrip().endswith("  "+str(b["ca"]))))
+        b["grant"]["selected_sha256"] = init.digest(b["selected"])
+        b["approval"].write_text(json.dumps(b["grant"]))
+    elif mutation == "ca_alias":
+        b["ca_alias"].unlink()
+        b["ca_alias"].symlink_to(b["python"])
+    elif mutation == "pipenv_alias":
+        b["pipenv_python"].unlink()
+        b["pipenv_python"].symlink_to(b["ca"])
     result = b["run"](sha, env)
     assert result.returncode == 78, result.stdout + result.stderr
     assert "BLOCKED_INITIALIZE_"+reason in result.stderr

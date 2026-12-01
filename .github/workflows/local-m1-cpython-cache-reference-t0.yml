@@ -1,0 +1,103 @@
+name: local-m1-cpython-cache-reference-t0
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/local-m1-cpython-cache-reference-t0.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  public-reference:
+    if: github.event.pull_request.number == 122 && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Admit exact repository source before reference compilation
+        env:
+          G05_EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: python3 -I -S tools/g05_ci_admission.py --expected-head "$G05_EXPECTED_HEAD"
+      - name: Generate public CPython 3.14.7 references without importing candidate caches
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$(uname -m)" == x86_64 ]]
+          grep -Fxq 'VERSION_ID="24.04"' /etc/os-release
+          ref="$(mktemp -d "$RUNNER_TEMP/local-m1-reference.XXXXXXXX")"
+          archive="$ref/python.tar.gz"
+          mkdir "$ref/runtime"
+          curl --fail --silent --show-error --location --max-time 180 \
+            --proto '=https' --proto-redir '=https' \
+            'https://github.com/actions/python-versions/releases/download/3.14.7-31064857500/python-3.14.7-linux-24.04-x64.tar.gz' \
+            --output "$archive"
+          [[ "$(stat -c %s "$archive")" == 109870670 ]]
+          printf '%s  %s\n' '76d5ddab6d2dd89a39c06220f6efeda486a48ed481eae97bfc596c74ac3623db' "$archive" | sha256sum -c -
+          sha256sum "$archive"
+          tar --no-same-owner --no-same-permissions -xzf "$archive" -C "$ref/runtime"
+          runtime="$(realpath "$ref/runtime")"
+          [[ "$(realpath "$runtime/bin/python3.14")" == "$runtime/"* ]]
+          for module in policy contentmanager; do
+            env -i PATH=/usr/bin:/bin LANG=C LC_ALL=C LD_LIBRARY_PATH="$runtime/lib" \
+              "$runtime/bin/python3.14" -I -S -B - "$runtime" "$module" <<'PY'
+          import base64
+          import hashlib
+          import importlib.machinery
+          import importlib.util
+          import json
+          import marshal
+          import sys
+          from pathlib import Path
+
+          runtime = Path(sys.argv[1]).resolve(strict=True)
+          module = sys.argv[2]
+          expected = {
+              "policy": "9dcd0d4849a92b8e3250b04ac02ebccead57b7172057984fc8abb85f818ba01d",
+              "contentmanager": "b76b572c0adfd3b3c6e08978e82895fcf9a6da5782d488f26d192759fa3cc94d",
+          }
+          assert sys.version_info[:3] == (3, 14, 7)
+          assert sys.implementation.cache_tag == "cpython-314"
+          assert sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode
+          assert sys.flags.optimize == 0
+          assert Path(sys.base_prefix).resolve() == runtime
+          assert Path(sys.executable).resolve().is_relative_to(runtime)
+          assert all(p and Path(p).resolve().is_relative_to(runtime) for p in sys.path)
+          source = runtime / "lib/python3.14/email" / (module + ".py")
+          assert source.resolve(strict=True).is_relative_to(runtime)
+          data = source.read_bytes()
+          digest = hashlib.sha256(data).hexdigest()
+          assert digest == expected[module]
+          filename = ("/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/"
+                      "Python.framework/Versions/3.14/lib/python3.14/email/"
+                      + module + ".py")
+          # Compile only the verified PUBLIC source; never import either module,
+          # unmarshal uploaded bytecode, execute the resulting code, or use
+          # any private operator archive. The filename is only compiler metadata.
+          code = importlib.machinery.SourceFileLoader("reference_" + module, str(source)).source_to_code(data, filename, _optimize=0)
+          payload = marshal.dumps(code)
+          print("REFERENCE_RECEIPT=" + json.dumps({
+              "scope": "PUBLIC_REFERENCE_COMPILATION_ONLY",
+              "source_commit": "823f0323ee6ec1402088b73bce1a38473cac36dc",
+              "module": module, "source_sha256": digest,
+              "source_size": len(data), "version": sys.version,
+              "compiler_sha256": hashlib.sha256(Path(sys.executable).resolve().read_bytes()).hexdigest(),
+              "magic_hex": importlib.util.MAGIC_NUMBER.hex(),
+              "marshal_version": marshal.version,
+              "payload_sha256": hashlib.sha256(payload).hexdigest(),
+              "payload_size": len(payload), "filename": filename,
+              "candidate_executed": False, "native": "NOT_RUN",
+          }, sort_keys=True))
+          # Public reference bytes permit a bounded offline data comparison
+          # if compiler serialization differs; no private bytes enter CI.
+          encoded = base64.b64encode(payload).decode("ascii")
+          for offset in range(0, len(encoded), 1024):
+              print(f"REFERENCE_PUBLIC_PAYLOAD {module} {offset//1024} {encoded[offset:offset+1024]}")
+          PY
+          done
+          echo 'REFERENCE_GENERATED_ONLY; LOCAL_INSTALLATION=NOT_RUN; NATIVE=NOT_RUN'

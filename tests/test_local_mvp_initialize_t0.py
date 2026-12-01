@@ -676,3 +676,100 @@ def test_continuation_rejects_missing_or_wrong_live_identity(tmp_path, mutation)
         init.claim_bootstrap(event, approval, "synthetic-event", fd=fd)
     assert not (event/"controller-start.json").exists()
     assert (event/"consumed").exists()
+
+
+@pytest.mark.parametrize("change,expected,dispatched", [
+    ("alternates", "GIT_REDIRECT_OR_PARTIAL", False),
+    ("config", "GIT_CONFIG_SYNTAX", False),
+    ("head", "CONTROL_HEAD_DRIFT", False),
+    ("missing_config", None, False),
+    (None, "SYNTHETIC_CLONE_STOP", True),
+])
+def test_git_source_rechecked_after_intervening_preparation(tmp_path, monkeypatch,
+                                                         change, expected, dispatched):
+    # Exercise the real controller dispatch path with an inert synthetic
+    # repository and runner: no Git, Python, Pipenv or installer child.
+    base = tmp_path.resolve()
+    root = base / "mfg-local-m1.synthetic"
+    control = base / "control"
+    event = root / "events/dependency-initialize"
+    event.mkdir(parents=True, mode=0o700)
+    put(event/"consumed", "synthetic consumed\n")
+    fixture = put(root/"fixtures/six/workspace/py-pipenv/test_fixture.py", "# fixed\n")
+    (root/"fixtures/mixed/workspace").mkdir(parents=True, mode=0o700)
+    inventory = put(root/"evidence/fixtures.sha256",
+                    init.digest(fixture) + "  " + str(fixture) + "\n")
+    monkeypatch.setattr(init, "FIXTURE_SHA256", init.digest(inventory))
+    py = put(base/"base/bin/python3.14", "inert interpreter", 0o755)
+    monkeypatch.setattr(init, "BASE_SHA256", init.digest(py))
+    wheel = put(root/"wheelhouse/fixture.whl", "inert wheel data")
+    rows = (plan.Wheel("fixture", "1.0", wheel.name, init.digest(wheel)),)
+    put(control/"tools/local_mvp_wheels_cp314_arm64.sha256", "synthetic lock")
+    dotgit = control/".git"
+    config = put(dotgit/"config", "[core]\n\tbare = false\n\trepositoryformatversion = 0\n")
+    head_file = put(dotgit/"HEAD", "a"*40+"\n")
+    (dotgit/"objects/info").mkdir(parents=True)
+    (dotgit/"refs").mkdir()
+    assert init.verify_local_git(control) == dotgit
+    work = root/"dependency-preparation"
+    index = work/"simple"
+    clone = "product_local_clone_without_checkout"
+    def fake_plan(*args):
+        return {
+            "directories_to_create_exclusively": [str(x) for x in (
+                work, work/"tmp", work/"pipenv-cache", work/"unused-virtualenvs",
+                work/"empty-git-template", work/"empty-git-hooks", index)],
+            "files_to_create_exclusively": {str(index/"index.html"): "<html>fixed</html>"},
+            "steps": [
+                {"step": "preparation_probe", "argv": ["/synthetic/probe"],
+                 "cwd": str(work), "env": {}},
+                {"step": clone,
+                 "argv": ["/usr/bin/git", "clone", "--local", "--no-hardlinks",
+                          "--no-checkout", "--", str(control), str(root/"product-checkout")],
+                 "cwd": str(work), "env": {}},
+                {"step": "mixed_init_local_only", "argv": ["/usr/bin/git", "init"],
+                 "cwd": str(work), "env": {}},
+            ],
+        }
+    monkeypatch.setattr(init.runpy, "run_path", lambda *args: {
+        "BASE_PYTHON": str(py), "parse_lock": lambda raw: rows, "build_plan": fake_plan,
+    })
+    calls = []
+    def runner(step, *args):
+        name = step["step"]
+        calls.append(name)
+        if name == "control_head":
+            return b"a"*40 + b"\n"
+        if name == "control_tree":
+            return b"b"*40 + b"\n"
+        if name == "control_status":
+            return b""
+        if name == "preparation_probe":
+            if change == "alternates":
+                other = base/"other-synthetic-objects"
+                other.mkdir()
+                put(dotgit/"objects/info/alternates", str(other)+"\n")
+            elif change == "config":
+                put(config, config.read_text() + "[include]\n\tpath = inert\n")
+            elif change == "head":
+                put(head_file, "c"*40+"\n")
+            elif change == "missing_config":
+                config.unlink()
+            return b""
+        if name == clone:
+            assert step["argv"][0] == "/synthetic/git"
+            # A dispatched clone is not a real successful clone; stop here
+            # to demonstrate unchanged input admission and failure retention.
+            raise init.Blocked("SYNTHETIC_CLONE_STOP")
+        pytest.fail("unexpected child")
+    grant = {"budget_seconds": 30, "expires_epoch": int(time.time())+60,
+             "control_head": "a"*40, "control_tree": "b"*40,
+             "git_executable": "/synthetic/git", "git_exec_path": "/synthetic/helpers"}
+    error = pytest.raises(OSError) if expected is None else pytest.raises(init.Blocked, match=expected)
+    with error:
+        init.run_initialization(root, control, grant, event, lambda **kw: None, runner=runner)
+    assert calls == ["control_head", "control_tree", "control_status", "preparation_probe"] + (
+        [clone] if dispatched else [])
+    assert (event/"consumed").read_text() == "synthetic consumed\n"
+    assert (event/"control-identity.json").is_file()
+    assert not (event/"complete.json").exists()

@@ -516,3 +516,109 @@ def test_shell_refuses_before_first_foreign(bootstrap, mutation, reason):
     assert not b["marker"].exists()
     assert not (b["root"]/"events/dependency-initialize").exists()
     assert "SYNTHETIC_DO_NOT_PRINT" not in result.stdout + result.stderr
+
+
+def test_original_inventory_set_drift_after_bootstrap(tmp_path):
+    root = tmp_path.resolve()
+    old = put(root / "package/known.py", "# fixed")
+    alias = root / "alias"
+    alias.symlink_to(old)
+    init.verify_inventory_shape(root, {old}, {alias})
+    put(root / "package/new.pth", "# inert unexpected input")
+    with pytest.raises(init.Blocked, match="INVENTORY_SET_DRIFT"):
+        init.verify_inventory_shape(root, {old}, {alias})
+
+
+@pytest.mark.parametrize("change", ["work", "wheel", "fixture", "index", None])
+def test_between_steps_refuses_before_next_child(tmp_path, monkeypatch, change):
+    base = tmp_path.resolve()
+    root = base / "mfg-local-m1.synthetic"
+    control = base / "control"
+    event = root / "events/dependency-initialize"
+    event.mkdir(parents=True, mode=0o700)
+    put(event / "consumed", "synthetic consumed\n")
+    fixture = put(root / "fixtures/six/workspace/py-pipenv/test_fixture.py", "# original\n")
+    (root / "fixtures/mixed/workspace").mkdir(parents=True, mode=0o700)
+    fixture_manifest = put(root / "evidence/fixtures.sha256",
+                           init.digest(fixture) + "  " + str(fixture) + "\n")
+    monkeypatch.setattr(init, "FIXTURE_SHA256", init.digest(fixture_manifest), raising=False)
+    py = put(base / "base/bin/python3.14", "inert interpreter", 0o755)
+    monkeypatch.setattr(init, "BASE_SHA256", init.digest(py))
+    wheel = put(root / "wheelhouse/fixture.whl", "inert wheel data")
+    rows = (plan.Wheel("fixture", "1.0", wheel.name, init.digest(wheel)),)
+    put(control / "tools/local_mvp_wheels_cp314_arm64.sha256", "synthetic lock")
+    work = root / "dependency-preparation"
+    index = work / "simple"
+    def fake_plan(*args):
+        return {
+            "directories_to_create_exclusively": [str(x) for x in (
+                work, work/"tmp", work/"pipenv-cache", work/"unused-virtualenvs",
+                work/"empty-git-template", work/"empty-git-hooks", index)],
+            "files_to_create_exclusively": {str(index/"index.html"): "<html>fixed</html>"},
+            "steps": [{"step": "mixed_init_local_only", "argv": ["/usr/bin/git", "init"],
+                       "cwd": str(work), "env": {}}],
+        }
+    monkeypatch.setattr(init.runpy, "run_path", lambda *args: {
+        "BASE_PYTHON": str(py), "parse_lock": lambda raw: rows, "build_plan": fake_plan,
+    })
+    monkeypatch.setattr(init, "verify_local_git", lambda path: path / ".git")
+    calls = []
+    def runner(step, *args):
+        name = step["step"]
+        calls.append(name)
+        if name == "control_head":
+            if change == "work":
+                put(work / "json.py", "# inert shadow")
+            elif change == "wheel":
+                wheel.write_text("drift")
+            elif change == "fixture":
+                fixture.write_text("drift")
+            elif change == "index":
+                put(index / "extra.html", "# unexpected index")
+            return b"a"*40 + b"\n"
+        if name == "control_tree":
+            return b"b"*40 + b"\n"
+        if name == "control_status":
+            return b"dirty"
+        pytest.fail("unexpected child")
+    grant = {"budget_seconds": 30, "expires_epoch": int(time.time())+60,
+             "control_head": "a"*40, "control_tree": "b"*40,
+             "git_executable": "/synthetic/git", "git_exec_path": "/synthetic/helpers"}
+    with pytest.raises(init.Blocked, match="CONTROL_DIRTY" if change is None else
+                       "WORK_INPUT_SET|INPUT_DRIFT|FIXTURE_SET|INDEX_INPUT_SET"):
+        init.run_initialization(root, control, grant, event, lambda **kw: None, runner=runner)
+    assert calls == (["control_head", "control_tree", "control_status"] if change is None
+                     else ["control_head"])
+    assert (event / "consumed").read_text() == "synthetic consumed\n"
+
+
+def test_live_continuation_once_and_stale_consumed_refused(tmp_path):
+    event = tmp_path.resolve()
+    approval = "1"*64
+    token = b"2"*64 + b"\n"
+    put(event / "consumed", approval + "\n")
+    fd, writer = os.pipe()
+    os.close(writer)
+    with pytest.raises(init.Blocked, match="BOOTSTRAP"):
+        init.claim_bootstrap(event, approval, "synthetic-event", fd=fd)
+    assert not (event/"controller-start.json").exists()
+    put(event/"continuation", f"{os.getpid()}\n{hashlib.sha256(token).hexdigest()}\n")
+    fd, writer = os.pipe()
+    os.write(writer, token)
+    os.close(writer)
+    init.claim_bootstrap(event, approval, "synthetic-event", fd=fd)
+    assert json.loads((event/"controller-start.json").read_text())["approval_sha256"] == approval
+    fd, writer = os.pipe()
+    os.write(writer, token)
+    os.close(writer)
+    with pytest.raises(init.Blocked, match="BOOTSTRAP"):
+        init.claim_bootstrap(event, approval, "synthetic-event", fd=fd)
+    assert (event/"consumed").read_text() == approval + "\n"
+
+
+def test_shell_live_continuation_is_created(bootstrap):
+    result = bootstrap["run"]()
+    assert result.returncode == 0, result.stdout + result.stderr
+    event = bootstrap["root"]/"events/dependency-initialize"
+    rows = (event/"continuation").read_text().splitlines()
+    assert rows[0].isdigit() and init.HEX64.fullmatch(rows[1])

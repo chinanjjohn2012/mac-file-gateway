@@ -259,6 +259,21 @@ def parse_hashes(path):
     return result
 
 
+def verify_cpython_inventory_extension(baseline, current):
+    """Strictly additive cache shape, not bytecode provenance qualification.
+
+    Every current byte must already be independently reviewed and bound to
+    the external grant digest. This check never accepts arbitrary live files.
+    """
+    require(baseline and all(current.get(p) == sha for p, sha in baseline.items()),
+            "INVENTORY_EXTENSION")
+    for path in current.keys() - baseline.keys():
+        m = re.fullmatch(r"(.+)/__pycache__/([A-Za-z_][A-Za-z0-9_]*)\.cpython-314\.pyc",
+                         path)
+        require(m is not None and f"{m.group(1)}/{m.group(2)}.py" in baseline,
+                "INVENTORY_EXTENSION")
+
+
 def relative(name):
     p = PurePosixPath(name)
     require(not p.is_absolute() and p.as_posix() == name
@@ -646,7 +661,7 @@ def verify_normal_startup(raw, target, base_python, work, selected_dirs, modules
     return data
 
 
-def run_initialization(root, control, grant, event, live, *, runner=run_child):
+def run_initialization(root, control, grant, event, live, *, selected_dirs=None, runner=run_child):
     # Load only this explicitly locked controller source, never a project import.
     p = runpy.run_path(str(control / "tools/local_mvp_dependency_plan.py"))
     raw = (control / "tools/local_mvp_wheels_cp314_arm64.sha256").read_bytes()
@@ -838,8 +853,7 @@ def run_initialization(root, control, grant, event, live, *, runner=run_child):
             )
             observed = execute(dict(step, step=label + "_normal_startup_selection",
                               argv=[str(target / "bin/python"), "-B", "-c", probe, *modules]))
-            selected_dirs = {row.split("\t")[0]: row.split("\t")[1]
-                             for row in (root / "evidence/initialize-selected.dirs").read_text().splitlines()}
+            require(selected_dirs is not None, "SELECTED_DIRECTORIES_REQUIRED")
             record(event / (label + "-startup-selection.json"),
                    verify_normal_startup(observed, target, py, work, selected_dirs, modules))
         if name.endswith("_offline_resolve_and_install"):
@@ -901,7 +915,10 @@ def main(argv=None):
                 and sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode,
                 "BOOTSTRAP_RUNTIME")
         root, control = directory(args[1]), directory(args[2], private=False)
-        approval = root / "evidence" / APPROVAL_NAME
+        require(HEX64.fullmatch(args[3]), "APPROVAL_DIGEST")
+        bundle_parent = directory(root / "evidence/initialization-grants")
+        bundle = directory(bundle_parent / args[3])
+        approval = bundle / APPROVAL_NAME
         regular(approval, private=True)
         exact(approval, args[3])
         grant = json.loads(approval.read_text())
@@ -928,15 +945,15 @@ def main(argv=None):
                 and grant["input_candidate_sha256"] == INPUT_SHA256
                 and grant["wheel_lock_sha256"] == WHEEL_SHA256
                 and grant["source_index_sha256"] == SOURCES_SHA256, "APPROVAL_BINDING")
-        selected = root / "evidence" / SELECTED_NAME
+        selected = bundle / SELECTED_NAME
         exact(selected, grant["selected_sha256"])
         hashes = parse_hashes(selected)
         verify_observed_aliases(hashes)
         require(grant["git_executable"] in hashes and grant["git_exec_path"].startswith("/"),
                 "GIT_SELECTED_IDENTITY")
-        link_lock = root / "evidence/initialize-selected.links"
-        absent_lock = root / "evidence/initialize-selected.absent"
-        dirs_lock = root / "evidence/initialize-selected.dirs"
+        link_lock = bundle / "initialize-selected.links"
+        absent_lock = bundle / "initialize-selected.absent"
+        dirs_lock = bundle / "initialize-selected.dirs"
         exact(link_lock, grant["selected_links_sha256"])
         exact(absent_lock, grant["selected_absent_sha256"])
         exact(dirs_lock, grant["selected_dirs_sha256"])
@@ -976,6 +993,15 @@ def main(argv=None):
             exact(files_path, files_sha)
             exact(links_path, links_sha)
             inventory = parse_hashes(files_path)
+            if name == "cpython_stdlib":
+                baseline_path, baseline_sha = files_path, files_sha
+                files_path = bundle / "cpython_stdlib.sha256"
+                files_sha = grant["cpython_stdlib_sha256"]
+                regular(files_path, private=True)
+                exact(files_path, files_sha)
+                current = parse_hashes(files_path)
+                verify_cpython_inventory_extension(inventory, current)
+                inventory = current
             expected_files = {Path(path) for path in inventory}
             expected_links = {Path(path) for path in links_path.read_text().splitlines()}
             require(expected_links <= set(links), "INVENTORY_LINK_COVERAGE")
@@ -1004,6 +1030,9 @@ def main(argv=None):
                     and shutil.disk_usage(root).free >= 1024**3, "PREPARATION_STOP")
             exact(approval, args[3])
             if full:
+                directory(bundle_parent)
+                directory(bundle)
+                exact(baseline_path, baseline_sha)
                 exact(selected, grant["selected_sha256"])
                 exact(link_lock, grant["selected_links_sha256"])
                 exact(absent_lock, grant["selected_absent_sha256"])
@@ -1021,7 +1050,9 @@ def main(argv=None):
                     exact(lp, ls)
                     verify_inventory_shape(installation, files, aliases, original_dirs)
 
-        result = run_initialization(root, control, grant, event, live)
+        result = run_initialization(root, control, grant, event, live,
+                                    selected_dirs={str(p): str(value[0])
+                                                   for p, value in dirs.items()})
         print(json.dumps(result, sort_keys=True))
         return 0
     except (Blocked, OSError, ValueError, KeyError, TypeError, IndexError,

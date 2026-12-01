@@ -834,3 +834,27 @@ def test_shell_immutable_grant_stdlib_extension(bootstrap, change, reason):
         assert "BLOCKED_INITIALIZE_"+reason in result.stderr
         assert not b["marker"].exists()
         assert not event.exists()
+
+@pytest.mark.parametrize("change", ["new_cache", "changed_source", "missing_source",
+                                    "new_source", "orphan_cache", "optimized_cache"])
+def test_cpython_inventory_extension_preserves_original_bytes(change):
+    src = "/fixed/lib/email/policy.py"
+    old_cache = "/fixed/lib/email/__pycache__/old.cpython-314.pyc"
+    old = {src: "a"*64, old_cache: "b"*64}
+    current = dict(old)
+    if change == "new_cache":
+        current["/fixed/lib/email/__pycache__/policy.cpython-314.pyc"] = "c"*64
+        init.verify_cpython_inventory_extension(old, current)
+        return
+    if change == "changed_source":
+        current[src] = "d"*64
+    elif change == "missing_source":
+        del current[src]
+    elif change == "new_source":
+        current["/fixed/lib/email/other.py"] = "e"*64
+    elif change == "orphan_cache":
+        current["/fixed/lib/email/__pycache__/orphan.cpython-314.pyc"] = "f"*64
+    elif change == "optimized_cache":
+        current["/fixed/lib/email/__pycache__/policy.cpython-314.opt-1.pyc"] = "f"*64
+    with pytest.raises(init.Blocked, match="INVENTORY_EXTENSION"):
+        init.verify_cpython_inventory_extension(old, current)

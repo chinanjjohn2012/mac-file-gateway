@@ -459,3 +459,39 @@ and retains the consumed state on its simulated failure. This is not
 actual Git/installer/native execution on the Mac. Original independent
 reviews #6130460710 and #6130468969 remain bound to the old snapshot;
 independent closure and exact separate run approval are required.
+
+## Actual preflight cache drift: versioned exact inventory candidates
+
+The operator's first authorized preparation stopped with TOOL_DRIFT (78)
+before event consumption; reported two additional CPython standard cache
+files, no modified or removed original files, no Pipenv/link/special drift.
+The two corresponding source bodies match the original hashes and the
+two raw caches have matching timestamp/size headers. These observations
+alone are not proof of compiled equivalence or independent source approval.
+
+Preserve the original CPython inventory, links, prior grant and evidence.
+The new controller candidate uses a versioned private grant bundle
+at evidence/initialization-grants/<approval SHA256>/ with the same five
+approval/selected files plus cpython_stdlib.sha256. The independently
+approved new grant MUST bind the exact SHA256 of the complete current
+stdlib manifest in cpython_stdlib_sha256, as well as all existing
+authorization, controller and selected-input fields. There is no
+legacy-path fallback and no automatic generation of an approved manifest
+from the live system. The original 2805-row digest stays pinned. Both shell
+and controller require every original entry with unchanged digest and
+permit only separately reviewed exact new __pycache__/module.cpython-314.pyc
+entries corresponding to an original .py source. A changed original,
+unapproved addition, orphan cache, other filename, link or special-file
+drift still refuses. Actual new cache content identity and provenance must
+be independently assessed; this path-shape rule is not a bytecode verifier.
+The full exact current set and all actual source bytes are checked before
+foreign execution and the controller retains fixed stamps and set checks.
+All previous grants remain historical; no change to the one-event location
+or no-replay rule. No native product environment or contract changed.
+
+Future eligible additive cache changes need a separately qualified exact
+data manifest and new authorization, but should not require editing
+hard-coded inventory digests or a new controller solely for those additions.
+This does not stop ordinary daily Python from generating more cache files;
+later unreviewed additions are still drift. Never delete global caches to
+make a test pass. No actual new local grant or staging is issued here.

@@ -78,7 +78,12 @@ private_file "$candidate" && match_file "$candidate" "$INPUT_SHA" || deny CANDID
  $1=="UID"{u++; if(NF!=2 || $2!=uid) exit 1}
  END{if(r!=1 || c!=1 || u!=1) exit 1}
 ' "$candidate" || deny DOMAIN
-grant="$root/evidence/initialize-approval.json"
+# A separately reviewed grant and its exact locks are versioned by the
+# externally supplied approval digest. No fallback to old staged grants.
+bundle_parent="$root/evidence/initialization-grants"
+bundle="$bundle_parent/$approval_sha"
+private_dir "$bundle_parent" && private_dir "$bundle" || deny APPROVAL
+grant="$bundle/initialize-approval.json"
 private_file "$grant" && match_file "$grant" "$approval_sha" || deny APPROVAL
 [[ "$(field scope string)" = LOCAL_M1_PRIVATE_OFFLINE_INITIALIZATION &&
    "$(field root string)" = "$root" && "$(field control string)" = "$control" &&
@@ -147,8 +152,9 @@ match_file "$BASE/Python" b112695af23f5e46d84a7c4ef6057603b70b94aacc32e9d548808c
 match_file "$PIPENV_ROOT/bin/pipenv" 5e30c5f6fb6d3901b382443d8af985cd1aef7493e05874792cb36ae577c57780 || deny PIPENV
 inventory() {
     local label="$1" path="$2" file_sha="$3" link_sha="$4" now links other
-    private_file "$root/evidence/$label.sha256" &&
-      match_file "$root/evidence/$label.sha256" "$file_sha" &&
+    local files_path="${5:-$root/evidence/$label.sha256}"
+    private_file "$files_path" &&
+      match_file "$files_path" "$file_sha" &&
       private_file "$root/evidence/$label.links" &&
       match_file "$root/evidence/$label.links" "$link_sha" || deny INVENTORY
     now=$(/usr/bin/find -P "$path" -type f -exec /usr/bin/shasum -a 256 {} + | /usr/bin/sort | stream_sha) || deny INVENTORY
@@ -156,7 +162,31 @@ inventory() {
     other=$(/usr/bin/find -P "$path" ! -type f ! -type d ! -type l -print) || deny INVENTORY
     [[ "$now" = "$file_sha" && "$links" = "$link_sha" && -z "$other" ]] || deny TOOL_DRIFT
 }
-inventory cpython_stdlib "$BASE/lib/python3.14" 345297502ac3320c6d2e5262348a78634bc2ef02a0fa83c57e065cfd68fb0f24 cb6510452a78b7f589cb3a1b04265002e460971c8293683b2603819e53d8d27e
+# The original full inventory is immutable. Only a separately approved
+# exact additive manifest of standard cache files is eligible, never an
+# automatically computed live baseline. All original files remain fixed.
+stdlib_baseline="$root/evidence/cpython_stdlib.sha256"
+stdlib_current="$bundle/cpython_stdlib.sha256"
+stdlib_sha=$(field cpython_stdlib_sha256 string) || deny INVENTORY_EXTENSION
+private_file "$stdlib_baseline" &&
+    match_file "$stdlib_baseline" 345297502ac3320c6d2e5262348a78634bc2ef02a0fa83c57e065cfd68fb0f24 &&
+    private_file "$stdlib_current" && match_file "$stdlib_current" "$stdlib_sha" ||
+    deny INVENTORY_EXTENSION
+/usr/bin/awk '
+    FNR==NR {old[substr($0,67)]=substr($0,1,64); n++; next}
+    {
+        h=substr($0,1,64); p=substr($0,67)
+        if(length(h)!=64 || h ~ /[^0-9a-f]/ || substr($0,65,2)!="  " || p=="" || seen[p]++) exit 1
+        if(p in old) {if(h!=old[p]) exit 1; retained++}
+        else {
+            if(p !~ /\/__pycache__\/[A-Za-z_][A-Za-z0-9_]*\.cpython-314\.pyc$/) exit 1
+            src=p; sub(/\/__pycache__\//,"/",src); sub(/\.cpython-314\.pyc$/,".py",src)
+            if(!(src in old)) exit 1
+        }
+    }
+    END {if(n==0 || retained!=n) exit 1}
+' "$stdlib_baseline" "$stdlib_current" || deny INVENTORY_EXTENSION
+inventory cpython_stdlib "$BASE/lib/python3.14" "$stdlib_sha" cb6510452a78b7f589cb3a1b04265002e460971c8293683b2603819e53d8d27e "$stdlib_current"
 inventory pipenv_libexec "$PIPENV_ROOT" d648d73b5185c0244b5414854e8ec9267d51baac53e39b08fb55d55a1d87a329 5662ff9536d98ad21ebe89a5190b1367b3fa07bd6b890763f5a810b04eff037d
 bounded
 # Additional selected loader/site/Git inputs must come from an actual
@@ -170,8 +200,8 @@ source_path() {
         *) return 1 ;;
     esac
 }
-selected="$root/evidence/initialize-selected.sha256"
-links="$root/evidence/initialize-selected.links"
+selected="$bundle/initialize-selected.sha256"
+links="$bundle/initialize-selected.links"
 private_file "$selected" && match_file "$selected" "$(field selected_sha256 string)" || deny SELECTED_LOCK
 private_file "$links" && match_file "$links" "$(field selected_links_sha256 string)" || deny SELECTED_LINKS
 git=$(field git_executable string) || deny GIT
@@ -214,12 +244,12 @@ for list in cpython_stdlib pipenv_libexec; do
 done
 # The independently qualified selection must account for known startup
 # directory presence/absence. Do not claim all dynamic inputs are known.
-absent="$root/evidence/initialize-selected.absent"
+absent="$bundle/initialize-selected.absent"
 private_file "$absent" && match_file "$absent" "$(field selected_absent_sha256 string)" || deny ABSENT_LOCK
 while IFS= read -r path; do
     source_path "$path" && [[ ! -e "$path" && ! -L "$path" ]] || deny ABSENT_DRIFT
 done < "$absent"
-dirs="$root/evidence/initialize-selected.dirs"
+dirs="$bundle/initialize-selected.dirs"
 private_file "$dirs" && match_file "$dirs" "$(field selected_dirs_sha256 string)" || deny DIRECTORY_LOCK
 while IFS=$'\t' read -r path resolved hash extra; do
     source_path "$path" && source_path "$resolved" &&

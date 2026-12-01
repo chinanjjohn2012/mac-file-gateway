@@ -459,6 +459,8 @@ print(v)
         # externally approved bytes, never re-baselines during admission.
         actual = init.digest(approval)
         bundle = root/"evidence/initialization-grants"/actual
+        bundle.parent.mkdir(mode=0o700, exist_ok=True)
+        bundle.mkdir(mode=0o700, exist_ok=True)
         members = (("initialize-approval.json", approval),
                    ("initialize-selected.sha256", selected),
                    ("initialize-selected.links", link_lock),

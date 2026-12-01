@@ -288,16 +288,27 @@ event="$root/events/dependency-initialize"
 [[ ! -e "$event" && ! -L "$event" ]] || deny ALREADY_CONSUMED
 /bin/mkdir -m 700 "$event" || deny ALREADY_CONSUMED
 printf '%s\n' "$approval_sha" > "$event/consumed"
+# Bind the one live shell-to-controller continuation. Only a digest and the
+# exec PID persist; the random token is inherited through an anonymous pipe.
+# No token in argv, environment or on-disk receipts.
+token=$(/usr/bin/perl -e 'open(my $f,"<","/dev/urandom") or exit 1; binmode($f); read($f,my $s,32)==32 or exit 1; print unpack("H*",$s)') || deny CONTINUATION_RANDOM
+[[ "$token" =~ ^[0-9a-f]{64}$ ]] || deny CONTINUATION_RANDOM
+token_sha=$(printf '%s\n' "$token" | stream_sha) || deny CONTINUATION_HASH
+printf '%s\n%s\n' "$" "$token_sha" > "$event/continuation"
 /usr/bin/perl -MIO::Handle -e '
  for my $path (@ARGV) {
    open(my $f, "<", $path) or die "event open\n";
    $f->sync or die "event sync\n";
    close($f) or die "event close\n";
  }
-' "$event/consumed" "$event" "$root/events" || deny CONSUME_DURABILITY
+' "$event/consumed" "$event/continuation" "$event" "$root/events" || deny CONSUME_DURABILITY
 bounded
 [[ ! -e "$event/revoked" && ! -L "$event/revoked" ]] || deny REVOKED
 printf '%s\n' 'PREPARATION_EVENT_CONSUMED' 'NATIVE=NOT_RUN'
+# Hand over the token only to this exec replacement. A stale event cannot
+# recreate the anonymous pipe. Failure leaves the consumed state untouched.
+exec 9< <(printf '%s\n' "$token") || deny CONTINUATION_PIPE
+unset token token_sha
 # A qualified base interpreter is deliberately started without site here.
 # The following candidate is not a product native entrypoint.
 exec "$BASE/bin/python3.14" -I -S -B "$control/tools/local_mvp_initialize.py" \

@@ -393,3 +393,33 @@ targeted T0 are not claimed. No new generic security framework.
 
 The scope is a development checkpoint; no new formal handoff until the
 complete authorized M1 milestone is ready or a true contract blocker exists.
+
+## LOCAL-M1 preparation-qualification-001 concentrated repairs (not a grant)
+
+The prior independent B and C reviews (6127217069 / 6127204302) identify
+a common evidence gap and persistent between-step input-set drift, plus C's
+stale consumed-only continuation defect. The preparation controller now
+rechecks both bounded original installation inventories at full live gates,
+including exact list identities and file/link/directory sets. The fixed
+wheelhouse, initial fixture hashes, planned work and local index sets,
+prepared venv skeleton/installed RECORD-derived file sets and stable
+snapshots are checked before each new child. Expected generated outputs
+are admitted only at their explicit successful stage; a later source
+addition is not silently made expected. Existing work/config/template
+locations have bounded expected shapes. Cache/temp behavior and actual
+selected global dependencies are still subject to actual input qualification;
+these checks are not a full dynamic import/loader closure or a sandbox.
+A private copied venv whose actual generated structure differs from the
+expected skeleton or verified installation stops rather than falls back.
+
+The shell now durably binds its own exec PID and a random continuation
+token digest, passing the token only through a one-use inherited anonymous
+pipe. The controller claims the live pipe before later stages and writes
+an exclusive controller-start receipt; stale consumed-only or already
+claimed state cannot resume. No restart, event deletion, kill or retry.
+The trusted local operator model and separate actual run approval remain.
+
+Q1 is still open until the four exact startup source bodies and actual
+selected Pipenv/global dependencies or justified non-selection are
+independently accessible and reviewed. Existing wheel evidence is reused.
+No new actual initialization/native execution authority is granted.

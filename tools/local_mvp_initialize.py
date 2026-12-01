@@ -12,12 +12,14 @@ import base64
 import configparser
 import csv
 import hashlib
+import hmac
 import io
 import json
 import os
 from pathlib import Path, PurePosixPath
 import re
 import runpy
+import select
 import shutil
 import stat
 import subprocess
@@ -50,6 +52,16 @@ PYTEST_NAMES = {"pytest", "packaging", "iniconfig", "pluggy", "pygments", "pip"}
 HEX64 = re.compile(r"[0-9a-f]{64}")
 HEX40 = re.compile(r"[0-9a-f]{40}")
 MAX_SECONDS = 1800
+FIXTURE_SHA256 = "86c7e3c8f774d475c4e02a383efa373f1d22cb2262d21171361fa73a9b8ee478"
+PIPENV_ROOT = PIPENV_INTERPRETER.parent.parent
+INVENTORIES = (
+    ("cpython_stdlib", BASE_PYTHON.parent.parent / "lib/python3.14",
+     "345297502ac3320c6d2e5262348a78634bc2ef02a0fa83c57e065cfd68fb0f24",
+     "cb6510452a78b7f589cb3a1b04265002e460971c8293683b2603819e53d8d27e"),
+    ("pipenv_libexec", PIPENV_ROOT,
+     "d648d73b5185c0244b5414854e8ec9267d51baac53e39b08fb55d55a1d87a329",
+     "5662ff9536d98ad21ebe89a5190b1367b3fa07bd6b890763f5a810b04eff037d"),
+)
 
 
 class Blocked(RuntimeError):
@@ -145,6 +157,95 @@ def file_set(root):
             p = regular(Path(folder) / name, private=True)
             result.add(p.relative_to(root).as_posix())
     return result
+
+
+def scan_shape(root, *, private=False, excluded=()):
+    """Only the bounded known input root; never follow a directory symlink."""
+    root = directory(root, private=private)
+    files, dirs, links = set(), set(), set()
+    excluded = set(excluded)
+
+    def walk_error(exc):
+        raise exc
+
+    for folder, names, leaves in os.walk(root, followlinks=False, onerror=walk_error):
+        for name in names[:] + leaves:
+            path = Path(folder) / name
+            kind = path.lstat().st_mode
+            if path in excluded:
+                directory(path, private=private)
+                require(name in names, "EXCLUDED_DIRECTORY")
+                names.remove(name)
+            elif stat.S_ISLNK(kind):
+                links.add(path)
+                if name in names:
+                    names.remove(name)
+            elif stat.S_ISDIR(kind):
+                dirs.add(directory(path, private=private))
+            elif stat.S_ISREG(kind):
+                files.add(regular(path, private=private))
+            else:
+                raise Blocked("INVENTORY_SPECIAL_INPUT")
+    return files, dirs, links
+
+
+def verify_inventory_shape(root, expected_files, expected_links, expected_dirs=None):
+    files, dirs, links = scan_shape(root)
+    require(files == set(expected_files) and links == set(expected_links)
+            and (expected_dirs is None or dirs == set(expected_dirs)), "INVENTORY_SET_DRIFT")
+    return dirs
+
+
+def private_snapshot(root):
+    files, dirs, links = scan_shape(root, private=True)
+    require(not links, "PRIVATE_INPUT_LINK")
+    return ({p: file_stamp(p) for p in files}, dirs)
+
+
+def verify_private_snapshot(root, expected):
+    require(private_snapshot(root) == expected, "PRIVATE_INPUT_SET_DRIFT")
+
+
+def claim_bootstrap(event, approval_sha, run_id, *, fd=9):
+    """A persistent consumed-only event is never an executable continuation.
+
+    Only the live exec-replacing shell supplies the single-use anonymous
+    pipe token. Its digest and exec PID are durable, but the token is not
+    stored on disk or passed as argv/environment. This is a trusted-operator
+    crash/replay boundary, not protection from an adversarial same UID.
+    """
+    try:
+        require(set(event.iterdir()) == {event/"consumed", event/"continuation"}
+                and regular(event/"consumed", private=True).read_text() == approval_sha + "\n",
+                "BOOTSTRAP_CONSUMED_STATE")
+        identity = regular(event/"continuation", private=True).read_text().splitlines()
+        require(len(identity) == 2 and identity[0] == str(os.getpid())
+                and HEX64.fullmatch(identity[1]), "BOOTSTRAP_CONTINUATION_ID")
+        require(stat.S_ISFIFO(os.fstat(fd).st_mode), "BOOTSTRAP_CONTINUATION_PIPE")
+        os.set_blocking(fd, False)
+        payload = bytearray()
+        deadline = time.monotonic() + 2
+        while len(payload) <= 65:
+            left = deadline - time.monotonic()
+            require(left > 0 and select.select([fd], [], [], left)[0],
+                    "BOOTSTRAP_CONTINUATION_TIMEOUT")
+            chunk = os.read(fd, 66-len(payload))
+            if not chunk:
+                break
+            payload.extend(chunk)
+        require(re.fullmatch(rb"[0-9a-f]{64}\n", payload) is not None
+                and hmac.compare_digest(hashlib.sha256(payload).hexdigest(), identity[1]),
+                "BOOTSTRAP_CONTINUATION_TOKEN")
+        record(event / "controller-start.json", {
+            "approval_sha256": approval_sha, "scope": "LOCAL_M1_PRIVATE_OFFLINE_INITIALIZATION",
+            "run_id": run_id, "native": "NOT_RUN"})
+    except OSError as exc:
+        raise Blocked("BOOTSTRAP_CONTINUATION_IO") from exc
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
 
 
 def parse_hashes(path):
@@ -257,7 +358,7 @@ def verify_venv(venv, base_python, *, empty=False):
     return site
 
 
-def verify_installed(venv, site, wheelhouse, rows):
+def verify_installed(venv, site, wheelhouse, rows, *, record_paths=None):
     """Verify installed importable bytes against actual archives and RECORD.
 
     Generated files are limited to known installer metadata and entry points.
@@ -302,11 +403,51 @@ def verify_installed(venv, site, wheelhouse, rows):
         require(set(entries) <= recorded and not expected & recorded, "INSTALLED_RECORD_SET")
         expected.update(recorded)
     require(file_set(site) == expected, "UNLISTED_SITE_INPUT")
+    if record_paths is not None:
+        record_paths.update(all_records)
     return {"wheels": len(rows), "site_files": len(expected),
             "record_files": len(all_records),
             "records_sha256": hashlib.sha256(
                 "".join(digest(p) + "  " + p.relative_to(venv).as_posix() + "\n"
                         for p in sorted(all_records)).encode()).hexdigest()}
+
+
+def capture_venv_seed(venv, base_python):
+    """Admit only the ordinary --without-pip --copies skeleton."""
+    verify_venv(venv, base_python, empty=True)
+    snap = private_snapshot(venv)
+    files, dirs = snap
+    allowed = {"pyvenv.cfg", ".gitignore", "bin/python", "bin/python3",
+               "bin/python3.14", "bin/activate", "bin/activate.csh",
+               "bin/activate.fish", "bin/Activate.ps1"}
+    require({p.relative_to(venv).as_posix() for p in files} <= allowed
+            and {p.relative_to(venv).as_posix() for p in dirs} <= {
+                "bin", "include", "include/python3.14", "lib",
+                "lib/python3.14", "lib/python3.14/site-packages"},
+            "VENV_SEED_SET")
+    for alias in ("python", "python3", "python3.14"):
+        p = venv / "bin" / alias
+        if p in files:
+            require(os.access(p, os.X_OK) and digest(p) == digest(base_python),
+                    "COPIED_PYTHON_ALIAS")
+    return snap
+
+
+def capture_installed_venv(venv, base_python, wheelhouse, rows, seed):
+    site = verify_venv(venv, base_python)
+    records = set()
+    summary = verify_installed(venv, site, wheelhouse, rows, record_paths=records)
+    snap = private_snapshot(venv)
+    files, dirs = snap
+    seed_files, seed_dirs = seed
+    expected_dirs = set(seed_dirs)
+    for p in records:
+        expected_dirs.update(parent for parent in p.parents
+                             if parent != venv and parent.is_relative_to(venv))
+    require(set(files) == set(seed_files) | records and dirs == expected_dirs
+            and all(files.get(p) == stamp for p, stamp in seed_files.items()),
+            "VENV_GENERATED_SET")
+    return snap, summary
 
 
 def verify_report(path, wheelhouse, rows):
@@ -512,14 +653,64 @@ def run_initialization(root, control, grant, event, live, *, runner=run_child):
         live()
         write_new(dest, contents)
         generated_hashes[dest] = hashlib.sha256(contents.encode()).hexdigest()
+    fixture_root = root / "fixtures"
+    fixture_manifest = root / "evidence/fixtures.sha256"
+    exact(fixture_manifest, FIXTURE_SHA256)
+    fixed_fixtures = {Path(name): sha for name, sha in parse_hashes(fixture_manifest).items()}
+    require(all(p.is_relative_to(fixture_root) for p in fixed_fixtures), "FIXTURE_SET")
+    initial_dirs = scan_shape(fixture_root, private=True)[1]
+    project = fixture_root / "six/workspace/py-pipenv"
+    mixed_git = fixture_root / "mixed/workspace/.git"
+    targets = {"runtime": (root / "runtime-python", rows),
+               "pipenv": (project / ".venv", tuple(w for w in rows if w.name in PYTEST_NAMES))}
+    venv_states = {}
+    approved_generated_dirs = set()
+    planned_dirs = {Path(name) for name in plan["directories_to_create_exclusively"]}
+    planned_dirs.update(work / name for name in
+                        ("home", "xdg-cache", "xdg-config", "xdg-data", "virtualenv-app-data"))
+    index = work / "simple"
+
+    def stage_guard():
+        # No re-baselining from arbitrary files left by a previous child.
+        verify_wheelhouse(wheelhouse, rows)
+        exact(fixture_manifest, FIXTURE_SHA256)
+        for path, sha in {**fixed_fixtures, **generated_hashes}.items():
+            exact(path, sha)
+        generated_fixtures = {p for p in generated_hashes if p.is_relative_to(fixture_root)}
+        exclusions = approved_generated_dirs & {
+            project / ".venv", mixed_git}
+        files, dirs, links = scan_shape(fixture_root, private=True, excluded=exclusions)
+        require(not links and files == set(fixed_fixtures) | generated_fixtures
+                and dirs == initial_dirs, "FIXTURE_SET")
+        for path in (project / ".venv", mixed_git, root / "runtime-python"):
+            if path not in approved_generated_dirs:
+                require(not path.exists() and not path.is_symlink(), "UNEXPECTED_GENERATED_ROOT")
+        expected_top = {p for p in planned_dirs | set(generated_hashes) if p.parent == work}
+        require(set(work.iterdir()) == expected_top, "WORK_INPUT_SET")
+        for p in planned_dirs:
+            directory(p)
+        index_files, index_dirs, index_links = scan_shape(index, private=True)
+        require(not index_links
+                and index_files == {p for p in generated_hashes if p.is_relative_to(index)}
+                and index_dirs == {p for p in planned_dirs if p != index and p.is_relative_to(index)},
+                "INDEX_INPUT_SET")
+        # These are deliberately empty config/template locations. Cache and
+        # temp output are not treated as import roots or source qualification.
+        for name in ("home", "xdg-config", "xdg-data", "empty-git-hooks",
+                     "empty-git-template", "unused-virtualenvs"):
+            require(not list((work / name).iterdir()), "WORK_CONFIG_DRIFT")
+        for target, snapshot in venv_states.items():
+            verify_private_snapshot(target, snapshot)
+        if mixed_git in approved_generated_dirs:
+            verify_local_git(mixed_git.parent)
+
     step_no = 0
 
     def execute(step):
         nonlocal step_no
         step_no += 1
         live()
-        for path, sha in generated_hashes.items():
-            exact(path, sha)
+        stage_guard()
         s = dict(step, argv=list(step["argv"]), env=dict(step["env"]))
         s["env"].update(HOME=str(work / "home"), TMPDIR=str(work / "tmp"),
                         XDG_CACHE_HOME=str(work / "xdg-cache"),
@@ -554,8 +745,6 @@ def run_initialization(root, control, grant, event, live, *, runner=run_child):
                                            "tree": grant["control_tree"]})
     reports = {}
     pipenv_rows = tuple(w for w in rows if w.name in PYTEST_NAMES)
-    targets = {"runtime": (root / "runtime-python", rows),
-               "pipenv": (root / "fixtures/six/workspace/py-pipenv/.venv", pipenv_rows)}
     for step in plan["steps"]:
         name = step["step"]
         if name == "product_exact_checkout":
@@ -586,6 +775,13 @@ def run_initialization(root, control, grant, event, live, *, runner=run_child):
                 site = verify_venv(target, py)
                 verify_installed(target, site, wheelhouse, selected)
         execute(step)
+        if name.endswith("_create_copied_venv"):
+            target, selected = targets[label]
+            venv_states[target] = capture_venv_seed(target, py)
+            approved_generated_dirs.add(target)
+        elif name == "mixed_init_local_only":
+            verify_local_git(mixed_git.parent)
+            approved_generated_dirs.add(mixed_git)
         if name.endswith("_prefix_probe"):
             target, selected = targets[label]
             modules = ["pytest", "pip"] if label == "pipenv" else [
@@ -608,8 +804,11 @@ def run_initialization(root, control, grant, event, live, *, runner=run_child):
         if name.endswith("_offline_resolve_and_install"):
             target, selected = targets[label]
             site = verify_venv(target, py)
-            verify_report(work / (label + "-install-report.json"), wheelhouse, selected)
-            reports[label] = verify_installed(target, site, wheelhouse, selected)
+            report_path = work / (label + "-install-report.json")
+            verify_report(report_path, wheelhouse, selected)
+            generated_hashes[report_path] = digest(report_path)
+            venv_states[target], reports[label] = capture_installed_venv(
+                target, py, wheelhouse, selected, venv_states[target])
             record(event / (label + "-installed.json"), reports[label])
         elif name == "pipenv_generate_actual_lock":
             project = root / "fixtures/six/workspace/py-pipenv"
@@ -640,8 +839,7 @@ def run_initialization(root, control, grant, event, live, *, runner=run_child):
             staged = git_step("mixed_staged", ["diff", "--cached", "--name-only"], mixed)
             require(staged == b"py-direct/safe.txt\n", "MIXED_INDEX")
     live()
-    for path, sha in generated_hashes.items():
-        exact(path, sha)
+    stage_guard()
     for label, (target, selected) in targets.items():
         site = verify_venv(target, py)
         reports[label] = verify_installed(target, site, wheelhouse, selected)
@@ -675,8 +873,11 @@ def main(argv=None):
         require(type(grant["run_id"]) is str and re.fullmatch(r"[a-zA-Z0-9_-]{12,80}", grant["run_id"]),
                 "RUN_ID")
         event = directory(root / "events" / EVENT_NAME)
-        require(regular(event / "consumed", private=True).read_text() == args[3] + "\n"
-                and file_set(event) == {"consumed"}, "BOOTSTRAP_CONSUMED_STATE")
+        require(time.time() < grant["expires_epoch"]
+                and not (event / "revoked").exists()
+                and not (event / "revoked").is_symlink(), "BOOTSTRAP_EXPIRED_OR_REVOKED")
+        os.umask(0o077)
+        claim_bootstrap(event, args[3], grant["run_id"])
         exact(root / "evidence/inputs-candidate.tsv", INPUT_SHA256)
         exact(root / "wheel-acquisition/sources.tsv", SOURCES_SHA256)
         exact(control / "MANIFEST.sha256", grant["control_manifest_sha256"])
@@ -727,8 +928,21 @@ def main(argv=None):
             path = regular(name)
             exact(path, sha)
             fixed[path] = file_stamp(path)
-        for name in ("cpython_stdlib", "pipenv_libexec"):
-            for path, sha in parse_hashes(root / "evidence" / (name + ".sha256")).items():
+        inventories = []
+        for name, installation, files_sha, links_sha in INVENTORIES:
+            files_path = root / "evidence" / (name + ".sha256")
+            links_path = root / "evidence" / (name + ".links")
+            exact(files_path, files_sha)
+            exact(links_path, links_sha)
+            inventory = parse_hashes(files_path)
+            expected_files = {Path(path) for path in inventory}
+            expected_links = {Path(path) for path in links_path.read_text().splitlines()}
+            require(expected_links <= set(links), "INVENTORY_LINK_COVERAGE")
+            original_dirs = verify_inventory_shape(installation, expected_files, expected_links)
+            inventories.append((installation, expected_files, expected_links, original_dirs,
+                                files_path, files_sha, links_path, links_sha))
+            for path, sha in inventory.items():
+                exact(Path(path), sha)
                 fixed[regular(path)] = file_stamp(Path(path))
         for path in (Path(sys.executable), Path(sys.executable).parent.parent / "Python",
                      control / "tools/local_mvp_initialize.py",
@@ -761,11 +975,11 @@ def main(argv=None):
                 require(all(not p.exists() and not p.is_symlink() for p in absent),
                         "SELECTED_ABSENCE_DRIFT")
                 check_dirs()
+                for installation, files, aliases, original_dirs, fp, fs, lp, ls in inventories:
+                    exact(fp, fs)
+                    exact(lp, ls)
+                    verify_inventory_shape(installation, files, aliases, original_dirs)
 
-        os.umask(0o077)
-        record(event / "controller-start.json", {"approval_sha256": args[3],
-                                                "scope": grant["scope"], "run_id": grant["run_id"],
-                                                "native": "NOT_RUN"})
         result = run_initialization(root, control, grant, event, live)
         print(json.dumps(result, sort_keys=True))
         return 0

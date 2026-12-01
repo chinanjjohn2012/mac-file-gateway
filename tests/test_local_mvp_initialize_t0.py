@@ -622,3 +622,46 @@ def test_shell_live_continuation_is_created(bootstrap):
     event = bootstrap["root"]/"events/dependency-initialize"
     rows = (event/"continuation").read_text().splitlines()
     assert rows[0].isdigit() and init.HEX64.fullmatch(rows[1])
+
+@pytest.mark.parametrize("mutation", ["added_source", "changed_seed", "extra_bin", None])
+def test_venv_seed_set_and_snapshot_never_rebaseline(tmp_path, mutation):
+    root = tmp_path.resolve()
+    base = put(root/"base/bin/python3.14", "synthetic interpreter", 0o755)
+    venv = root/"venv"
+    put(venv/"bin/python", base.read_bytes(), 0o755)
+    (venv/"lib/python3.14/site-packages").mkdir(parents=True, mode=0o700)
+    cfg = put(venv/"pyvenv.cfg",
+              f"home = {base.parent}\ninclude-system-site-packages = false\n"
+              f"version = 3.14.7\nexecutable = {base}\n")
+    snapshot = init.capture_venv_seed(venv, base)
+    if mutation == "added_source":
+        put(venv/"lib/python3.14/site-packages/added.pth", "# inert")
+    elif mutation == "changed_seed":
+        cfg.write_text(cfg.read_text() + "# drift\n")
+    elif mutation == "extra_bin":
+        put(venv/"bin/unapproved", "inert")
+    if mutation:
+        with pytest.raises(init.Blocked, match="PRIVATE_INPUT_SET_DRIFT"):
+            init.verify_private_snapshot(venv, snapshot)
+    else:
+        init.verify_private_snapshot(venv, snapshot)
+
+
+@pytest.mark.parametrize("mutation", ["pid", "token", "closed", "revoked"])
+def test_continuation_rejects_missing_or_wrong_live_identity(tmp_path, mutation):
+    event = tmp_path.resolve()
+    token = b"2"*64 + b"\n"
+    approval = "1"*64
+    put(event/"consumed", approval+"\n")
+    put(event/"continuation", f"{os.getpid() + (1 if mutation == 'pid' else 0)}\n"
+        + hashlib.sha256(token).hexdigest()+"\n")
+    if mutation == "revoked":
+        put(event/"revoked", "revoked")
+    fd, writer = os.pipe()
+    if mutation != "closed":
+        os.write(writer, b"3"*64+b"\n" if mutation == "token" else token)
+    os.close(writer)
+    with pytest.raises(init.Blocked, match="BOOTSTRAP"):
+        init.claim_bootstrap(event, approval, "synthetic-event", fd=fd)
+    assert not (event/"controller-start.json").exists()
+    assert (event/"consumed").exists()

@@ -311,7 +311,7 @@ def read_wheel(path):
             require(sha == encoded_hash(b) and size == str(len(b)), "ARCHIVE_RECORD_HASH")
         expected[name] = True
     require(set(expected) == set(entries), "ARCHIVE_RECORD_SET")
-    scripts = set()
+    scripts = {}
     ep = rec.rsplit("/", 1)[0] + "/entry_points.txt"
     if ep in entries:
         c = configparser.ConfigParser(interpolation=None)
@@ -319,10 +319,36 @@ def read_wheel(path):
         c.read_string(entries[ep].decode("utf-8"))
         for group in ("console_scripts", "gui_scripts"):
             if c.has_section(group):
-                scripts.update(c[group])
+                for name, value in c.items(group):
+                    require(re.fullmatch(r"[A-Za-z0-9_.-]+", name) and name not in scripts,
+                            "WHEEL_SCRIPT_NAME")
+                    m = re.fullmatch(r"([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*):"
+                                     r"([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)"
+                                     r"(?:\s*\[[A-Za-z0-9_, -]+\])?", value.strip())
+                    require(m is not None, "WHEEL_SCRIPT_ENTRYPOINT")
+                    scripts[name] = m.groups()
     if "pip" in scripts:
-        scripts.update({"pip3", "pip3.14"})
+        # Pinned pip 26.3 on CPython 3.14, ENSUREPIP_OPTIONS absent.
+        for name in list(scripts):
+            if name != "pip" and re.fullmatch(r"pip\d+(?:\.\d+)?", name):
+                del scripts[name]
+        scripts["pip3"] = scripts["pip"]
+        scripts["pip3.14"] = scripts["pip"]
     return entries, rec, scripts
+
+
+def expected_console_script(venv, entry):
+    """Pinned pip 26.3 distlib's POSIX wrapper, inspected as archive data."""
+    module, func = entry
+    template = (
+        "# -*- coding: utf-8 -*-\nimport re\nimport sys\n"
+        "if __name__ == '__main__':\n"
+        "    from %(module)s import %(import_name)s\n"
+        "    sys.argv[0] = re.sub(r'(-script\\.pyw|\\.exe)?$', '', sys.argv[0])\n"
+        "    sys.exit(%(func)s())\n"
+    )
+    return ("#!" + str(venv / "bin/python") + "\n" + template % {
+        "module": module, "import_name": func.split(".")[0], "func": func}).encode("utf-8")
 
 
 def encoded_hash(data):
@@ -378,6 +404,7 @@ def verify_installed(venv, site, wheelhouse, rows, *, record_paths=None):
             p = regular(site / name, private=True)
             require(p.read_bytes() == content, "INSTALLED_ARCHIVE_BYTES")
         recorded = set()
+        recorded_scripts = set()
         for row in csv.reader(io.StringIO(regular(site / rec, private=True).read_text())):
             require(len(row) == 3, "INSTALLED_RECORD_ROW")
             name, sha, size = row
@@ -398,8 +425,11 @@ def verify_installed(venv, site, wheelhouse, rows, *, record_paths=None):
                 recorded.add(rel)
             else:
                 require(p.parent == venv / "bin" and p.name in scripts
-                        and p.read_bytes().splitlines()[0] == (
-                            "#!" + str(venv / "bin/python")).encode(), "GENERATED_SCRIPT")
+                        and os.access(p, os.X_OK)
+                        and p.read_bytes() == expected_console_script(venv, scripts[p.name]),
+                        "GENERATED_SCRIPT")
+                recorded_scripts.add(p.name)
+        require(recorded_scripts == set(scripts), "GENERATED_SCRIPT_SET")
         require(set(entries) <= recorded and not expected & recorded, "INSTALLED_RECORD_SET")
         expected.update(recorded)
     require(file_set(site) == expected, "UNLISTED_SITE_INPUT")

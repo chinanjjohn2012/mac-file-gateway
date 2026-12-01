@@ -294,7 +294,7 @@ printf '%s\n' "$approval_sha" > "$event/consumed"
 token=$(/usr/bin/perl -e 'open(my $f,"<","/dev/urandom") or exit 1; binmode($f); read($f,my $s,32)==32 or exit 1; print unpack("H*",$s)') || deny CONTINUATION_RANDOM
 [[ "$token" =~ ^[0-9a-f]{64}$ ]] || deny CONTINUATION_RANDOM
 token_sha=$(printf '%s\n' "$token" | stream_sha) || deny CONTINUATION_HASH
-printf '%s\n%s\n' "$" "$token_sha" > "$event/continuation"
+printf '%s\n%s\n' "$$" "$token_sha" > "$event/continuation"
 /usr/bin/perl -MIO::Handle -e '
  for my $path (@ARGV) {
    open(my $f, "<", $path) or die "event open\n";

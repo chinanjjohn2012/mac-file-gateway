@@ -423,3 +423,11 @@ Q1 is still open until the four exact startup source bodies and actual
 selected Pipenv/global dependencies or justified non-selection are
 independently accessible and reviewed. Existing wheel evidence is reused.
 No new actual initialization/native execution authority is granted.
+
+Installed console entry points are checked against the actual pinned pip
+26.3 wheel's inspected distlib POSIX template and declared callable
+(including pip3/pip3.14 aliases), not merely a matching shebang or
+self-reported installed RECORD. The synthetic bootstrap sentinel reads
+the inherited pipe and verifies its digest and exec PID. First repair
+CI exposed a literal dollar character in the shell PID record; corrected
+to the actual exec PID. Actual Mac installer compatibility is NOT_RUN.

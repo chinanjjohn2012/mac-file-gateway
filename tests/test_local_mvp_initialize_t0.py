@@ -65,10 +65,15 @@ def installed(tmp_path):
         meta + "INSTALLER": b"pip\n",
         meta + "REQUESTED": b"",
         "../../../bin/fixture": ("#!" + str(venv / "bin/python") + "\n"
-                                 "from fixture import main\n").encode(),
+                                 "# -*- coding: utf-8 -*-\nimport re\nimport sys\n"
+                                 "if __name__ == '__main__':\n"
+                                 "    from fixture import main\n"
+                                 "    sys.argv[0] = re.sub(r'(-script\\.pyw|\\.exe)?$', '', sys.argv[0])\n"
+                                 "    sys.exit(main())\n").encode(),
     }
     for name, data in generated.items():
-        put(Path(os.path.abspath(site / name)), data)
+        put(Path(os.path.abspath(site / name)), data,
+            0o700 if name.startswith("../../../bin/") else 0o600)
     put(site / rec, record_rows({**contents, **generated}, rec))
     return dict(base=base, venv=venv, site=site, wheelhouse=wheelhouse,
                 rows=(w,), archive=archive, rec=site / rec,
@@ -86,7 +91,7 @@ def test_actual_record_and_archive_bytes_are_reconciled(installed):
 
 
 @pytest.mark.parametrize("change", ["archive", "source", "extra", "pth", "record_hash",
-                                    "outside", "duplicate", "script", "link"])
+                                    "outside", "duplicate", "script", "script_body", "link"])
 def test_installed_or_archive_drift_is_not_accepted(installed, change):
     x = installed
     if change == "archive":
@@ -101,9 +106,10 @@ def test_installed_or_archive_drift_is_not_accepted(installed, change):
         x["rec"].write_text(x["rec"].read_text() + "../../../../outside,sha256=x,0\n")
     elif change == "duplicate":
         x["rec"].write_text(x["rec"].read_text() + x["rec"].read_text().splitlines()[0] + "\n")
-    elif change == "script":
-        bad = b"#!/usr/bin/python3\nraise SystemExit(0)\n"
-        put(x["venv"] / "bin/fixture", bad)
+    elif change in {"script", "script_body"}:
+        bad = (b"#!/usr/bin/python3\n" if change == "script" else
+               ("#!" + str(x["venv"] / "bin/python") + "\n").encode()) + b"# inert wrong body\n"
+        put(x["venv"] / "bin/fixture", bad, 0o700)
         x["rec"].write_bytes(record_rows({**x["contents"], **x["generated"],
                                           "../../../bin/fixture": bad}, x["recname"]))
     else:
@@ -319,7 +325,12 @@ def bootstrap(tmp_path):
         p.mkdir(parents=True, exist_ok=True, mode=0o700)
     python = put(framework/"bin/python3.14",
                  "#!/bin/bash\nprintf '%s\\n' \"$@\" > " + shlex.quote(str(marker))
-                 + "\nprintf 'T0_BOOTSTRAP_SENTINEL_ONLY\\n'\n", 0o700)
+                 + "\nIFS= read -r live_token <&9 || exit 92\n"
+                 + "live_sha=$(printf '%s\\n' \"$live_token\" | /usr/bin/shasum -a 256)\n"
+                 + "continuation=" + shlex.quote(str(root/"events/dependency-initialize/continuation")) + "\n"
+                 + "[[ $(/usr/bin/sed -n '1p' \"$continuation\") = \"$$\" && "
+                 + "$( /usr/bin/sed -n '2p' \"$continuation\") = \"${live_sha%% *}\" ]] || exit 93\n"
+                 + "unset live_token live_sha\nprintf 'T0_BOOTSTRAP_SENTINEL_ONLY\\n'\n", 0o700)
     dylib = put(framework/"Python", "synthetic framework")
     stdlib = framework/"lib/python3.14"
     put(stdlib/"sitecustomize.py", "# synthetic hook\n")

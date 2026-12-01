@@ -431,3 +431,31 @@ self-reported installed RECORD. The synthetic bootstrap sentinel reads
 the inherited pipe and verifies its digest and exec PID. First repair
 CI exposed a literal dollar character in the shell PID record; corrected
 to the actual exec PID. Actual Mac installer compatibility is NOT_RUN.
+
+## LOCAL-M1 qualification-002 remaining repairs (not a grant)
+
+B's remaining selected-input directory coverage and C's remaining local
+Git source pre-admission defect are addressed in one concentrated batch.
+The private input candidate adds nine certifi package/dist-info directory
+name-set digests derived from 28 existing reported file/link paths. The
+135-row expected directory lock has SHA256
+dfebe891b397f2f5827bcec60416e2941556dd0e7b8d3470d1a10643778b6532;
+the other three candidate lists remain byte-identical. This is a derived
+expected set, not a live measurement. At actual preflight every directory
+must resolve to its approved physical path and have the matching immediate
+name set, or refuse without re-baselining or deleting files.
+
+The controller binds each consuming Git step to its exact local repository
+and repeats the existing bounded verify_local_git at dispatch, including
+the source control repository immediately before local clone and the
+destination repository before checkout and subsequent consuming steps.
+The clone also rechecks the source's detached HEAD. The fresh MIXED init
+has no existing source repository. No whole-.git content hashing or new
+source acquisition. T0 exercises the actual dispatch path with inert
+synthetic metadata and a substituted runner: a prior step introducing
+alternates, unsafe config, changed HEAD or missing config must refuse
+before clone dispatch; unchanged metadata reaches the synthetic clone
+and retains the consumed state on its simulated failure. This is not
+actual Git/installer/native execution on the Mac. Original independent
+reviews #6130460710 and #6130468969 remain bound to the old snapshot;
+independent closure and exact separate run approval are required.

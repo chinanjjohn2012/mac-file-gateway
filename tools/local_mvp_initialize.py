@@ -736,7 +736,7 @@ def run_initialization(root, control, grant, event, live, *, runner=run_child):
 
     step_no = 0
 
-    def execute(step):
+    def execute(step, *, git_source=None):
         nonlocal step_no
         step_no += 1
         live()
@@ -752,6 +752,16 @@ def run_initialization(root, control, grant, event, live, *, runner=run_child):
             s["argv"][0] = grant["git_executable"]
             s["env"].update(GIT_EXEC_PATH=grant["git_exec_path"],
                             GIT_OPTIONAL_LOCKS="0")
+            # Requalify the actual repository at each consuming dispatch.
+            # In particular a clean initial control check does not permit
+            # a later local clone to consume newly introduced alternates.
+            if git_source is None:
+                require(s["step"] == "mixed_init_local_only", "GIT_SOURCE_NOT_BOUND")
+            else:
+                dotgit = verify_local_git(git_source)
+                if s["step"] == "product_local_clone_without_checkout":
+                    require(regular(dotgit / "HEAD").read_text() ==
+                            grant["control_head"] + "\n", "CONTROL_HEAD_DRIFT")
         return runner(s, event, step_no, deadline, live)
 
     git_env = next(s["env"] for s in plan["steps"] if s["step"] == "mixed_init_local_only")
@@ -759,7 +769,7 @@ def run_initialization(root, control, grant, event, live, *, runner=run_child):
     def git_step(name, args, cwd=control):
         return execute({"step": name, "argv": ["/usr/bin/git", "-c", "core.fsmonitor=false",
                         "-c", "core.hooksPath=/dev/null", "-C", str(cwd), *args],
-                        "cwd": str(work), "env": git_env})
+                        "cwd": str(work), "env": git_env}, git_source=cwd)
 
     # Before Git can process local config or objects, reject config that
     # could include/redirect sources or invoke external helpers.
@@ -775,12 +785,13 @@ def run_initialization(root, control, grant, event, live, *, runner=run_child):
                                            "tree": grant["control_tree"]})
     reports = {}
     pipenv_rows = tuple(w for w in rows if w.name in PYTEST_NAMES)
+    git_sources = {
+        "product_local_clone_without_checkout": control,
+        "product_exact_checkout": root / "product-checkout",
+        "mixed_stage_synthetic_initial_file": mixed_git.parent,
+    }
     for step in plan["steps"]:
         name = step["step"]
-        if name == "product_exact_checkout":
-            verify_local_git(root / "product-checkout")
-        if name == "mixed_stage_synthetic_initial_file":
-            verify_local_git(root / "fixtures/mixed/workspace")
         label = name.split("_", 1)[0]
         if label in targets:
             target, selected = targets[label]
@@ -804,7 +815,7 @@ def run_initialization(root, control, grant, event, live, *, runner=run_child):
             if name.endswith("_prefix_probe") or name.endswith("_dependency_check"):
                 site = verify_venv(target, py)
                 verify_installed(target, site, wheelhouse, selected)
-        execute(step)
+        execute(step, git_source=git_sources.get(name))
         if name.endswith("_create_copied_venv"):
             target, selected = targets[label]
             venv_states[target] = capture_venv_seed(target, py)

@@ -334,6 +334,7 @@ def bootstrap(tmp_path):
     dylib = put(framework/"Python", "synthetic framework")
     stdlib = framework/"lib/python3.14"
     put(stdlib/"sitecustomize.py", "# synthetic hook\n")
+    put(stdlib/"email/policy.py", "# synthetic baseline source\n")
     (stdlib/"site-packages").symlink_to(global_site)
     pe = put(pipenv/"bin/pipenv", "not executed", 0o700)
     (pipenv/"bin/python").symlink_to(python)
@@ -349,7 +350,7 @@ def bootstrap(tmp_path):
     def listing(p):
         paths = sorted((str(f) for f in p.rglob("*") if f.is_file() and not f.is_symlink()),
                        key=os.fsencode)
-        return "".join(init.digest(Path(f))+"  "+f+"\n" for f in paths)
+        return "".join(sorted(init.digest(Path(f))+"  "+f+"\n" for f in paths))
     def links(p):
         return "".join(f+"\n" for f in sorted(
             (str(f) for f in p.rglob("*") if f.is_symlink()), key=os.fsencode))
@@ -362,6 +363,7 @@ def bootstrap(tmp_path):
     for name, data in (("cpython_stdlib.sha256", stdhash), ("cpython_stdlib.links", stdlinks),
                        ("pipenv_libexec.sha256", pehash), ("pipenv_libexec.links", pelinks)):
         put(root/"evidence"/name, data)
+    current_stdlib = put(root/"evidence/cpython_stdlib.current.candidate", stdhash)
     candidate = put(root/"evidence/inputs-candidate.tsv",
                     f"ROOT\t{root}\nCONTROL_DIRECTORY\t{control}\nUID\t501\n")
     selected = put(root/"evidence/initialize-selected.sha256",
@@ -448,10 +450,27 @@ print(v)
         "control_manifest_sha256": init.digest(manifest), "control_manifest_rows": 3,
         "selected_sha256": init.digest(selected), "selected_links_sha256": init.digest(link_lock),
         "selected_absent_sha256": init.digest(absent), "selected_dirs_sha256": init.digest(dirs),
+        "cpython_stdlib_sha256": init.digest(current_stdlib),
         "git_executable": str(git), "git_exec_path": str(git_exec),
     }
     approval = put(root/"evidence/initialize-approval.json", json.dumps(grant))
     def run(sha=None, env=None):
+        # Synthetic grant assembly only. Production receives immutable
+        # externally approved bytes, never re-baselines during admission.
+        actual = init.digest(approval)
+        bundle = root/"evidence/initialization-grants"/actual
+        members = (("initialize-approval.json", approval),
+                   ("initialize-selected.sha256", selected),
+                   ("initialize-selected.links", link_lock),
+                   ("initialize-selected.absent", absent),
+                   ("initialize-selected.dirs", dirs),
+                   ("cpython_stdlib.sha256", current_stdlib))
+        for name, source in members:
+            target = bundle/name
+            if target.exists():
+                assert target.read_bytes() == source.read_bytes()
+            else:
+                put(target, source.read_bytes())
         return subprocess.run(["/bin/bash", "--noprofile", "--norc", str(shell),
                                "--initialize-reviewed-preparation", str(root),
                                init.digest(approval) if sha is None else sha],
@@ -461,7 +480,8 @@ print(v)
     return dict(run=run, root=root, control=control, marker=marker, python=python,
                 wheel=wheel, approval=approval, grant=grant, global_site=global_site,
                 absent_paths=absent_paths, ca=ca, ca_alias=ca_alias,
-                ca_cellar=ca_cellar, selected=selected, pipenv_python=pipenv/"bin/python")
+                ca_cellar=ca_cellar, selected=selected, pipenv_python=pipenv/"bin/python",
+                stdlib=stdlib, current_stdlib=current_stdlib, listing=listing)
 
 
 def test_shell_full_synthetic_gate_consumes_before_sentinel_and_refuses_replay(bootstrap):
@@ -773,3 +793,44 @@ def test_git_source_rechecked_after_intervening_preparation(tmp_path, monkeypatc
     assert (event/"consumed").read_text() == "synthetic consumed\n"
     assert (event/"control-identity.json").is_file()
     assert not (event/"complete.json").exists()
+
+@pytest.mark.parametrize("change,reason", [
+    ("approved_addition", None),
+    ("unapproved_addition", "TOOL_DRIFT"),
+    ("changed_original", "INVENTORY_EXTENSION"),
+    ("missing_original", "INVENTORY_EXTENSION"),
+    ("new_source", "INVENTORY_EXTENSION"),
+    ("orphan_cache", "INVENTORY_EXTENSION"),
+])
+def test_shell_immutable_grant_stdlib_extension(bootstrap, change, reason):
+    b = bootstrap
+    lib = b["stdlib"]
+    baseline = b["root"]/"evidence/cpython_stdlib.sha256"
+    old = baseline.read_bytes()
+    cache = lib/"email/__pycache__/policy.cpython-314.pyc"
+    if change in {"approved_addition", "unapproved_addition"}:
+        put(cache, "inert synthetic bytes; never executed")
+    elif change == "changed_original":
+        put(lib/"email/policy.py", "# changed")
+    elif change == "missing_original":
+        (lib/"email/policy.py").unlink()
+    elif change == "new_source":
+        put(lib/"email/new_source.py", "# not approved")
+    elif change == "orphan_cache":
+        put(lib/"email/__pycache__/unknown.cpython-314.pyc", "inert")
+    if change != "unapproved_addition":
+        b["current_stdlib"].write_text(b["listing"](lib))
+        b["grant"]["cpython_stdlib_sha256"] = init.digest(b["current_stdlib"])
+        b["approval"].write_text(json.dumps(b["grant"]))
+    result = b["run"]()
+    assert baseline.read_bytes() == old
+    event = b["root"]/"events/dependency-initialize"
+    if reason is None:
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert b["marker"].is_file()
+        assert (event/"consumed").is_file()
+    else:
+        assert result.returncode == 78, result.stdout + result.stderr
+        assert "BLOCKED_INITIALIZE_"+reason in result.stderr
+        assert not b["marker"].exists()
+        assert not event.exists()

@@ -462,15 +462,20 @@ def capture_venv_seed(venv, base_python):
     verify_venv(venv, base_python, empty=True)
     snap = private_snapshot(venv)
     files, dirs = snap
-    allowed = {"pyvenv.cfg", ".gitignore", "bin/python", "bin/python3",
-               "bin/python3.14", "bin/activate", "bin/activate.csh",
+    # CPython 3.14's UTF-8 POSIX setup_python also creates the exact
+    # mathematical italic pi alias U+1D70B + thon with --copies.
+    # It is optional, but if present it must pass the SAME private
+    # regular-file, copied-executable and digest checks as every alias.
+    aliases = ("python", "python3", "python3.14", "\U0001d70bthon")
+    allowed = {"pyvenv.cfg", ".gitignore", "bin/activate", "bin/activate.csh",
                "bin/activate.fish", "bin/Activate.ps1"}
+    allowed.update("bin/" + alias for alias in aliases)
     require({p.relative_to(venv).as_posix() for p in files} <= allowed
             and {p.relative_to(venv).as_posix() for p in dirs} <= {
                 "bin", "include", "include/python3.14", "lib",
                 "lib/python3.14", "lib/python3.14/site-packages"},
             "VENV_SEED_SET")
-    for alias in ("python", "python3", "python3.14"):
+    for alias in aliases:
         p = venv / "bin" / alias
         if p in files:
             require(os.access(p, os.X_OK) and digest(p) == digest(base_python),

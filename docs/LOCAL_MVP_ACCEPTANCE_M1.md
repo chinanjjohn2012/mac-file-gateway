@@ -495,3 +495,41 @@ hard-coded inventory digests or a new controller solely for those additions.
 This does not stop ordinary daily Python from generating more cache files;
 later unreviewed additions are still drift. Never delete global caches to
 make a test pass. No actual new local grant or staging is issued here.
+
+## Actual preparation event 002: copied venv seed compatibility
+
+The operator reported that exact grant 002 passed the OS-only preflight
+and consumed the one-event state. The control HEAD, tree and clean-status
+child receipts returned zero; their stdout digests match the expected
+identities. The runtime copied-venv child also returned zero, then
+capture_venv_seed refused VENV_SEED_SET (78), before wheel installation.
+The operator subsequently reported ten regular files, five directories
+below the seed root, an empty site-packages and four interpreter copies
+with the same pinned base-executable digest. In particular the fourth
+copy is the exact U+1D70B + thon filename.
+
+The actual CPython 3.14.7 stdlib venv/__init__.py is already source
+locked, SHA256
+ac2e7be8e0f0dd0ddc38cc82e3c25c8e12b0c2595525ef39944f5ca3bb14ce72,
+matching upstream commit 823f0323ee6ec1402088b73bce1a38473cac36dc.
+Its POSIX setup_python adds that alias for 3.14 with UTF-8 filesystem
+encoding and copies the executable when --copies is selected.
+The seed allowlist includes only this additional exact alias, not
+arbitrary Unicode names; all aliases require the existing regular-file,
+ownership, single-link, no external write, executable and base-digest
+checks. Existing snapshot and RECORD-derived installed-set closure,
+including the alias stamp, remain mandatory. Inert T0 fixtures reproduce
+the observed seed shape and distinguish the genuine alias from wrong
+bytes, permissions, links, confusable names, other files/directories,
+site hooks and later drift. They do not execute the operator's Python
+or constitute actual initialization.
+
+Event 002 is terminal and consumed. Its partial test root, old grant
+and receipts must remain unchanged. Any further real preparation
+requires a separately authorized fresh private domain, exact path-bound
+candidate and fixture evidence, control identity and new one-event
+approval. Previously verified immutable wheel bytes and applicable
+input locks may be reused after direct verification, not redownloaded
+or silently rebaselined. Do not delete, reset, rename or replay the
+old event, resume partial venvs, modify system Python or launch native
+product commands. No such host operation is authorized by this change.

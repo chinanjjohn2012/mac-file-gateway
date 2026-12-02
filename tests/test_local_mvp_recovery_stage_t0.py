@@ -63,6 +63,9 @@ def recovery(tmp_path):
     old_grant = json.dumps({"root":str(old), "control":str(ctl),
                             "host_sha256":sha(b"SYNTHETIC-ID\n")}).encode()
     grant_sha = sha(old_grant)
+    # mkdir(parents=True, mode=...) does not apply mode to intermediate parents.
+    # Make the synthetic old grant directory private regardless of CI umask.
+    (old/"evidence/initialization-grants").mkdir(mode=0o700)
     put(old/"evidence/initialization-grants"/grant_sha/"initialize-approval.json", old_grant)
     marker = put(old/"events/dependency-initialize/consumed", grant_sha+"\n")
     put(old/"events/dependency-initialize/04-runtime_create_copied_venv.exit.json", "{}")

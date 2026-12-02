@@ -533,3 +533,34 @@ input locks may be reused after direct verification, not redownloaded
 or silently rebaselined. Do not delete, reset, rename or replay the
 old event, resume partial venvs, modify system Python or launch native
 product commands. No such host operation is authorized by this change.
+
+## Preparation recovery 003: exact fresh-domain data, no replay
+
+After the consumed event 002, the original uploaded 48-row candidate and
+10-row fixture manifest were recovered at their exact original hashes.
+The proposed new root is a distinct sibling. The derived candidate changes
+only ROOT and FIXTURE_INVENTORY_SHA256, and the derived fixture manifest
+changes only the root prefix, not relative names or content hashes.
+New candidate SHA256 8d8d9c53159335a4ffa88d4212b02c301cd23cc7b7f6e39eeeb80f4161688cdc;
+new fixture SHA256 cfd5b97a614d8f60a21ad6c94e7fbbce2fc3e6b0312718ccad51f0ff7a45e5e1.
+All other candidate rows are retained historical metadata, not new live
+measurements. The initializer shell, Python controller and dependency plan
+bind only the new exact input (no old-input fallback). The original
+acquisition and selected-evidence collectors intentionally remain pinned
+to the old source candidate; do not rerun them for recovery.
+
+The OS-only recovery-stage candidate requires separate explicit Owner
+approval and verified reviewed source before use. It checks the original
+consumed grant as historical identity evidence, never as current authority.
+It validates both exact path transformations, and verifies the original
+ten fixture files, 37 wheel archives, acquisition source index, original
+four inventory pairs and fixed 441-file product staging plus its manifest
+before the first write. Only these fixed original data files are copied to
+an exclusively created fresh sibling root, with private ownership/modes,
+source/destination hashes and a separate empty event directory. Existing
+old event, grant, partial work and generated venv are not copied or changed.
+No new grant, interpreter/installer execution, download, cleanup, retry,
+product operation or native authorization is provided. A partial new root
+is preserved on failure. Actual live input/host/expiry verification and
+independent preparation qualification still precede a new one-event
+initialization grant. No claim of descendant cleanup or host isolation.

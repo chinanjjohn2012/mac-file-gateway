@@ -13,7 +13,7 @@ BASE=/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Version
 PIPENV_ROOT=/opt/homebrew/Cellar/pipenv/2026.7.1/libexec
 CA_FILE=/opt/homebrew/etc/ca-certificates/cert.pem
 CA_SHA=2907fa07d144ade2c5afb3abaad65610ff9e88e31bb576bcb0b09ebff3b8295a
-INPUT_SHA=d0e7078e07e6e8b3b673eff238382d29e506d0d46fa965d0e0135093bfd1a075
+INPUT_SHA=8d8d9c53159335a4ffa88d4212b02c301cd23cc7b7f6e39eeeb80f4161688cdc
 WHEEL_SHA=dc69c1a55949deb977175db56c7d1758c9d6d5b69167d79ac7a510cddd09364a
 SOURCES_SHA=7dfc31384b0522545974539003669f5680533e0bcec07a6f0d74446efc5e0846
 STARTED=$SECONDS
@@ -305,12 +305,12 @@ while IFS= read -r line; do
     count=$((count+1))
 done < "$lock"
 [[ "$count" = 37 ]] || deny WHEEL_SET
-# Existing fixture inventory is bound by its original candidate hash.
+# The exact derived recovery fixture inventory is fixed before execution.
 fixtures="$root/evidence/fixtures.sha256"
-private_file "$fixtures" && match_file "$fixtures" 86c7e3c8f774d475c4e02a383efa373f1d22cb2262d21171361fa73a9b8ee478 || deny FIXTURES
+private_file "$fixtures" && match_file "$fixtures" cfd5b97a614d8f60a21ad6c94e7fbbce2fc3e6b0312718ccad51f0ff7a45e5e1 || deny FIXTURES
 actual=$(/usr/bin/find -P "$root/fixtures" -type f -exec /usr/bin/shasum -a 256 {} + | /usr/bin/sort | stream_sha) || deny FIXTURES
 special=$(/usr/bin/find -P "$root/fixtures" ! -type f ! -type d -print) || deny FIXTURES
-[[ "$actual" = 86c7e3c8f774d475c4e02a383efa373f1d22cb2262d21171361fa73a9b8ee478 && -z "$special" ]] || deny FIXTURES
+[[ "$actual" = cfd5b97a614d8f60a21ad6c94e7fbbce2fc3e6b0312718ccad51f0ff7a45e5e1 && -z "$special" ]] || deny FIXTURES
 bounded
 match_file "$grant" "$approval_sha" || deny APPROVAL_DRIFT
 # Atomic exclusive event consumption. Keep it even on a later refusal.

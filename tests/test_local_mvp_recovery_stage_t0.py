@@ -1,0 +1,197 @@
+"""Recovery staging T0: synthetic private old/new domains and OS probes only."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+import pytest
+
+from tools import local_mvp_initialize as init
+from tools import local_mvp_dependency_plan as plan
+
+ROOT = Path(__file__).resolve().parents[1]
+OLD_INPUT = "d0e7078e07e6e8b3b673eff238382d29e506d0d46fa965d0e0135093bfd1a075"
+OLD_FIXTURE = "86c7e3c8f774d475c4e02a383efa373f1d22cb2262d21171361fa73a9b8ee478"
+OLD_GRANT = "edfe00ec8f6fea3082a65854680aaa2edf0e0633a0ae43cbef38c5b1fa825561"
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def put(path, data, mode=0o600):
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    path.write_bytes(data.encode() if isinstance(data, str) else data)
+    path.chmod(mode)
+    return path
+
+
+@pytest.fixture
+def recovery(tmp_path):
+    base = tmp_path.resolve()
+    old = base / "mfg-local-m1.old"
+    new = base / "mfg-local-m1.new"
+    ctl = base / "control"
+    probes = base / "probes"
+    for p in (old, old/"evidence", old/"events", old/"fixtures",
+              old/"product-source", old/"wheelhouse", old/"wheel-acquisition"):
+        p.mkdir(mode=0o700, parents=True, exist_ok=True)
+    rel = "fixtures/six/workspace/go-project/fixture.go"
+    fixture = put(old/rel, b"inert fixture")
+    old_f = f"{sha(fixture.read_bytes())}  {fixture}\n"
+    new_f = old_f.replace(str(old), str(new))
+    old_i = (f"EVIDENCE\tPREPARATION_CANDIDATE_ONLY\nROOT\t{old}\n"
+             f"CONTROL_DIRECTORY\t{ctl}\nUID\t501\n"
+             f"FIXTURE_INVENTORY_SHA256\t{sha(old_f.encode())}\n")
+    new_i = old_i.replace(str(old), str(new)).replace(
+        sha(old_f.encode()), sha(new_f.encode()))
+    put(old/"evidence/inputs-candidate.tsv", old_i)
+    put(old/"evidence/fixtures.sha256", old_f)
+    product = put(old/"product-source/README.md", b"inert product")
+    exe = put(old/"product-source/tools/g05_ci_admission.py", b"inert executable", 0o700)
+    pm = "".join(f"{sha(p.read_bytes())}  ./{p.relative_to(old/'product-source')}\n"
+                 for p in (product, exe))
+    put(old/"product-source/MANIFEST.sha256", pm)
+    put(ctl/"tools/local_mvp_product_source.sha256", pm)
+    wheel = put(old/"wheelhouse/a-1-py3-none-any.whl", b"inert wheel")
+    wl = f"{sha(wheel.read_bytes())}  {wheel.name}\n"
+    put(ctl/"tools/local_mvp_wheels_cp314_arm64.sha256", wl)
+    src = b"inert original index\n"
+    put(old/"wheel-acquisition/sources.tsv", src)
+    old_grant = json.dumps({"root":str(old), "control":str(ctl),
+                            "host_sha256":sha(b"SYNTHETIC-ID\n")}).encode()
+    grant_sha = sha(old_grant)
+    put(old/"evidence/initialization-grants"/grant_sha/"initialize-approval.json", old_grant)
+    marker = put(old/"events/dependency-initialize/consumed", grant_sha+"\n")
+    put(old/"events/dependency-initialize/04-runtime_create_copied_venv.exit.json", "{}")
+    put(old/"runtime-python/bin/python", b"must not copy", 0o700)
+    put(old/"dependency-preparation/private-output", b"must not copy")
+    text = (ROOT/"tools/local_mvp_recovery_stage.sh").read_text()
+    for name, digest in (
+        ("cpython_stdlib.sha256","345297502ac3320c6d2e5262348a78634bc2ef02a0fa83c57e065cfd68fb0f24"),
+        ("cpython_stdlib.links","cb6510452a78b7f589cb3a1b04265002e460971c8293683b2603819e53d8d27e"),
+        ("pipenv_libexec.sha256","d648d73b5185c0244b5414854e8ec9267d51baac53e39b08fb55d55a1d87a329"),
+        ("pipenv_libexec.links","5662ff9536d98ad21ebe89a5190b1367b3fa07bd6b890763f5a810b04eff037d"),
+        ("go_stdlib.sha256","64285e9169a955aec904700e3998c5a247a64e9644ad31f478515c15e3e87abc"),
+        ("go_stdlib.links",sha(b"")),
+        ("go_tools.sha256","57c865622e9c9c06e7a48f9c26470345cdac2151fd6d5630e2139b223c4c0604"),
+        ("go_tools.links",sha(b"")),
+    ):
+        data = name.encode()
+        put(old/"evidence"/name, data)
+        text = text.replace(digest+" "+name,sha(data)+" "+name)
+    fake_id = put(probes/"id", "#!/bin/bash\nprintf '501\\n'\n", 0o700)
+    fake_uname = put(probes/"uname", "#!/bin/bash\ncase \"$1\" in -s) echo Darwin;; -m) echo arm64;; *) exit 99;; esac\n", 0o700)
+    fake_sw = put(probes/"sw", "#!/bin/bash\ncase \"$1\" in -productVersion) echo 26.6.2;; -buildVersion) echo 25G83;; *) exit 99;; esac\n", 0o700)
+    fake_ioreg = put(probes/"ioreg", "#!/bin/bash\nprintf '\"IOPlatformUUID\" = \"SYNTHETIC-ID\"\\n'\n", 0o700)
+    fake_stat = put(probes/"stat", "#!"+sys.executable+"\n"+"""
+import os, stat, sys
+s=os.stat(sys.argv[-1])
+m=format(stat.S_IMODE(s.st_mode),"o")
+print({"%u:%Lp":f"501:{m}","%u:%Lp:%l":f"501:{m}:{s.st_nlink}"}[sys.argv[2]])
+""",0o700)
+    fake_plutil = put(probes/"plutil", "#!"+sys.executable+"\n"+"""
+import json,sys
+print(json.load(open(sys.argv[-1]))[sys.argv[2]])
+""",0o700)
+    replacements = {
+        OLD_INPUT:sha(old_i.encode()), init.INPUT_SHA256:sha(new_i.encode()),
+        OLD_FIXTURE:sha(old_f.encode()), init.FIXTURE_SHA256:sha(new_f.encode()),
+        OLD_GRANT:grant_sha, init.PRODUCT_MANIFEST:sha(pm.encode()),
+        init.WHEEL_SHA256:sha(wl.encode()), init.SOURCES_SHA256:sha(src),
+        "PRODUCT_COUNT=441":"PRODUCT_COUNT=2", "WHEEL_COUNT=37":"WHEEL_COUNT=1",
+        "FIXTURE_COUNT=10":"FIXTURE_COUNT=1",
+        "/usr/bin/id":str(fake_id), "/usr/bin/uname":str(fake_uname),
+        "/usr/bin/sw_vers":str(fake_sw), "/usr/sbin/ioreg":str(fake_ioreg),
+        "/usr/bin/stat":str(fake_stat), "/usr/bin/plutil":str(fake_plutil),
+    }
+    for key, value in replacements.items():
+        assert key in text, key
+        text=text.replace(key,value)
+    script = put(ctl/"tools/local_mvp_recovery_stage.sh",text)
+    def run(dest=new):
+        return subprocess.run(
+            ["/bin/bash","--noprofile","--norc",str(script),"--stage-recovery-only",str(old),str(dest)],
+            cwd=ctl,env={"PATH":"/usr/bin:/bin:/usr/sbin:/sbin","LC_ALL":"C","HOME":str(base)},
+            capture_output=True,text=True,timeout=30)
+    return dict(old=old,new=new,ctl=ctl,run=run,marker=marker,fixture=fixture,
+                wheel=wheel,product=product,new_i=new_i,new_f=new_f,rel=rel)
+
+
+def old_snapshot(root):
+    return {str(p.relative_to(root)): (p.stat().st_mode,p.stat().st_ino,p.read_bytes())
+            for p in root.rglob("*") if p.is_file()}
+
+
+def test_recovery_copy_only_preserves_consumed_domain(recovery):
+    x=recovery
+    before=old_snapshot(x["old"])
+    r=x["run"]()
+    assert r.returncode==0, r.stdout+r.stderr
+    assert "RECOVERY_CANDIDATE_STAGED_NOT_QUALIFIED" in r.stdout
+    assert old_snapshot(x["old"])==before
+    n=x["new"]
+    assert (n/"evidence/inputs-candidate.tsv").read_text()==x["new_i"]
+    assert (n/"evidence/fixtures.sha256").read_text()==x["new_f"]
+    assert (n/x["rel"]).read_bytes()==x["fixture"].read_bytes()
+    assert (n/"product-source/tools/g05_ci_admission.py").stat().st_mode & 0o100
+    assert (n/"fixtures/six/workspace/go-project/bin").is_dir()
+    assert not list((n/"events").iterdir())
+    for rel in ("runtime-python","dependency-preparation","product-checkout",
+                "evidence/initialization-grants","fixtures/six/workspace/py-pipenv/.venv"):
+        assert not (n/rel).exists()
+    again=x["run"]()
+    assert again.returncode==78 and "NEW_EXISTS" in again.stderr
+    assert old_snapshot(x["old"])==before
+
+
+@pytest.mark.parametrize("mutation", ["missing_consumed","wrong_marker","wrong_fixture","extra_fixture",
+    "wrong_wheel","extra_wheel","wrong_product","link","hardlink","existing_destination",
+    "wrong_destination","old_candidate"])
+def test_recovery_rejects_drift_before_any_new_root(recovery, mutation):
+    x=recovery; n=x["new"]; dest=n
+    if mutation=="missing_consumed":
+        x["marker"].unlink()
+    elif mutation=="wrong_marker":
+        x["marker"].write_text("wrong\n")
+    elif mutation=="wrong_fixture":
+        x["fixture"].write_bytes(b"changed")
+    elif mutation=="extra_fixture":
+        put(x["old"]/"fixtures/unexpected",b"no")
+    elif mutation=="wrong_wheel":
+        x["wheel"].write_bytes(b"changed")
+    elif mutation=="extra_wheel":
+        put(x["old"]/"wheelhouse/unexpected",b"no")
+    elif mutation=="wrong_product":
+        x["product"].write_bytes(b"changed")
+    elif mutation=="link":
+        target=x["old"]/"separate"
+        target.write_bytes(x["fixture"].read_bytes()); x["fixture"].unlink()
+        x["fixture"].symlink_to(target)
+    elif mutation=="hardlink":
+        os.link(x["wheel"],x["old"]/"linked-wheel")
+    elif mutation=="existing_destination":
+        put(n/"keep",b"do not overwrite")
+    elif mutation=="wrong_destination":
+        dest=n.with_name("mfg-local-m1.unapproved")
+    else:
+        (x["old"]/"evidence/inputs-candidate.tsv").write_text("wrong\n")
+    r=x["run"](dest)
+    assert r.returncode==78, r.stdout+r.stderr
+    if mutation=="existing_destination":
+        assert list(n.iterdir())==[n/"keep"] and (n/"keep").read_bytes()==b"do not overwrite"
+    else:
+        assert not n.exists() and not dest.exists()
+
+
+def test_recovery_bindings_match_exact_new_initializer_and_plan():
+    script=(ROOT/"tools/local_mvp_recovery_stage.sh").read_text()
+    boot=(ROOT/"tools/local_mvp_initialize.sh").read_text()
+    assert f"NEW_INPUT={init.INPUT_SHA256}\n" in script
+    assert f"NEW_FIXTURE={init.FIXTURE_SHA256}\n" in script
+    assert f"INPUT_SHA={init.INPUT_SHA256}\n" in boot
+    assert init.FIXTURE_SHA256 in boot
+    assert plan.INPUT_CANDIDATE_SHA256==init.INPUT_SHA256
+    assert init.INPUT_SHA256!=OLD_INPUT and init.FIXTURE_SHA256!=OLD_FIXTURE

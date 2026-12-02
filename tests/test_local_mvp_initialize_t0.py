@@ -544,7 +544,7 @@ print(v)
         "cb6510452a78b7f589cb3a1b04265002e460971c8293683b2603819e53d8d27e": hash_text(stdlinks),
         "d648d73b5185c0244b5414854e8ec9267d51baac53e39b08fb55d55a1d87a329": hash_text(pehash),
         "5662ff9536d98ad21ebe89a5190b1367b3fa07bd6b890763f5a810b04eff037d": hash_text(pelinks),
-        "86c7e3c8f774d475c4e02a383efa373f1d22cb2262d21171361fa73a9b8ee478": init.digest(fixtures),
+        init.FIXTURE_SHA256: init.digest(fixtures),
         '"$count" -gt 472': '"$count" -gt 2',
         '= 37 ]]': '= 1 ]]',
     }

@@ -17,7 +17,7 @@ from typing import NamedTuple
 LOCK_SHA256 = "dc69c1a55949deb977175db56c7d1758c9d6d5b69167d79ac7a510cddd09364a"
 LOCK_PATH = Path(__file__).with_name("local_mvp_wheels_cp314_arm64.sha256")
 PRODUCT_HEAD = "6b984e5a7ffb6dc80c96bb33841465503ad6b584"
-INPUT_CANDIDATE_SHA256 = "d0e7078e07e6e8b3b673eff238382d29e506d0d46fa965d0e0135093bfd1a075"
+INPUT_CANDIDATE_SHA256 = "8d8d9c53159335a4ffa88d4212b02c301cd23cc7b7f6e39eeeb80f4161688cdc"
 BASE_PYTHON = "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14"
 PIPENV = "/opt/homebrew/Cellar/pipenv/2026.7.1/libexec/bin/pipenv"
 GO = "/usr/local/go/bin/go"

@@ -40,7 +40,7 @@ BASE_PYTHON = Path("/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.fr
 APPROVAL_NAME = "initialize-approval.json"
 SELECTED_NAME = "initialize-selected.sha256"
 EVENT_NAME = "dependency-initialize"
-INPUT_SHA256 = "d0e7078e07e6e8b3b673eff238382d29e506d0d46fa965d0e0135093bfd1a075"
+INPUT_SHA256 = "8d8d9c53159335a4ffa88d4212b02c301cd23cc7b7f6e39eeeb80f4161688cdc"
 WHEEL_SHA256 = "dc69c1a55949deb977175db56c7d1758c9d6d5b69167d79ac7a510cddd09364a"
 SOURCES_SHA256 = "7dfc31384b0522545974539003669f5680533e0bcec07a6f0d74446efc5e0846"
 PRODUCT_HEAD = "6b984e5a7ffb6dc80c96bb33841465503ad6b584"
@@ -52,7 +52,7 @@ PYTEST_NAMES = {"pytest", "packaging", "iniconfig", "pluggy", "pygments", "pip"}
 HEX64 = re.compile(r"[0-9a-f]{64}")
 HEX40 = re.compile(r"[0-9a-f]{40}")
 MAX_SECONDS = 1800
-FIXTURE_SHA256 = "86c7e3c8f774d475c4e02a383efa373f1d22cb2262d21171361fa73a9b8ee478"
+FIXTURE_SHA256 = "cfd5b97a614d8f60a21ad6c94e7fbbce2fc3e6b0312718ccad51f0ff7a45e5e1"
 PIPENV_ROOT = PIPENV_INTERPRETER.parent.parent
 INVENTORIES = (
     ("cpython_stdlib", BASE_PYTHON.parent.parent / "lib/python3.14",

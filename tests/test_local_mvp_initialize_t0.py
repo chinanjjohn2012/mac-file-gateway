@@ -36,14 +36,114 @@ def record_rows(contents, self_name):
     return b.getvalue().encode()
 
 
+# CPython v3.14.7 Lib/venv/__init__.py setup_python adds U+1D70B + thon
+# on UTF-8 POSIX; this is an inert reproduction of the operator's event
+# 002 observed file/dir shape, not execution of the observed binaries.
+CP314_ALIAS = "\U0001d70bthon"
+
+
+def make_observed_seed(base_python, venv, *, extra_alias=True):
+    aliases = ("python", "python3", "python3.14")
+    if extra_alias:
+        aliases += (CP314_ALIAS,)
+    for name in aliases:
+        put(venv / "bin" / name, base_python.read_bytes(), 0o755)
+    for name in ("activate", "activate.csh", "activate.fish", "Activate.ps1"):
+        put(venv / "bin" / name, "# inert activation template\n", 0o644)
+    (venv / "include").mkdir(mode=0o700)
+    (venv / "lib/python3.14/site-packages").mkdir(parents=True, mode=0o700)
+    put(venv / ".gitignore", "# Created by venv\n*\n")
+    put(venv / "pyvenv.cfg",
+        f"home = {base_python.parent}\ninclude-system-site-packages = false\n"
+        f"version = 3.14.7\nexecutable = {base_python}\n")
+    return venv / "bin" / CP314_ALIAS
+
+
+@pytest.mark.parametrize("extra_alias", [True, False])
+def test_cpython314_observed_seed_shape(tmp_path, extra_alias):
+    root = tmp_path.resolve()
+    base_python = put(root / "base/bin/python3.14", b"inert interpreter", 0o755)
+    venv = root / "venv"
+    alias = make_observed_seed(base_python, venv, extra_alias=extra_alias)
+    files, dirs = init.capture_venv_seed(venv, base_python)
+    assert (alias in files) == extra_alias
+    assert len(files) == (10 if extra_alias else 9)
+    assert len(dirs) == 5
+    init.verify_private_snapshot(venv, (files, dirs))
+
+
+@pytest.mark.parametrize("mutation,reason", [
+    ("wrong_bytes", "COPIED_PYTHON_ALIAS"),
+    ("no_exec", "COPIED_PYTHON_ALIAS"),
+    ("writable", "PRIVATE_FILE"),
+    ("symlink", "PRIVATE_INPUT_LINK"),
+    ("hardlink", "PRIVATE_FILE"),
+    ("confusable", "VENV_SEED_SET"),
+    ("unknown_file", "VENV_SEED_SET"),
+    ("unknown_dir", "VENV_SEED_SET"),
+    ("site_hook", "VENV_SEED_NOT_EMPTY"),
+])
+def test_cpython314_seed_alias_refusals(tmp_path, mutation, reason):
+    root = tmp_path.resolve()
+    base_python = put(root / "base/bin/python3.14", b"inert interpreter", 0o755)
+    venv = root / "venv"
+    alias = make_observed_seed(base_python, venv)
+    if mutation == "wrong_bytes":
+        alias.write_bytes(b"wrong interpreter")
+    elif mutation == "no_exec":
+        alias.chmod(0o644)
+    elif mutation == "writable":
+        alias.chmod(0o775)
+    elif mutation in {"symlink", "hardlink"}:
+        alias.unlink()
+        if mutation == "symlink":
+            alias.symlink_to(base_python)
+        else:
+            os.link(base_python, alias)
+    elif mutation == "confusable":
+        alias.rename(venv / "bin" / "\u03c0thon")
+    elif mutation == "unknown_file":
+        put(venv / "bin" / "unapproved", b"inert")
+    elif mutation == "unknown_dir":
+        (venv / "unknown").mkdir(mode=0o700)
+    elif mutation == "site_hook":
+        put(venv / "lib/python3.14/site-packages/unknown.pth", b"# inert\n")
+    with pytest.raises(init.Blocked, match=reason):
+        init.capture_venv_seed(venv, base_python)
+
+
+@pytest.mark.parametrize("mutation", ["bytes", "removed", "mode"])
+def test_cpython314_seed_alias_cannot_drift_after_capture(tmp_path, mutation):
+    root = tmp_path.resolve()
+    base_python = put(root / "base/bin/python3.14", b"inert interpreter", 0o755)
+    venv = root / "venv"
+    alias = make_observed_seed(base_python, venv)
+    seed = init.capture_venv_seed(venv, base_python)
+    if mutation == "bytes":
+        alias.write_bytes(b"changed")
+    elif mutation == "removed":
+        alias.unlink()
+    else:
+        alias.chmod(0o644)
+    with pytest.raises(init.Blocked, match="PRIVATE_INPUT_SET_DRIFT"):
+        init.verify_private_snapshot(venv, seed)
+
+
 @pytest.fixture
-def installed(tmp_path):
+def installed(tmp_path, request):
     base = tmp_path.resolve()
     wheelhouse = base / "wheelhouse"
     wheelhouse.mkdir(mode=0o700)
     venv = base / "venv"
     site = venv / "lib/python3.14/site-packages"
-    site.mkdir(parents=True, mode=0o700)
+    seed = None
+    base_python = None
+    if getattr(request, "param", None) == "cpython314":
+        base_python = put(base / "base/bin/python3.14", b"inert interpreter", 0o755)
+        make_observed_seed(base_python, venv)
+        seed = init.capture_venv_seed(venv, base_python)
+    else:
+        site.mkdir(parents=True, mode=0o700)
     meta = "fixture-1.0.dist-info/"
     rec = meta + "RECORD"
     contents = {
@@ -77,7 +177,28 @@ def installed(tmp_path):
     put(site / rec, record_rows({**contents, **generated}, rec))
     return dict(base=base, venv=venv, site=site, wheelhouse=wheelhouse,
                 rows=(w,), archive=archive, rec=site / rec,
-                contents=contents, generated=generated, recname=rec)
+                contents=contents, generated=generated, recname=rec,
+                seed=seed, base_python=base_python)
+
+
+@pytest.mark.parametrize("installed", ["cpython314"], indirect=True)
+@pytest.mark.parametrize("mutation", [None, "changed_alias", "extra_bin"])
+def test_cpython314_seed_and_installed_record_closure(installed, mutation):
+    x = installed
+    alias = x["venv"] / "bin" / CP314_ALIAS
+    if mutation == "changed_alias":
+        alias.write_bytes(b"changed after seed admission")
+    elif mutation == "extra_bin":
+        put(x["venv"] / "bin" / "unapproved", b"inert")
+    args = (x["venv"], x["base_python"], x["wheelhouse"], x["rows"], x["seed"])
+    if mutation:
+        with pytest.raises(init.Blocked, match="VENV_GENERATED_SET"):
+            init.capture_installed_venv(*args)
+    else:
+        snap, summary = init.capture_installed_venv(*args)
+        assert snap[0][alias] == x["seed"][0][alias]
+        assert summary["wheels"] == 1
+        init.verify_private_snapshot(x["venv"], snap)
 
 
 def test_actual_record_and_archive_bytes_are_reconciled(installed):

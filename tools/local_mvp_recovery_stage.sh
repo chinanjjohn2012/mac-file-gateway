@@ -11,6 +11,9 @@ unset CDPATH
 OLD_INPUT=d0e7078e07e6e8b3b673eff238382d29e506d0d46fa965d0e0135093bfd1a075
 NEW_INPUT=8d8d9c53159335a4ffa88d4212b02c301cd23cc7b7f6e39eeeb80f4161688cdc
 OLD_FIXTURE=86c7e3c8f774d475c4e02a383efa373f1d22cb2262d21171361fa73a9b8ee478
+# Derived from exact prior plan Blob 4aba211954784d956a7031a48b32189fe8d1cc2a,
+# old root and locked pytest 9.1.1. Expected 215 bytes; NOT a live rebaseline.
+OLD_PIPFILE_SHA=1145e54b95474e2b4c3bc32aeafc3e339e0776b39b03d7dead46c091880f7c3e
 NEW_FIXTURE=cfd5b97a614d8f60a21ad6c94e7fbbce2fc3e6b0312718ccad51f0ff7a45e5e1
 OLD_GRANT=edfe00ec8f6fea3082a65854680aaa2edf0e0633a0ae43cbef38c5b1fa825561
 PRODUCT_SHA=64455ca2d9bedfd42db4f47aa5ed0a4a63a5b3612fea6d3e4bad169617dc18cf
@@ -134,7 +137,14 @@ while IFS= read -r line; do
     count=$((count+1))
 done < "$fixtures"
 [[ "$count" = "$FIXTURE_COUNT" ]] || deny FIXTURE_COUNT
-set_check "$old/fixtures" "$(/usr/bin/awk '{print substr($0,67)}' "$fixtures" | /usr/bin/sort | stream_sha)"
+# Event 002 reached the runtime venv child only AFTER the prior plan wrote
+# its root-specific Pipfile. Require that exact known old generated file,
+# but never register it for copying. No wildcard or general extra-file skip.
+old_pipfile="$old/fixtures/six/workspace/py-pipenv/Pipfile"
+exact "$old_pipfile" "$OLD_PIPFILE_SHA" 600 || deny OLD_GENERATED_PIPFILE
+old_fixture_set=$({ /usr/bin/awk '{print substr($0,67)}' "$fixtures"; printf '%s\n' "$old_pipfile"; } |
+                  /usr/bin/sort | stream_sha) || deny SOURCE_SET
+set_check "$old/fixtures" "$old_fixture_set"
 count=0
 while IFS= read -r line; do
     hash="${line%% *}"; name="${line#*  ./}"
@@ -192,7 +202,13 @@ printf '%s\n' "$new_candidate" > "$new/evidence/inputs-candidate.tsv"
 printf '%s\n' "$new_fixtures" > "$new/evidence/fixtures.sha256"
 exact "$new/evidence/inputs-candidate.tsv" "$NEW_INPUT" 600 &&
     exact "$new/evidence/fixtures.sha256" "$NEW_FIXTURE" 600 || deny NEW_LOCK
-exact "$candidate" "$OLD_INPUT" 600 && exact "$fixtures" "$OLD_FIXTURE" 600 &&
+# Recheck the original generated evidence and exact old/new file sets.
+# New fixtures must still be the ten originals only; the new initializer
+# will create its own Pipfile. Partial output is never removed or retried.
+set_check "$new/fixtures" "$(/usr/bin/awk '{print substr($0,67)}' "$new/evidence/fixtures.sha256" | /usr/bin/sort | stream_sha)"
+set_check "$old/fixtures" "$old_fixture_set"
+exact "$old_pipfile" "$OLD_PIPFILE_SHA" 600 &&
+    exact "$candidate" "$OLD_INPUT" 600 && exact "$fixtures" "$OLD_FIXTURE" 600 &&
     exact "$old_grant" "$OLD_GRANT" 600 &&
     exact "$marker" "$(printf '%s\n' "$OLD_GRANT" | stream_sha)" 600 || deny ORIGINAL_DRIFT
 printf 'EVIDENCE\tRECOVERY_COPY_ONLY_NOT_QUALIFIED\nOLD_GRANT_SHA256\t%s\nOLD_INPUT_SHA256\t%s\nNEW_INPUT_SHA256\t%s\nOLD_FIXTURE_SHA256\t%s\nNEW_FIXTURE_SHA256\t%s\n' \

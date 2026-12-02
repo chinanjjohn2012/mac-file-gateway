@@ -564,3 +564,32 @@ product operation or native authorization is provided. A partial new root
 is preserved on failure. Actual live input/host/expiry verification and
 independent preparation qualification still precede a new one-event
 initialization grant. No claim of descendant cleanup or host isolation.
+
+## Recovery 003 concentrated repair: old generated Pipfile
+
+Qualification-005 independently found the same legal recovery-path defect
+(B P2-CTRL-M1-03 and C P2-CM1-RECOVERY-005-01). The prior exact plan
+4aba211954784d956a7031a48b32189fe8d1cc2a generates the old root-specific
+Pipfile from the locked pytest 9.1.1 wheel before any foreign child.
+The prior controller writes every planned file before the control Git
+and runtime venv children. Thus the operator-reported consumed 002
+failure after runtime venv creation legitimately leaves the original
+ten fixture files PLUS that generated Pipfile. Its independently derived
+expected 215-byte SHA256 is
+1145e54b95474e2b4c3bc32aeafc3e339e0776b39b03d7dead46c091880f7c3e.
+This is an expected identity, not an observed live measurement.
+
+Require that exact old regular private single-link 0600 file at the
+single old generated path, with exact digest and physical parent.
+The old fixture file set must be precisely the ten manifest originals
+plus that known generated file. Do not register or copy it. Recheck
+old generated evidence and both exact fixture sets after copying; the
+new set contains the ten originals only. Missing, changed, wrong-path,
+linked or mispermissioned old generated evidence or any other unexpected
+file refuses. Preserve the old domain and any incomplete new root.
+No authorization or change to product or existing input locks, no
+replay or rebaseline, no removal/rename of old files. The new initializer
+will generate a new path-specific Pipfile only under a separately issued
+one-event grant. T0 fixtures model the ten original names with inert
+bodies plus the exact old-plan generated file, consumed marker, receipts
+and partial preparation resources. No actual user host execution.

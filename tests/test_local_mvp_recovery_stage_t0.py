@@ -150,10 +150,15 @@ def test_recovery_copy_only_preserves_consumed_domain(recovery):
     assert old_snapshot(x["old"])==before
 
 
-@pytest.mark.parametrize("mutation", ["missing_consumed","wrong_marker","wrong_fixture","extra_fixture",
-    "wrong_wheel","extra_wheel","wrong_product","link","hardlink","existing_destination",
-    "wrong_destination","old_candidate"])
-def test_recovery_rejects_drift_before_any_new_root(recovery, mutation):
+@pytest.mark.parametrize("mutation,reason", [
+    ("missing_consumed", "OLD_EVENT"), ("wrong_marker", "OLD_EVENT"),
+    ("wrong_fixture", "SOURCE_FILE"), ("extra_fixture", "SOURCE_SET"),
+    ("wrong_wheel", "SOURCE_FILE"), ("extra_wheel", "SOURCE_SET"),
+    ("wrong_product", "SOURCE_FILE"), ("link", "SOURCE_FILE"),
+    ("hardlink", "SOURCE_FILE"), ("existing_destination", "NEW_EXISTS"),
+    ("wrong_destination", "FIXTURE_REBIND"), ("old_candidate", "ORIGINAL_LOCK"),
+])
+def test_recovery_rejects_drift_before_any_new_root(recovery, mutation, reason):
     x=recovery; n=x["new"]; dest=n
     if mutation=="missing_consumed":
         x["marker"].unlink()
@@ -183,6 +188,7 @@ def test_recovery_rejects_drift_before_any_new_root(recovery, mutation):
         (x["old"]/"evidence/inputs-candidate.tsv").write_text("wrong\n")
     r=x["run"](dest)
     assert r.returncode==78, r.stdout+r.stderr
+    assert "STATUS=BLOCKED_RECOVERY_STAGE_" + reason in r.stderr, r.stderr
     if mutation=="existing_destination":
         assert list(n.iterdir())==[n/"keep"] and (n/"keep").read_bytes()==b"do not overwrite"
     else:

@@ -190,7 +190,9 @@ print(Path({str(status_file)!r}).read_text(), end="")
         "/usr/bin/stat": str(fake_stat), "/usr/bin/plutil": str(fake_plutil),
         "/usr/bin/curl": str(fake_curl), "COUNT=37": "COUNT=1",
         plan.LOCK_SHA256: digest(raw.encode()),
-        plan.INPUT_CANDIDATE_SHA256: digest(candidate.read_bytes()),
+        # Historical acquisition remains pinned to the original candidate.
+        # The recovery initializer binds a different, derived candidate.
+        "d0e7078e07e6e8b3b673eff238382d29e506d0d46fa965d0e0135093bfd1a075": digest(candidate.read_bytes()),
     }
     for old, new in replacements.items():
         assert old in text

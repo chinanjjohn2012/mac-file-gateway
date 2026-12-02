@@ -15,6 +15,33 @@ ROOT = Path(__file__).resolve().parents[1]
 OLD_INPUT = "d0e7078e07e6e8b3b673eff238382d29e506d0d46fa965d0e0135093bfd1a075"
 OLD_FIXTURE = "86c7e3c8f774d475c4e02a383efa373f1d22cb2262d21171361fa73a9b8ee478"
 OLD_GRANT = "edfe00ec8f6fea3082a65854680aaa2edf0e0633a0ae43cbef38c5b1fa825561"
+OLD_PIPFILE_SHA = "1145e54b95474e2b4c3bc32aeafc3e339e0776b39b03d7dead46c091880f7c3e"
+PIPFILE_REL = "fixtures/six/workspace/py-pipenv/Pipfile"
+# Names from the immutable ten-row original fixture manifest. Bodies are
+# inert T0 stand-ins; no operator fixture or executable is run.
+FIXTURE_RELS = (
+    "fixtures/six/workspace/py-pipenv/test_fixture.py",
+    "fixtures/six/workspace/go-project/cmd/app/main.go",
+    "fixtures/mixed/workspace/py-direct/safe.txt",
+    "fixtures/six/workspace/go-project/fixture_test.go",
+    "fixtures/six/workspace/go-project/fixture.go",
+    "fixtures/six/workspace/py-direct/src/example.py",
+    "fixtures/six/workspace/go-project/go.mod",
+    "fixtures/six/workspace/py-direct/test_fixture.py",
+    "fixtures/six/workspace/py-direct/src/__init__.py",
+    "fixtures/mixed/workspace/py-direct/test_native_overlap.py",
+)
+
+
+def old_pipfile(root):
+    # Exact old plan Blob 4aba211954784d956a7031a48b32189fe8d1cc2a
+    # generated this before the first child, using the pinned pytest wheel.
+    return (
+        '[[source]]\nname = "local-wheels"\nurl = "'
+        + (root / "dependency-preparation/simple").as_uri()
+        + '"\nverify_ssl = false\n\n[packages]\npytest = "==9.1.1"'
+        '\n\n[dev-packages]\n\n[requires]\npython_version = "3.14"\n'
+    ).encode("utf-8")
 
 
 def sha(data):
@@ -38,9 +65,13 @@ def recovery(tmp_path):
     for p in (old, old/"evidence", old/"events", old/"fixtures",
               old/"product-source", old/"wheelhouse", old/"wheel-acquisition"):
         p.mkdir(mode=0o700, parents=True, exist_ok=True)
-    rel = "fixtures/six/workspace/go-project/fixture.go"
-    fixture = put(old/rel, b"inert fixture")
-    old_f = f"{sha(fixture.read_bytes())}  {fixture}\n"
+    fixture_paths = [put(old/rel, ("inert fixture: " + rel + "\n").encode())
+                     for rel in FIXTURE_RELS]
+    fixture = old/"fixtures/six/workspace/go-project/fixture.go"
+    old_f = "".join(f"{sha(p.read_bytes())}  {p}\n" for p in fixture_paths)
+    # Model consumed 002 after ALL plan file writes and the first venv
+    # child, not an untouched fixture root. Never copy this generated file.
+    pipfile = put(old/PIPFILE_REL, old_pipfile(old))
     new_f = old_f.replace(str(old), str(new))
     old_i = (f"EVIDENCE\tPREPARATION_CANDIDATE_ONLY\nROOT\t{old}\n"
              f"CONTROL_DIRECTORY\t{ctl}\nUID\t501\n"
@@ -72,6 +103,9 @@ def recovery(tmp_path):
     put(old/"runtime-python/bin/python", b"must not copy", 0o700)
     put(old/"dependency-preparation/private-output", b"must not copy")
     text = (ROOT/"tools/local_mvp_recovery_stage.sh").read_text()
+    # Rebind only the expected digest to this synthetic old path. The
+    # failing prior stage has no such pin, so the RED still executes it.
+    text = text.replace(OLD_PIPFILE_SHA, sha(old_pipfile(old)))
     for name, digest in (
         ("cpython_stdlib.sha256","345297502ac3320c6d2e5262348a78634bc2ef02a0fa83c57e065cfd68fb0f24"),
         ("cpython_stdlib.links","cb6510452a78b7f589cb3a1b04265002e460971c8293683b2603819e53d8d27e"),
@@ -105,7 +139,6 @@ print(json.load(open(sys.argv[-1]))[sys.argv[2]])
         OLD_GRANT:grant_sha, init.PRODUCT_MANIFEST:sha(pm.encode()),
         init.WHEEL_SHA256:sha(wl.encode()), init.SOURCES_SHA256:sha(src),
         "PRODUCT_COUNT=441":"PRODUCT_COUNT=2", "WHEEL_COUNT=37":"WHEEL_COUNT=1",
-        "FIXTURE_COUNT=10":"FIXTURE_COUNT=1",
         "/usr/bin/id":str(fake_id), "/usr/bin/uname":str(fake_uname),
         "/usr/bin/sw_vers":str(fake_sw), "/usr/sbin/ioreg":str(fake_ioreg),
         "/usr/bin/stat":str(fake_stat), "/usr/bin/plutil":str(fake_plutil),
@@ -120,12 +153,16 @@ print(json.load(open(sys.argv[-1]))[sys.argv[2]])
             cwd=ctl,env={"PATH":"/usr/bin:/bin:/usr/sbin:/sbin","LC_ALL":"C","HOME":str(base)},
             capture_output=True,text=True,timeout=30)
     return dict(old=old,new=new,ctl=ctl,run=run,marker=marker,fixture=fixture,
-                wheel=wheel,product=product,new_i=new_i,new_f=new_f,rel=rel)
+                wheel=wheel,product=product,new_i=new_i,new_f=new_f,pipfile=pipfile)
 
 
 def old_snapshot(root):
-    return {str(p.relative_to(root)): (p.stat().st_mode,p.stat().st_ino,p.read_bytes())
-            for p in root.rglob("*") if p.is_file()}
+    result = {}
+    for p in root.rglob("*"):
+        st = p.lstat()
+        value = os.readlink(p) if p.is_symlink() else p.read_bytes() if p.is_file() else None
+        result[str(p.relative_to(root))] = (st.st_mode, st.st_ino, st.st_nlink, value)
+    return result
 
 
 def test_recovery_copy_only_preserves_consumed_domain(recovery):
@@ -138,12 +175,16 @@ def test_recovery_copy_only_preserves_consumed_domain(recovery):
     n=x["new"]
     assert (n/"evidence/inputs-candidate.tsv").read_text()==x["new_i"]
     assert (n/"evidence/fixtures.sha256").read_text()==x["new_f"]
-    assert (n/x["rel"]).read_bytes()==x["fixture"].read_bytes()
+    assert {str(p.relative_to(n)) for p in (n/"fixtures").rglob("*") if p.is_file()} == set(FIXTURE_RELS)
+    for rel in FIXTURE_RELS:
+        assert (n/rel).read_bytes()==(x["old"]/rel).read_bytes()
+    assert x["pipfile"].read_bytes()==old_pipfile(x["old"])
     assert (n/"product-source/tools/g05_ci_admission.py").stat().st_mode & 0o100
     assert (n/"fixtures/six/workspace/go-project/bin").is_dir()
     assert not list((n/"events").iterdir())
     for rel in ("runtime-python","dependency-preparation","product-checkout",
-                "evidence/initialization-grants","fixtures/six/workspace/py-pipenv/.venv"):
+                "evidence/initialization-grants","fixtures/six/workspace/py-pipenv/.venv",
+                PIPFILE_REL,"fixtures/six/workspace/py-pipenv/Pipfile.lock"):
         assert not (n/rel).exists()
     again=x["run"]()
     assert again.returncode==78 and "NEW_EXISTS" in again.stderr
@@ -153,6 +194,15 @@ def test_recovery_copy_only_preserves_consumed_domain(recovery):
 @pytest.mark.parametrize("mutation,reason", [
     ("missing_consumed", "OLD_EVENT"), ("wrong_marker", "OLD_EVENT"),
     ("wrong_fixture", "SOURCE_FILE"), ("extra_fixture", "SOURCE_SET"),
+    ("missing_original", "SOURCE_FILE"),
+    ("missing_pipfile", "OLD_GENERATED_PIPFILE"),
+    ("wrong_pipfile_bytes", "OLD_GENERATED_PIPFILE"),
+    ("new_root_pipfile", "OLD_GENERATED_PIPFILE"),
+    ("wrong_pipfile_mode", "OLD_GENERATED_PIPFILE"),
+    ("pipfile_symlink", "OLD_GENERATED_PIPFILE"),
+    ("pipfile_hardlink", "OLD_GENERATED_PIPFILE"),
+    ("wrong_pipfile_path", "OLD_GENERATED_PIPFILE"),
+    ("extra_pipfile", "SOURCE_SET"),
     ("wrong_wheel", "SOURCE_FILE"), ("extra_wheel", "SOURCE_SET"),
     ("wrong_product", "SOURCE_FILE"), ("link", "SOURCE_FILE"),
     ("hardlink", "SOURCE_FILE"), ("existing_destination", "NEW_EXISTS"),
@@ -168,6 +218,26 @@ def test_recovery_rejects_drift_before_any_new_root(recovery, mutation, reason):
         x["fixture"].write_bytes(b"changed")
     elif mutation=="extra_fixture":
         put(x["old"]/"fixtures/unexpected",b"no")
+    elif mutation=="missing_original":
+        x["fixture"].unlink()
+    elif mutation=="missing_pipfile":
+        x["pipfile"].unlink()
+    elif mutation=="wrong_pipfile_bytes":
+        x["pipfile"].write_bytes(b"changed\n")
+    elif mutation=="new_root_pipfile":
+        x["pipfile"].write_bytes(old_pipfile(n))
+    elif mutation=="wrong_pipfile_mode":
+        x["pipfile"].chmod(0o644)
+    elif mutation=="pipfile_symlink":
+        target=put(x["old"]/"separate-pipfile",x["pipfile"].read_bytes())
+        x["pipfile"].unlink()
+        x["pipfile"].symlink_to(target)
+    elif mutation=="pipfile_hardlink":
+        os.link(x["pipfile"],x["old"]/"separate-pipfile")
+    elif mutation=="wrong_pipfile_path":
+        x["pipfile"].rename(x["pipfile"].with_name("Pipfile.other"))
+    elif mutation=="extra_pipfile":
+        put(x["pipfile"].with_name("Pipfile.other"),x["pipfile"].read_bytes())
     elif mutation=="wrong_wheel":
         x["wheel"].write_bytes(b"changed")
     elif mutation=="extra_wheel":
@@ -186,7 +256,9 @@ def test_recovery_rejects_drift_before_any_new_root(recovery, mutation, reason):
         dest=n.with_name("mfg-local-m1.unapproved")
     else:
         (x["old"]/"evidence/inputs-candidate.tsv").write_text("wrong\n")
+    before=old_snapshot(x["old"])
     r=x["run"](dest)
+    assert old_snapshot(x["old"])==before
     assert r.returncode==78, r.stdout+r.stderr
     assert "STATUS=BLOCKED_RECOVERY_STAGE_" + reason in r.stderr, r.stderr
     if mutation=="existing_destination":

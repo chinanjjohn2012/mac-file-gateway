@@ -615,3 +615,31 @@ The INIT-003 event is consumed and terminal-blocked. Preserve its entire
 domain and receipts. A fresh resource/one-event plan and exact approval
 remain necessary; this change alone does not authorize a new recovery,
 preparation, native test or final product acceptance.
+
+## Recovery-004 candidate after consumed INIT-003 (nonoperative)
+
+The original 003 recovery input archive (347250 bytes, SHA256
+2e92ba9e3e8c7c7f44759ecf7ad51afd42bfde9593583d9bf6604eaec05b11fa)
+was reattached and checked as data. The retained five source lock bodies
+exactly match the issued INIT-003 grant bundle. Rebind only the original
+ten fixture paths and the ROOT / FIXTURE_INVENTORY_SHA256 input rows to
+a proposed fresh private recovery-004 root. New input candidate:
+003d04a7a588c17885ce0d01a1d46bd8570e030089cbcb8350d649abb1abd88d; fixture manifest:
+baa3ce633a55e0b782d532e229a28bd7c0d04c8995ec409829edc427106da8c8. No live tool/source re-baseline.
+
+The old grant 4c2eef2d0857a62e7a7bf831e004e7b34e46ca1565a7b98b6d2999f000eabbd3
+is historical identity evidence only. Event 003 is terminal and consumed
+after runtime offline install. Verify the exact original 003 generated
+Pipfile (243a3b8f226e290fdddcd8f14cd68cc1bed81dbcfd9a89287e55f993a0d53791, 218 bytes)
+and exclude it from the ten original copied fixture files. Preserve the
+old runtime (including actual generated entry points and installed RECORD),
+installer report, consumed marker, grants and all original evidence.
+The same exact product/37 wheels/original inventory copy-only gate remains;
+no old venv or generated file is admitted into the fresh root.
+
+The matching initializer/bootstrap/plan now bind the new input and
+fixture digests. The proposed source and input changes do not authorize
+control checkout sync, actual staging, initialization or native testing.
+New independent preparation qualification and exact Owner authorization
+are required before a one-shot operator workflow. No automatic retry,
+cleanup or changes to old domain. Future live checks can refuse on drift.

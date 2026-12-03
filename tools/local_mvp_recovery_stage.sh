@@ -8,14 +8,14 @@ set -C
 export LC_ALL=C
 unset CDPATH
 
-OLD_INPUT=d0e7078e07e6e8b3b673eff238382d29e506d0d46fa965d0e0135093bfd1a075
-NEW_INPUT=8d8d9c53159335a4ffa88d4212b02c301cd23cc7b7f6e39eeeb80f4161688cdc
-OLD_FIXTURE=86c7e3c8f774d475c4e02a383efa373f1d22cb2262d21171361fa73a9b8ee478
-# Derived from exact prior plan Blob 4aba211954784d956a7031a48b32189fe8d1cc2a,
-# old root and locked pytest 9.1.1. Expected 215 bytes; NOT a live rebaseline.
-OLD_PIPFILE_SHA=1145e54b95474e2b4c3bc32aeafc3e339e0776b39b03d7dead46c091880f7c3e
-NEW_FIXTURE=cfd5b97a614d8f60a21ad6c94e7fbbce2fc3e6b0312718ccad51f0ff7a45e5e1
-OLD_GRANT=edfe00ec8f6fea3082a65854680aaa2edf0e0633a0ae43cbef38c5b1fa825561
+OLD_INPUT=8d8d9c53159335a4ffa88d4212b02c301cd23cc7b7f6e39eeeb80f4161688cdc
+NEW_INPUT=003d04a7a588c17885ce0d01a1d46bd8570e030089cbcb8350d649abb1abd88d
+OLD_FIXTURE=cfd5b97a614d8f60a21ad6c94e7fbbce2fc3e6b0312718ccad51f0ff7a45e5e1
+# Derived from the exact INIT-003 plan Blob df1560ef4828930f488f1d6849ff317bce425305,
+# old root and locked pytest 9.1.1. Expected 218 bytes; NOT a live rebaseline.
+OLD_PIPFILE_SHA=243a3b8f226e290fdddcd8f14cd68cc1bed81dbcfd9a89287e55f993a0d53791
+NEW_FIXTURE=baa3ce633a55e0b782d532e229a28bd7c0d04c8995ec409829edc427106da8c8
+OLD_GRANT=4c2eef2d0857a62e7a7bf831e004e7b34e46ca1565a7b98b6d2999f000eabbd3
 PRODUCT_SHA=64455ca2d9bedfd42db4f47aa5ed0a4a63a5b3612fea6d3e4bad169617dc18cf
 WHEEL_SHA=dc69c1a55949deb977175db56c7d1758c9d6d5b69167d79ac7a510cddd09364a
 SOURCES_SHA=7dfc31384b0522545974539003669f5680533e0bcec07a6f0d74446efc5e0846
@@ -137,7 +137,7 @@ while IFS= read -r line; do
     count=$((count+1))
 done < "$fixtures"
 [[ "$count" = "$FIXTURE_COUNT" ]] || deny FIXTURE_COUNT
-# Event 002 reached the runtime venv child only AFTER the prior plan wrote
+# Event 003 reached runtime installation only AFTER the prior plan wrote
 # its root-specific Pipfile. Require that exact known old generated file,
 # but never register it for copying. No wildcard or general extra-file skip.
 old_pipfile="$old/fixtures/six/workspace/py-pipenv/Pipfile"

@@ -12,10 +12,10 @@ from tools import local_mvp_initialize as init
 from tools import local_mvp_dependency_plan as plan
 
 ROOT = Path(__file__).resolve().parents[1]
-OLD_INPUT = "d0e7078e07e6e8b3b673eff238382d29e506d0d46fa965d0e0135093bfd1a075"
-OLD_FIXTURE = "86c7e3c8f774d475c4e02a383efa373f1d22cb2262d21171361fa73a9b8ee478"
-OLD_GRANT = "edfe00ec8f6fea3082a65854680aaa2edf0e0633a0ae43cbef38c5b1fa825561"
-OLD_PIPFILE_SHA = "1145e54b95474e2b4c3bc32aeafc3e339e0776b39b03d7dead46c091880f7c3e"
+OLD_INPUT = "8d8d9c53159335a4ffa88d4212b02c301cd23cc7b7f6e39eeeb80f4161688cdc"
+OLD_FIXTURE = "cfd5b97a614d8f60a21ad6c94e7fbbce2fc3e6b0312718ccad51f0ff7a45e5e1"
+OLD_GRANT = "4c2eef2d0857a62e7a7bf831e004e7b34e46ca1565a7b98b6d2999f000eabbd3"
+OLD_PIPFILE_SHA = "243a3b8f226e290fdddcd8f14cd68cc1bed81dbcfd9a89287e55f993a0d53791"
 PIPFILE_REL = "fixtures/six/workspace/py-pipenv/Pipfile"
 # Names from the immutable ten-row original fixture manifest. Bodies are
 # inert T0 stand-ins; no operator fixture or executable is run.
@@ -34,7 +34,7 @@ FIXTURE_RELS = (
 
 
 def old_pipfile(root):
-    # Exact old plan Blob 4aba211954784d956a7031a48b32189fe8d1cc2a
+    # Exact INIT-003 plan Blob df1560ef4828930f488f1d6849ff317bce425305
     # generated this before the first child, using the pinned pytest wheel.
     return (
         '[[source]]\nname = "local-wheels"\nurl = "'
@@ -69,8 +69,8 @@ def recovery(tmp_path):
                      for rel in FIXTURE_RELS]
     fixture = old/"fixtures/six/workspace/go-project/fixture.go"
     old_f = "".join(f"{sha(p.read_bytes())}  {p}\n" for p in fixture_paths)
-    # Model consumed 002 after ALL plan file writes and the first venv
-    # child, not an untouched fixture root. Never copy this generated file.
+    # Model consumed 003 after ALL plan file writes and runtime installation,
+    # not an untouched fixture root. Never copy this generated file.
     pipfile = put(old/PIPFILE_REL, old_pipfile(old))
     new_f = old_f.replace(str(old), str(new))
     old_i = (f"EVIDENCE\tPREPARATION_CANDIDATE_ONLY\nROOT\t{old}\n"
@@ -101,6 +101,12 @@ def recovery(tmp_path):
     marker = put(old/"events/dependency-initialize/consumed", grant_sha+"\n")
     put(old/"events/dependency-initialize/04-runtime_create_copied_venv.exit.json", "{}")
     put(old/"runtime-python/bin/python", b"must not copy", 0o700)
+    # Observed INIT-003 reached the installed runtime RECORD gate. These
+    # are inert stand-ins for the partially initialized private runtime.
+    put(old/"runtime-python/bin/pytest", b"inert generated script", 0o755)
+    put(old/"runtime-python/lib/python3.14/site-packages/fixture.dist-info/RECORD", b"inert installed RECORD")
+    put(old/"dependency-preparation/runtime-install-report.json", b"inert installer report")
+    put(old/"events/dependency-initialize/07-runtime_offline_resolve_and_install.exit.json", b'{"returncode":0}\n')
     put(old/"dependency-preparation/private-output", b"must not copy")
     text = (ROOT/"tools/local_mvp_recovery_stage.sh").read_text()
     # Rebind only the expected digest to this synthetic old path. The

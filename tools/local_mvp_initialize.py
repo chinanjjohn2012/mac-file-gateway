@@ -353,13 +353,13 @@ def read_wheel(path):
 
 
 def expected_console_script(venv, entry):
-    """Pinned pip 26.3 distlib's POSIX wrapper, inspected as archive data."""
+    """Pinned pip 26.3 POSIX wrapper; INIT-003 actual RECORD-bound samples."""
     module, func = entry
     template = (
-        "# -*- coding: utf-8 -*-\nimport re\nimport sys\n"
+        "import sys\n"
+        "from %(module)s import %(import_name)s\n"
         "if __name__ == '__main__':\n"
-        "    from %(module)s import %(import_name)s\n"
-        "    sys.argv[0] = re.sub(r'(-script\\.pyw|\\.exe)?$', '', sys.argv[0])\n"
+        "    sys.argv[0] = sys.argv[0].removesuffix('.exe')\n"
         "    sys.exit(%(func)s())\n"
     )
     return ("#!" + str(venv / "bin/python") + "\n" + template % {

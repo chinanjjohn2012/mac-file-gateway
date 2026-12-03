@@ -165,10 +165,10 @@ def installed(tmp_path, request):
         meta + "INSTALLER": b"pip\n",
         meta + "REQUESTED": b"",
         "../../../bin/fixture": ("#!" + str(venv / "bin/python") + "\n"
-                                 "# -*- coding: utf-8 -*-\nimport re\nimport sys\n"
+                                 "import sys\n"
+                                 "from fixture import main\n"
                                  "if __name__ == '__main__':\n"
-                                 "    from fixture import main\n"
-                                 "    sys.argv[0] = re.sub(r'(-script\\.pyw|\\.exe)?$', '', sys.argv[0])\n"
+                                 "    sys.argv[0] = sys.argv[0].removesuffix('.exe')\n"
                                  "    sys.exit(main())\n").encode(),
     }
     for name, data in generated.items():
@@ -240,6 +240,126 @@ def test_installed_or_archive_drift_is_not_accepted(installed, change):
         source.symlink_to(outside)
     with pytest.raises(init.Blocked):
         init.verify_installed(x["venv"], x["site"], x["wheelhouse"], x["rows"])
+
+
+
+# Actual INIT-003 operator diagnostic: thirteen RECORD-bound wrappers, all
+# mode 0755. Rebase only the shebang to the temporary test venv. The
+# expected body below is literal data, not produced by the controller.
+# No user host paths or actual wheel execution in these T0 tests.
+OBSERVED_003_ENTRYPOINTS = (
+    ("cffi-gen-src", "cffi._cffi_gen_src", "run"),
+    ("httpx", "httpx", "main"),
+    ("httpx2", "httpx2._main", "main"),
+    ("idna", "idna.cli", "main"),
+    ("jsonschema", "jsonschema.cli", "main"),
+    ("mcp", "mcp.cli", "app"),
+    ("pip", "pip._internal.cli.main", "cli"),
+    ("pip3", "pip._internal.cli.main", "cli"),
+    ("pip3.14", "pip._internal.cli.main", "cli"),
+    ("pygmentize", "pygments.cmdline", "main"),
+    ("py.test", "_pytest.config", "_console_main"),
+    ("pytest", "_pytest.config", "_console_main"),
+    ("uvicorn", "uvicorn.main", "main"),
+)
+
+
+def observed_003_script(venv, module, func):
+    return (
+        f"#!{venv / 'bin/python'}\n"
+        f"import sys\nfrom {module} import {func}\n"
+        "if __name__ == '__main__':\n"
+        "    sys.argv[0] = sys.argv[0].removesuffix('.exe')\n"
+        f"    sys.exit({func}())\n"
+    ).encode("utf-8")
+
+
+@pytest.mark.parametrize("name,module,func", OBSERVED_003_ENTRYPOINTS)
+def test_init003_observed_pip26_3_wrappers(tmp_path, name, module, func):
+    # Direct oracle for the generator from actual recorded script shapes.
+    venv = tmp_path.resolve() / "venv"
+    assert init.expected_console_script(venv, (module, func)) == observed_003_script(
+        venv, module, func)
+
+
+@pytest.mark.parametrize("mutation", [None, "old_template", "wrong_import",
+                                      "wrong_suffix", "extra_statement",
+                                      "wrong_shebang", "not_executable",
+                                      "unlisted_name"])
+def test_init003_exact_installed_record_wrapper_gate(tmp_path, mutation):
+    # All thirteen recorded scripts through the actual archive/RECORD
+    # verifier, with synthetic pinned archive data and a copied venv.
+    root = tmp_path.resolve()
+    base_python = put(root / "base/bin/python3.14", b"inert interpreter", 0o755)
+    venv = root / "venv"
+    make_observed_seed(base_python, venv)
+    seed = init.capture_venv_seed(venv, base_python)
+    site = venv / "lib/python3.14/site-packages"
+    wheelhouse = root / "wheelhouse"
+    wheelhouse.mkdir(mode=0o700)
+    # Include the pip alias and pytest dual-name cases in a single archive.
+    # The data-only wheel fixture need not contain actual dependency code.
+    meta = "fixture-1.0.dist-info/"
+    rec = meta + "RECORD"
+    ep = "[console_scripts]\n" + "".join(
+        f"{name} = {module}:{func}\n"
+        for name, module, func in OBSERVED_003_ENTRYPOINTS
+        if name not in {"pip3", "pip3.14"})
+    contents = {
+        "fixture/__init__.py": b"# inert\n",
+        meta + "METADATA": b"Name: fixture\nVersion: 1.0\n",
+        meta + "WHEEL": b"Wheel-Version: 1.0\nTag: py3-none-any\n",
+        meta + "entry_points.txt": ep.encode("utf-8"),
+    }
+    archive = wheelhouse / "fixture-1.0-py3-none-any.whl"
+    with zipfile.ZipFile(archive, "w") as z:
+        for name, data in contents.items():
+            z.writestr(name, data)
+        z.writestr(rec, record_rows(contents, rec))
+    archive.chmod(0o600)
+    rows = (plan.Wheel("fixture", "1.0", archive.name, init.digest(archive)),)
+    generated = {
+        "../../../bin/" + name: observed_003_script(venv, module, func)
+        for name, module, func in OBSERVED_003_ENTRYPOINTS
+    }
+    key = "../../../bin/cffi-gen-src"
+    data = generated[key]
+    if mutation == "old_template":
+        generated[key] = (
+            f"#!{venv / 'bin/python'}\n"
+            "# -*- coding: utf-8 -*-\nimport re\nimport sys\n"
+            "if __name__ == '__main__':\n"
+            "    from cffi._cffi_gen_src import run\n"
+            "    sys.argv[0] = re.sub(r'(-script\\.pyw|\\.exe)?$', '', sys.argv[0])\n"
+            "    sys.exit(run())\n"
+        ).encode()
+    elif mutation == "wrong_import":
+        generated[key] = data.replace(b"from cffi.", b"from shadow.", 1)
+    elif mutation == "wrong_suffix":
+        generated[key] = data.replace(b"removesuffix('.exe')", b"removesuffix('.py')")
+    elif mutation == "extra_statement":
+        generated[key] = data + b"# unauthorized extra bytes\n"
+    elif mutation == "wrong_shebang":
+        generated[key] = data.replace(str(venv / "bin/python").encode(), b"/usr/bin/python3", 1)
+    elif mutation == "unlisted_name":
+        generated["../../../bin/unlisted"] = data
+    for name, body in contents.items():
+        put(site / name, body)
+    for name, body in generated.items():
+        put(Path(os.path.abspath(site / name)), body,
+            0o644 if mutation == "not_executable" and name == key else 0o755)
+    # Recompute RECORD even for the adverse body: hash agreement alone
+    # must never authorize a different generated script.
+    put(site / rec, record_rows({**contents, **generated}, rec))
+    args = (venv, base_python, wheelhouse, rows, seed)
+    if mutation:
+        with pytest.raises(init.Blocked, match="GENERATED_SCRIPT"):
+            init.capture_installed_venv(*args)
+    else:
+        snapshot, summary = init.capture_installed_venv(*args)
+        assert summary["wheels"] == 1
+        assert summary["record_files"] == len(contents) + len(generated) + 1
+        init.verify_private_snapshot(venv, snapshot)
 
 
 def test_copied_interpreter_and_no_system_site(tmp_path):

@@ -593,3 +593,25 @@ will generate a new path-specific Pipfile only under a separately issued
 one-event grant. T0 fixtures model the ten original names with inert
 bodies plus the exact old-plan generated file, consumed marker, receipts
 and partial preparation resources. No actual user host execution.
+
+## INIT-003 generated-script refusal (development, not a new grant)
+
+The operator reported seven successful child exit receipts (through runtime
+offline install) followed by GENERATED_SCRIPT / exit 78. The 13 reported
+runtime entry-point files were mode 0755 with matching byte lengths and
+installed RECORD hashes. Actual bodies use the pip 26.3 POSIX wrapper:
+top-level sys and entry-point imports, argv[0].removesuffix('.exe'), and
+the exact declared callable. The previous hard-coded older wrapper with a
+coding header and re.sub was inconsistent with every reported sample.
+
+The candidate changes only exact expected wrapper bytes; the shebang, pinned
+wheel and entry-point source, script name/set, private regular-file identity,
+executable mode, installed RECORD and exact file-set checks remain. T0 uses
+synthetic archives and normalized observed script bodies, not a new install or
+actual Mac execution. The actual pinned wheel bytes remain the authority at
+runtime. No acceptance of arbitrary installed RECORD-consistent content.
+
+The INIT-003 event is consumed and terminal-blocked. Preserve its entire
+domain and receipts. A fresh resource/one-event plan and exact approval
+remain necessary; this change alone does not authorize a new recovery,
+preparation, native test or final product acceptance.

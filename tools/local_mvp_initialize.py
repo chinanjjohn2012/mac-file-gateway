@@ -40,7 +40,7 @@ BASE_PYTHON = Path("/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.fr
 APPROVAL_NAME = "initialize-approval.json"
 SELECTED_NAME = "initialize-selected.sha256"
 EVENT_NAME = "dependency-initialize"
-INPUT_SHA256 = "003d04a7a588c17885ce0d01a1d46bd8570e030089cbcb8350d649abb1abd88d"
+INPUT_SHA256 = "479505f98ee2d2da6f6c7986c40b64b5eecc19096bbe7273512f413d6876366a"
 WHEEL_SHA256 = "dc69c1a55949deb977175db56c7d1758c9d6d5b69167d79ac7a510cddd09364a"
 SOURCES_SHA256 = "7dfc31384b0522545974539003669f5680533e0bcec07a6f0d74446efc5e0846"
 PRODUCT_HEAD = "6b984e5a7ffb6dc80c96bb33841465503ad6b584"
@@ -52,7 +52,7 @@ PYTEST_NAMES = {"pytest", "packaging", "iniconfig", "pluggy", "pygments", "pip"}
 HEX64 = re.compile(r"[0-9a-f]{64}")
 HEX40 = re.compile(r"[0-9a-f]{40}")
 MAX_SECONDS = 1800
-FIXTURE_SHA256 = "baa3ce633a55e0b782d532e229a28bd7c0d04c8995ec409829edc427106da8c8"
+FIXTURE_SHA256 = "b964754a0bd6935279b417f5ad7ae0d9a0940ad1aa0175913ee315d5ec9b54a4"
 PIPENV_ROOT = PIPENV_INTERPRETER.parent.parent
 INVENTORIES = (
     ("cpython_stdlib", BASE_PYTHON.parent.parent / "lib/python3.14",
@@ -204,6 +204,21 @@ def private_snapshot(root):
 
 def verify_private_snapshot(root, expected):
     require(private_snapshot(root) == expected, "PRIVATE_INPUT_SET_DRIFT")
+
+def admit_pipenv_lock_src(venv, expected):
+    """Account for Pipenv's optional empty src output, never rebaseline files."""
+    src = venv / "src"
+    files, dirs = expected
+    require(src not in files and src not in dirs, "PIPENV_SRC_PREEXISTING")
+    observed = private_snapshot(venv)
+    if observed == expected:
+        return expected
+    expanded = (files, dirs | {src})
+    require(observed == expanded, "PRIVATE_INPUT_SET_DRIFT")
+    require(stat.S_IMODE(directory(src).lstat().st_mode) == 0o700
+            and not any(src.iterdir()), "PIPENV_SRC_OUTPUT")
+    verify_private_snapshot(venv, expanded)
+    return expanded
 
 
 def claim_bootstrap(event, approval_sha, run_id, *, fd=9):
@@ -751,6 +766,12 @@ def run_initialization(root, control, grant, event, live, *, selected_dirs=None,
             require(not list((work / name).iterdir()), "WORK_CONFIG_DRIFT")
         for target, snapshot in venv_states.items():
             verify_private_snapshot(target, snapshot)
+            # Only the exact empty Pipenv-generated directory is admitted at
+            # the lock transition. Preserve its private mode on later steps.
+            src = target / "src"
+            if target == targets["pipenv"][0] and src in snapshot[1]:
+                require(stat.S_IMODE(directory(src).lstat().st_mode) == 0o700,
+                        "PIPENV_SRC_OUTPUT")
         if mixed_git in approved_generated_dirs:
             verify_local_git(mixed_git.parent)
 
@@ -874,6 +895,13 @@ def run_initialization(root, control, grant, event, live, *, selected_dirs=None,
             project = root / "fixtures/six/workspace/py-pipenv"
             lock_digest = verify_pipfile_lock(project / "Pipfile.lock", work / "simple", pipenv_rows)
             generated_hashes[project / "Pipfile.lock"] = lock_digest
+            # INIT-004: lock returned zero and produced an additional src/
+            # directory. Permit only this exact empty private output at this
+            # one transition, not arbitrary new files or changed old stamps.
+            live()
+            target = targets["pipenv"][0]
+            require(target in venv_states, "PIPENV_SRC_STATE")
+            venv_states[target] = admit_pipenv_lock_src(target, venv_states[target])
             # Genuine Pipenv's own lock-freshness check; no sync/install.
             execute(dict(step, step="pipenv_verify_actual_lock", argv=[p["PIPENV"], "verify"]))
             exact(project / "Pipfile.lock", lock_digest)

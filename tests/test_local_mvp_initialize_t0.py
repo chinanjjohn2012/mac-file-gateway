@@ -1101,3 +1101,142 @@ def test_cpython_inventory_extension_preserves_original_bytes(change):
         current["/fixed/lib/email/__pycache__/policy.cpython-314.opt-1.pyc"] = "f"*64
     with pytest.raises(init.Blocked, match="INVENTORY_EXTENSION"):
         init.verify_cpython_inventory_extension(old, current)
+
+
+@pytest.mark.parametrize("change,reason,verify_called", [
+    ("empty", "SYNTHETIC_AFTER_LOCK_STOP", True),
+    ("absent", "SYNTHETIC_AFTER_LOCK_STOP", True),
+    ("file", "PRIVATE_INPUT_SET_DRIFT", False),
+    ("nested", "PRIVATE_INPUT_SET_DRIFT", False),
+    ("extra_dir", "PRIVATE_INPUT_SET_DRIFT", False),
+    ("link", "PRIVATE_INPUT_LINK", False),
+    ("regular", "PRIVATE_INPUT_SET_DRIFT", False),
+    ("mode", "PIPENV_SRC_OUTPUT", False),
+    ("seed_bytes", "PRIVATE_INPUT_SET_DRIFT", False),
+    ("seed_mode", "PRIVATE_INPUT_SET_DRIFT", False),
+    ("seed_removed", "PRIVATE_INPUT_SET_DRIFT", False),
+    ("early", "PRIVATE_INPUT_SET_DRIFT", False),
+    ("later_file", "PRIVATE_INPUT_SET_DRIFT", True),
+    ("later_mode", "PIPENV_SRC_OUTPUT", True),
+    ("later_removed", "PRIVATE_INPUT_SET_DRIFT", True),
+])
+def test_init004_pipenv_lock_empty_src_transition(tmp_path, monkeypatch,
+                                                 change, reason, verify_called):
+    # Actual controller orchestration, inert runner and synthetic inputs.
+    # No native installer, Pipenv, Git, or candidate interpreter is executed.
+    base = tmp_path.resolve()
+    root = base / "mfg-local-m1.synthetic"
+    control = base / "control"
+    event = root / "events/dependency-initialize"
+    event.mkdir(parents=True, mode=0o700)
+    put(event / "consumed", "synthetic consumed\n")
+    project = root / "fixtures/six/workspace/py-pipenv"
+    venv = project / ".venv"
+    src = venv / "src"
+    fixture = put(project / "test_fixture.py", "# original\n")
+    (root / "fixtures/mixed/workspace").mkdir(parents=True, mode=0o700)
+    inventory = put(root / "evidence/fixtures.sha256",
+                    init.digest(fixture) + "  " + str(fixture) + "\n")
+    monkeypatch.setattr(init, "FIXTURE_SHA256", init.digest(inventory))
+    py = put(base / "base/bin/python3.14", "inert interpreter", 0o755)
+    monkeypatch.setattr(init, "BASE_SHA256", init.digest(py))
+    wheel = put(root / "wheelhouse/fixture.whl", "inert wheel data")
+    rows = (plan.Wheel("pytest", "1.0", wheel.name, init.digest(wheel)),)
+    put(control / "tools/local_mvp_wheels_cp314_arm64.sha256", "synthetic lock")
+    work = root / "dependency-preparation"
+    index = work / "simple"
+    def step(name, argv):
+        return {"step": name, "argv": argv, "cwd": str(work), "env": {}}
+    def fake_plan(*args):
+        return {
+            "directories_to_create_exclusively": [str(x) for x in (
+                work, work/"tmp", work/"pipenv-cache", work/"unused-virtualenvs",
+                work/"empty-git-template", work/"empty-git-hooks", index)],
+            "files_to_create_exclusively": {
+                str(index/"index.html"): "<html>fixed</html>",
+                str(project/"Pipfile"): "# inert Pipfile\n"},
+            "steps": [
+                step("pipenv_create_copied_venv", ["/synthetic/python"]),
+                step("preparation_probe", ["/synthetic/probe"]),
+                step("pipenv_generate_actual_lock", ["/synthetic/pipenv", "lock"]),
+                step("mixed_init_local_only", ["/usr/bin/git", "init"]),
+            ],
+        }
+    monkeypatch.setattr(init.runpy, "run_path", lambda *args: {
+        "BASE_PYTHON": str(py), "PIPENV": "/synthetic/pipenv",
+        "parse_lock": lambda raw: rows, "build_plan": fake_plan,
+    })
+    monkeypatch.setattr(init, "verify_local_git", lambda path: path / ".git")
+    calls = []
+    def runner(s, *args):
+        name = s["step"]
+        calls.append(name)
+        if name == "control_head":
+            return b"a"*40 + b"\n"
+        if name == "control_tree":
+            return b"b"*40 + b"\n"
+        if name == "control_status":
+            return b""
+        if name == "pipenv_create_copied_venv":
+            make_observed_seed(py, venv)
+            return b""
+        if name == "preparation_probe":
+            if change == "early":
+                src.mkdir(mode=0o700)
+            return b""
+        if name == "pipenv_generate_actual_lock":
+            lock = {"default": {"pytest": {"version": "==1.0",
+                        "hashes": ["sha256:" + rows[0].sha256]}},
+                    "develop": {}, "_meta": {"hash": {"sha256": "c"*64},
+                        "sources": [{"url": index.as_uri(), "name": "local-wheels"}]}}
+            put(project / "Pipfile.lock", json.dumps(lock))
+            if change == "link":
+                src.symlink_to(venv / "lib")
+            elif change == "regular":
+                put(src, "inert")
+            elif change != "absent":
+                src.mkdir(mode=0o700)
+            if change == "file":
+                put(src/"inert.py", "# inert")
+            elif change == "nested":
+                (src/"nested").mkdir(mode=0o700)
+            elif change == "extra_dir":
+                (venv/"other").mkdir(mode=0o700)
+            elif change == "mode":
+                src.chmod(0o755)
+            elif change == "seed_bytes":
+                (venv/"bin/python").write_bytes(b"changed")
+            elif change == "seed_mode":
+                (venv/"bin/python").chmod(0o600)
+            elif change == "seed_removed":
+                (venv/"bin/python").unlink()
+            return b""
+        if name == "pipenv_verify_actual_lock":
+            if change == "later_file":
+                put(src/"inert.py", "# inert")
+            elif change == "later_mode":
+                src.chmod(0o755)
+            elif change == "later_removed":
+                src.rmdir()
+            return b""
+        if name == "mixed_init_local_only":
+            raise init.Blocked("SYNTHETIC_AFTER_LOCK_STOP")
+        pytest.fail("unexpected child")
+    grant = {"budget_seconds": 30, "expires_epoch": int(time.time())+60,
+             "control_head": "a"*40, "control_tree": "b"*40,
+             "git_executable": "/synthetic/git", "git_exec_path": "/synthetic/helpers"}
+    with pytest.raises(init.Blocked, match=reason):
+        init.run_initialization(root, control, grant, event,
+                                lambda **kw: None, runner=runner)
+    expected = ["control_head", "control_tree", "control_status",
+                "pipenv_create_copied_venv", "preparation_probe"]
+    if change != "early":
+        expected += ["pipenv_generate_actual_lock"]
+    if verify_called:
+        expected += ["pipenv_verify_actual_lock"]
+    if change in {"empty", "absent"}:
+        expected += ["mixed_init_local_only"]
+    assert calls == expected
+    assert (event/"pipenv-lock.json").is_file() == verify_called
+    assert (event/"consumed").read_text() == "synthetic consumed\n"
+    assert not (event/"complete.json").exists()

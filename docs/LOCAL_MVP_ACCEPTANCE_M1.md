@@ -643,3 +643,40 @@ control checkout sync, actual staging, initialization or native testing.
 New independent preparation qualification and exact Owner authorization
 are required before a one-shot operator workflow. No automatic retry,
 cleanup or changes to old domain. Future live checks can refuse on drift.
+
+
+## INIT-004 Pipenv lock output refusal and Recovery-005 candidate (nonoperative)
+
+Operator-reported INIT-004: all first 18 original children exited zero,
+including both installed environments, normal startup-selection and dependency
+checks, and actual Pipenv lock. The Pipfile.lock exists, but before the verify
+child the strict private snapshot comparison refused (exit 78). The reported
+Pipenv venv now includes a private src/ directory absent from the admitted
+seed and installed RECORD-derived expected directory set. Its exact contents
+and any other historical stamp differences are not directly attested.
+
+The candidate admits ONLY the optional empty, physical, mode-0700 src/
+directory at the successful pipenv_generate_actual_lock transition, after
+checking the actual lock and with the existing captured file-stamp map
+unchanged. Expected dirs are derived as the previous set plus exactly src;
+no arbitrary live rebaseline, no file admission, no symlink, nested directory,
+mode change, or other difference accepted. Previous guards still check all
+other inputs and the later private src mode. Before and after this single
+transition every existing snapshot guard remains active. Synthetic tests use
+the actual controller dispatch path with inert runner; no actual Pipenv or
+Mac execution is implied.
+
+INIT-004 is consumed and terminal; preserve all outputs and receipts. Proposed
+Recovery-005 uses the same independently qualified original 003 copy-only
+input baseline, not generated 004 environments or its lockfile. Candidate
+data derived from the actual original reviewed archive; exactly ten fixture
+path prefixes plus ROOT and FIXTURE_INVENTORY_SHA256 rows rebound to a proposed
+fresh sibling. Candidate input 479505f98ee2d2da6f6c7986c40b64b5eecc19096bbe7273512f413d6876366a;
+fixture manifest b964754a0bd6935279b417f5ad7ae0d9a0940ad1aa0175913ee315d5ec9b54a4;
+expected origin dfaf6767fc5c0bbd26771f52c2a3e347517546eb10f5f7bbfae03dee451a2bc2.
+All five retained locks (4403 rows), original 003 identity and generated
+Pipfile checks, product/wheel/source hashes and other gates unchanged.
+No grant is generated. New resource absence, exact source/input identity,
+consolidated independent preparation qualification and explicit one-event
+Owner authorization remain necessary before any actual operation. Rev1.3
+does not permit replay or skip qualification of material control changes.

@@ -677,3 +677,80 @@ def test_venv_python_launcher_preserves_context_and_refuses_drift(
         assert len(calls) == 1, "changed venv must not reach Popen"
     finally:
         service.close()
+
+
+@pytest.mark.parametrize("kind", ["competing-config", "workspace-parent-hop"])
+def test_venv_original_alias_rejected_at_service_startup(mvp, monkeypatch, kind):
+    """The actual service cannot acquire a Worker through an ambiguous alias."""
+    make, root, _private, tool_config, bin_dir = mvp
+    outside = bin_dir.parent.resolve()
+    venv = outside / "selected-venv"
+    (venv / "bin").mkdir(parents=True)
+    (venv / "bin" / "python").symlink_to(bin_dir.resolve() / "python")
+    (venv / "pyvenv.cfg").write_text(f"home = {bin_dir.resolve()}\n")
+    alias = outside / "operator-alias"
+    if kind == "competing-config":
+        alias.mkdir()
+        (alias / "bin").symlink_to(venv / "bin", target_is_directory=True)
+        (alias / "pyvenv.cfg").write_bytes((venv / "pyvenv.cfg").read_bytes())
+        python = alias / "bin" / "python"
+    else:
+        hop = root / "bin-hop"
+        hop.symlink_to(venv / "bin", target_is_directory=True)
+        alias.symlink_to(hop, target_is_directory=True)
+        python = alias / "python"
+    config = json.loads(tool_config.read_text())
+    config["executables"]["python"] = str(python)
+    tool_config.write_text(json.dumps(config))
+    monkeypatch.setattr(subprocess, "Popen",
+                        lambda *a, **kw: pytest.fail("invalid alias reached Popen"))
+    service = make()
+    try:
+        assert service.info()["exec_policy"]["apply_configured"]
+        assert not service.info()["exec_policy"]["tool_selection_ready"]
+        assert service.invoke_exec("a", "py-direct", ["python", "-m", "pytest", "-q"],
+                                   dry_run=True)["status"] == "preview"
+        with pytest.raises(GatewayError) as denied:
+            service.invoke_exec("a", "py-direct", ["python", "-m", "pytest", "-q"],
+                                dry_run=False)
+        assert denied.value.code == "runner_unavailable"
+    finally:
+        service.close()
+
+
+def test_venv_original_alias_drift_releases_worker_slot(mvp, monkeypatch):
+    """A newly competing config must be a witnessed no-child refusal."""
+    make, root, _private, tool_config, bin_dir = mvp
+    outside = bin_dir.parent.resolve()
+    venv = outside / "selected-venv"
+    (venv / "bin").mkdir(parents=True)
+    python = venv / "bin" / "python"
+    python.symlink_to(bin_dir.resolve() / "python")
+    cfg = venv / "pyvenv.cfg"
+    cfg.write_text(f"home = {bin_dir.resolve()}\n")
+    alias = outside / "operator-alias"
+    alias.mkdir()
+    (alias / "bin").symlink_to(venv / "bin", target_is_directory=True)
+    config = json.loads(tool_config.read_text())
+    config["executables"]["python"] = str(alias / "bin" / "python")
+    tool_config.write_text(json.dumps(config))
+    service = make()
+    calls = []
+    monkeypatch.setattr(subprocess, "Popen",
+                        lambda argv, **kw: calls.append((argv, kw)) or object())
+    try:
+        ctx = service.get("a")
+        plan = prepare_lbe_work_plan(ctx, cwd="py-direct",
+                                    argv=["python", "-m", "pytest", "-q"])
+        make_trusted_lbe_launcher(ctx, mvp_tools=service._mvp_tools)(plan)
+        assert calls[0][0] == [str(python), "-m", "pytest", "-q"]
+        (alias / "pyvenv.cfg").write_bytes(cfg.read_bytes())
+        result = service.invoke_exec("a", "py-direct", ["python", "-m", "pytest", "-q"],
+                                     dry_run=False)
+        assert result["status"] == "launch_failed"
+        assert result["executed"] is False and result["exit_code"] is None
+        assert result["process_may_be_running"] is False
+        assert service._lbe_owner.snapshot()["reserved_slots"] == 0
+        assert len(calls) == 1
+    finally:
+        service.close()

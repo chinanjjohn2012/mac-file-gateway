@@ -133,7 +133,8 @@ def _trace_venv_path(path: str, expected: str) -> tuple[
 def _python_context(path: str, resolved: str) -> _PythonContext:
     # CPython selects its virtual environment using the invocation path,
     # NOT just the file reached after following the final executable symlink.
-    selected_dir = Path(path).parent.resolve(strict=True)
+    original_dir = Path(path).parent
+    selected_dir = original_dir.resolve(strict=True)
     selected = selected_dir / Path(path).name
     if str(selected.resolve(strict=True)) != resolved:
         raise ValueError("selected Python target changed")
@@ -151,30 +152,50 @@ def _python_context(path: str, resolved: str) -> _PythonContext:
         links.extend(hops)
         directories.extend(dir_ids)
 
-    def inspect(directory: Path) -> bool:
-        found = False
+    def inspect(directory: Path) -> tuple:
+        # Resolve each candidate independently: A/bin may be a link to
+        # B/bin, but A/pyvenv.cfg still belongs to the original invocation.
+        # Read only the canonical, type-checked configuration objects.
+        observed = []
+        root = directory.parent.resolve(strict=True)
         for candidate in (directory.parent, directory):
-            directories.append(_directory_identity(candidate))
-            cfg = _venv_config(candidate / "pyvenv.cfg")
+            actual = candidate.resolve(strict=True)
+            directories.append(_directory_identity(actual))
+            cfg = _venv_config(actual / "pyvenv.cfg")
             configs.append(cfg)
+            observed.append(cfg)
             if cfg is not None:
-                found = True
-                venv_roots.append(str(directory.parent))
+                venv_roots.append(str(root))
                 home = Path(cfg[3]).resolve(strict=True)
                 homes.append(_directory_identity(home))
                 trace(cfg[3], str(home))
-        return found
+        return tuple(observed)
+
+    original_configs = inspect(original_dir)
+    selected_configs = (original_configs if original_dir == selected_dir
+                        else inspect(selected_dir))
+    # An outside alias with no competing original configuration can select
+    # the canonical venv directory. An explicit, different configuration
+    # (even byte-identical at a different location) is ambiguous: never
+    # silently discard it or select a different environment.
+    if any(original_configs) and original_configs != selected_configs:
+        raise ValueError("ambiguous original Python venv configuration")
 
     # Preserve the old physical executable for ordinary (non-venv) aliases.
-    # When a venv is selected, resolve its directory but not the final name.
-    # Snapshot absence at both CPython candidate locations as well.
+    # For a venv, normalize only the directory, never the final executable
+    # name. Both original and normalized configuration absences are pinned.
     launch = resolved
-    if inspect(selected_dir):
+    if any(selected_configs):
         launch = str(selected)
     elif resolved_dir != selected_dir:
         inspect(resolved_dir)
     if venv_roots:
-        trace(launch, resolved)
+        # The configured name may traverse Workspace links which disappear
+        # when its parent is canonicalized. Bind the entire original chain
+        # as well as the actual launch chain to startup and prelaunch checks.
+        trace(path, resolved)
+        if launch != path:
+            trace(launch, resolved)
     return _PythonContext(launch, tuple(directories), tuple(configs),
                           tuple(venv_roots), tuple(homes),
                           tuple(traversed), tuple(links))

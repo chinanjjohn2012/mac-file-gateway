@@ -247,3 +247,85 @@ def test_physical_workspace_identity_denies_venv_even_without_text_overlap(
             MvpTrustedTools.load(root / "private", workspace_roots=(str(nested),))
         else:
             load(python)
+
+
+@pytest.mark.parametrize("target", ["base", "other-venv", "bad-home", "workspace"])
+def test_original_venv_config_cannot_be_erased_by_bin_alias(tools, target):
+    """B: original A context must not silently become base or another venv."""
+    load, root, workspace, base, python, _, _ = tools
+    original = (workspace if target == "workspace" else root) / "selected-a"
+    original.mkdir()
+    destination = base.parent if target == "base" else python.parent
+    (original / "bin").symlink_to(destination, target_is_directory=True)
+    home = root / "missing-home" if target == "bad-home" else base.parent
+    (original / "pyvenv.cfg").write_text(f"home = {home}\n")
+    if target == "workspace":
+        alias = root / "selected-alias"
+        alias.symlink_to(original, target_is_directory=True)
+        original = alias
+    name = base.name if target == "base" else python.name
+    with pytest.raises(PrivateFileError):
+        load(original / "bin" / name)
+
+
+@pytest.mark.parametrize("physical_only", [False, True])
+def test_original_invocation_chain_cannot_traverse_workspace(tools, monkeypatch,
+                                                             physical_only):
+    """C: an outside alias can hide a Workspace-controlled parent hop."""
+    load, root, workspace, base, python, _, _ = tools
+    other = _venv(root / "alternate", base)
+    hop = workspace / "bin-hop"
+    hop.symlink_to(python.parent, target_is_directory=True)
+    alias = root / "operator-bin"
+    alias.symlink_to(hop, target_is_directory=True)
+    if physical_only:
+        monkeypatch.setattr(Path, "is_relative_to", lambda *args: False)
+    for target in (python, other):
+        hop.unlink()
+        hop.symlink_to(target.parent, target_is_directory=True)
+        with pytest.raises(PrivateFileError):
+            load(alias / "python")
+
+
+def test_equivalent_trusted_venv_alias_and_context_drift(tools):
+    load, root, workspace, base, python, _, _ = tools
+    alias = root / "trusted-venv"
+    alias.symlink_to(python.parent.parent, target_is_directory=True)
+    selected = load(alias / "bin" / "python")
+    assert _launch(selected, workspace)[0][0] == str(python)
+    alias.unlink()
+    alias.symlink_to(python.parent.parent, target_is_directory=True)
+    with pytest.raises(LbeNoChildStarted):
+        _launch(selected, workspace)
+
+
+def test_trusted_bin_alias_with_no_competing_config_pins_absence(tools):
+    load, root, workspace, base, python, _, _ = tools
+    outside = root / "outside"
+    outside.mkdir()
+    (outside / "bin").symlink_to(python.parent, target_is_directory=True)
+    selected = load(outside / "bin" / "python")
+    assert _launch(selected, workspace)[0][0] == str(python)
+    (outside / "pyvenv.cfg").write_bytes((python.parent.parent / "pyvenv.cfg").read_bytes())
+    with pytest.raises(LbeNoChildStarted):
+        _launch(selected, workspace)
+    # Identical contents in a different configuration location are not the
+    # same invocation context; a fresh service must refuse them too.
+    with pytest.raises(PrivateFileError):
+        load(outside / "bin" / "python")
+
+
+def test_trusted_original_directory_hop_retarget_refuses(tools):
+    load, root, workspace, base, python, _, _ = tools
+    other = _venv(root / "alternate", base)
+    hop = root / "trusted-hop"
+    hop.symlink_to(python.parent, target_is_directory=True)
+    alias = root / "operator-bin"
+    alias.symlink_to(hop, target_is_directory=True)
+    selected = load(alias / "python")
+    assert _launch(selected, workspace)[0][0] == str(python)
+    hop.unlink()
+    hop.symlink_to(other.parent, target_is_directory=True)
+    with pytest.raises(LbeNoChildStarted):
+        _launch(selected, workspace)
+    assert _launch(load(alias / "python"), workspace)[0][0] == str(other)

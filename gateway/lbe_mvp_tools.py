@@ -12,13 +12,14 @@ image/loader attestation, executable authority or native test qualification.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 import os
 from pathlib import Path
 import pwd
 import stat
 from typing import TYPE_CHECKING
 
-from .private_fs import PrivateFileError, read_private_json
+from .private_fs import PrivateFileError, read_private_file, read_private_json
 from .lbe_worker import LbeNoChildStarted
 
 if TYPE_CHECKING:
@@ -35,6 +36,143 @@ class _Executable:
     identity: tuple[int, int, int, int, int]
     interpreter: str | None
     interpreter_identity: tuple[int, int, int, int, int] | None
+    launch: str
+    python_context: _PythonContext | None
+
+
+@dataclass(frozen=True)
+class _PythonContext:
+    # Keep the absolute invocation name, separate from the checked target.
+    launch: str
+    directories: tuple[tuple[str, int, int], ...]
+    configs: tuple[tuple[str, tuple[int, ...], str, str] | None, ...]
+    venv_roots: tuple[str, ...]
+    homes: tuple[tuple[str, int, int], ...]
+    traversed: tuple[str, ...]
+    links: tuple[tuple[str, int, int, int, str], ...]
+
+
+def _directory_identity(path: Path) -> tuple[str, int, int]:
+    st = path.stat()
+    if not stat.S_ISDIR(st.st_mode):
+        raise ValueError("Python context directory is unavailable")
+    return str(path), st.st_dev, st.st_ino
+
+
+def _venv_config(path: Path) -> tuple[str, tuple[int, ...], str, str] | None:
+    """Pin an existing small regular pyvenv.cfg, including its actual bytes.
+
+    Missing is also an input identity. Never follow a redirected config or
+    read from a special file. This is not package/source closure or isolation.
+    """
+    def signature(st: os.stat_result) -> tuple[int, ...]:
+        if (not stat.S_ISREG(st.st_mode) or st.st_nlink != 1
+                or not 0 < st.st_size <= 65536):
+            raise ValueError("invalid Python venv configuration file")
+        return (st.st_dev, st.st_ino, st.st_mode, st.st_nlink,
+                st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+
+    try:
+        expected = signature(path.lstat())
+    except FileNotFoundError:
+        return None
+    data = read_private_file(path, max_bytes=65536)
+    if len(data) != expected[4] or signature(path.lstat()) != expected:
+        raise ValueError("Python venv configuration changed during read")
+    homes = []
+    for line in data.decode("utf-8").splitlines():
+        key, sep, value = line.partition("=")
+        if sep and key.strip().lower() == "home":
+            homes.append(value.strip())
+    if len(homes) != 1 or not Path(homes[0]).is_absolute():
+        raise ValueError("Python venv requires a single absolute home")
+    return str(path), expected, hashlib.sha256(data).hexdigest(), homes[0]
+
+
+def _trace_venv_path(path: str, expected: str) -> tuple[
+        tuple[str, ...], tuple[tuple[str, int, int, int, str], ...]]:
+    """Record actual link hops, including those hidden in a target's parents.
+
+    A venv invocation follows links at exec time. Do not allow a link in a
+    Workspace to become part of this newly preserved invocation path.
+    """
+    pending = list(Path(path).parts[1:])
+    current = Path("/")
+    traversed = []
+    links = []
+    while pending:
+        part = pending.pop(0)
+        if part == "..":
+            current = current.parent
+            continue
+        candidate = current / part
+        traversed.append(str(candidate))
+        st = candidate.lstat()
+        if not stat.S_ISLNK(st.st_mode):
+            current = candidate
+            continue
+        if len(links) >= 40:
+            raise ValueError("Python venv link chain too long")
+        target = os.readlink(candidate)
+        links.append((str(candidate), st.st_dev, st.st_ino, st.st_ctime_ns, target))
+        target_path = Path(target)
+        if target_path.is_absolute():
+            current = Path("/")
+            pending = list(target_path.parts[1:]) + pending
+        else:
+            pending = list(target_path.parts) + pending
+    if str(current) != expected:
+        raise ValueError("Python venv link target changed")
+    return tuple(traversed), tuple(links)
+
+
+def _python_context(path: str, resolved: str) -> _PythonContext:
+    # CPython selects its virtual environment using the invocation path,
+    # NOT just the file reached after following the final executable symlink.
+    selected_dir = Path(path).parent.resolve(strict=True)
+    selected = selected_dir / Path(path).name
+    if str(selected.resolve(strict=True)) != resolved:
+        raise ValueError("selected Python target changed")
+    resolved_dir = Path(resolved).parent
+    directories = []
+    configs = []
+    venv_roots = []
+    homes = []
+    traversed = []
+    links = []
+
+    def trace(value: str, expected: str) -> None:
+        paths, hops = _trace_venv_path(value, expected)
+        traversed.extend(paths)
+        links.extend(hops)
+
+    def inspect(directory: Path) -> bool:
+        found = False
+        for candidate in (directory.parent, directory):
+            directories.append(_directory_identity(candidate))
+            cfg = _venv_config(candidate / "pyvenv.cfg")
+            configs.append(cfg)
+            if cfg is not None:
+                found = True
+                venv_roots.append(str(directory.parent))
+                home = Path(cfg[3]).resolve(strict=True)
+                homes.append(_directory_identity(home))
+                trace(cfg[3], str(home))
+        return found
+
+    # Preserve the old physical executable for ordinary (non-venv) aliases.
+    # When a venv is selected, resolve its directory but not the final name.
+    # Snapshot absence at both CPython candidate locations as well.
+    launch = resolved
+    if inspect(selected_dir):
+        launch = str(selected)
+    elif resolved_dir != selected_dir:
+        inspect(resolved_dir)
+    if venv_roots:
+        trace(launch, resolved)
+    return _PythonContext(launch, tuple(directories), tuple(configs),
+                          tuple(venv_roots), tuple(homes),
+                          tuple(traversed), tuple(links))
 
 
 def _identity(path: str) -> tuple[int, int, int, int, int]:
@@ -49,7 +187,7 @@ def _identity(path: str) -> tuple[int, int, int, int, int]:
     return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_mode)
 
 
-def _snapshot(path: str) -> _Executable:
+def _snapshot(path: str, *, python: bool = False) -> _Executable:
     if (type(path) is not str or not path.startswith("/")
             or any(part in {"", ".", ".."} for part in path.split("/")[1:])
             or len(path.encode("utf-8", errors="strict")) > 4096):
@@ -77,7 +215,9 @@ def _snapshot(path: str) -> _Executable:
             raise ValueError("selected script interpreter is not absolute")
         interpreter = str(Path(candidate).resolve(strict=True))
         interp_id = _identity(interpreter)
-    return _Executable(path, resolved, identity, interpreter, interp_id)
+    context = _python_context(path, resolved) if python and interpreter is None else None
+    launch = context.launch if context is not None else resolved
+    return _Executable(path, resolved, identity, interpreter, interp_id, launch, context)
 
 
 @dataclass(frozen=True)
@@ -98,7 +238,7 @@ class MvpTrustedTools:
                 or set(raw["executables"]) != _TOOL_NAMES):
             raise PrivateFileError("Invalid private MVP executable selection.")
         try:
-            tools = {name: _snapshot(raw["executables"][name])
+            tools = {name: _snapshot(raw["executables"][name], python=name == "python")
                      for name in sorted(_TOOL_NAMES)}
             # A local Workspace whose File API could rewrite a selected
             # executable or its script interpreter is not an operator tool.
@@ -106,7 +246,15 @@ class MvpTrustedTools:
                           for root in workspace_roots)
             for selected in tools.values():
                 candidates = (selected.resolved, selected.selected,
-                              selected.interpreter)
+                              selected.interpreter, selected.launch)
+                if selected.python_context is not None:
+                    context = selected.python_context
+                    candidates += tuple(cfg[0] for cfg in context.configs if cfg is not None)
+                    candidates += tuple(home[0] for home in context.homes)
+                    candidates += context.traversed
+                    if any(Path(venv).is_relative_to(root) or root.is_relative_to(venv)
+                           for venv in context.venv_roots for root in roots):
+                        raise ValueError("Python venv overlaps Workspace")
                 if any(Path(value).is_relative_to(root)
                        for value in candidates if value is not None
                        for root in roots):
@@ -134,14 +282,17 @@ class MvpTrustedTools:
         name = "pipenv" if plan.runner == "pipenv" else plan.requested_argv[0]
         tool = self._get(name)
         try:
-            current = _snapshot(tool.selected)
+            current = _snapshot(tool.selected, python=name == "python")
             if current != tool:
                 raise ValueError("selected executable changed after startup")
             # The executable chosen by the server is always an absolute path
             # even when the public request uses the fixed logical token.
-            argv = [tool.resolved, *plan.effective_argv[1:]]
+            argv = [tool.launch, *plan.effective_argv[1:]]
+            # The direct Python child retains the selected venv context.
+            # Go and Pipenv keep their previous deterministic PATH recipe.
+            python_path = self.python.launch if name == "python" else self.python.resolved
             dirs = (
-                str(Path(self.python.resolved).parent),
+                str(Path(python_path).parent),
                 str(Path(self.pipenv.resolved).parent),
                 str(Path(self.go.resolved).parent),
                 "/usr/bin", "/bin", "/usr/sbin", "/sbin",

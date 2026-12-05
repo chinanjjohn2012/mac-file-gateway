@@ -636,3 +636,44 @@ def test_native_receipt_requires_finished_reader_not_only_eof():
     with pytest.raises(AssertionError):
         _check_result({**result, "pipe_reader_finished": False},
                       command_id="last", mode="MCP", owner_health=owner)
+
+
+@pytest.mark.parametrize("row", SIX_FIXED_COMMANDS[:2], ids=lambda r: r.command_id)
+def test_venv_python_launcher_preserves_context_and_refuses_drift(
+        mvp, monkeypatch, row):
+    """Actual product plan/launcher and Worker no-child path; Popen is inert."""
+    make, root, _private, tool_config, bin_dir = mvp
+    venv = bin_dir.parent.resolve() / "selected-venv"
+    (venv / "bin").mkdir(parents=True)
+    python = venv / "bin" / "python"
+    python.symlink_to(bin_dir.resolve() / "python")
+    cfg = venv / "pyvenv.cfg"
+    cfg.write_text(f"home = {bin_dir.resolve()}\ninclude-system-site-packages = false\n")
+    config = json.loads(tool_config.read_text())
+    config["executables"]["python"] = str(python)
+    tool_config.write_text(json.dumps(config))
+    service = make()
+    calls = []
+    monkeypatch.setattr(subprocess, "Popen",
+                        lambda argv, **kw: calls.append((argv, kw)) or object())
+    try:
+        ctx = service.get("a")
+        plan = prepare_lbe_work_plan(ctx, cwd=row.cwd, argv=list(row.requested_argv))
+        launch = make_trusted_lbe_launcher(ctx, mvp_tools=service._mvp_tools)
+        launch(plan)
+        assert len(calls) == 1
+        argv, kw = calls[0]
+        assert argv == [str(python), *row.effective_argv[1:]]
+        assert kw["env"]["PATH"].split(os.pathsep)[0] == str(python.parent)
+        assert kw["cwd"] == str(root / row.cwd)
+        assert kw["close_fds"] is True and not kw.get("shell")
+
+        cfg.write_text(cfg.read_text().replace("false", "true"))
+        result = service.invoke_exec("a", row.cwd, list(row.requested_argv), dry_run=False)
+        assert result["status"] == "launch_failed"
+        assert result["executed"] is False and result["exit_code"] is None
+        assert result["process_may_be_running"] is False
+        assert service._lbe_owner.snapshot()["reserved_slots"] == 0
+        assert len(calls) == 1, "changed venv must not reach Popen"
+    finally:
+        service.close()

@@ -90,7 +90,8 @@ def _venv_config(path: Path) -> tuple[str, tuple[int, ...], str, str] | None:
 
 
 def _trace_venv_path(path: str, expected: str) -> tuple[
-        tuple[str, ...], tuple[tuple[str, int, int, int, str], ...]]:
+        tuple[str, ...], tuple[tuple[str, int, int, int, str], ...],
+        tuple[tuple[str, int, int], ...]]:
     """Record actual link hops, including those hidden in a target's parents.
 
     A venv invocation follows links at exec time. Do not allow a link in a
@@ -100,6 +101,7 @@ def _trace_venv_path(path: str, expected: str) -> tuple[
     current = Path("/")
     traversed = []
     links = []
+    directories = []
     while pending:
         part = pending.pop(0)
         if part == "..":
@@ -109,6 +111,8 @@ def _trace_venv_path(path: str, expected: str) -> tuple[
         traversed.append(str(candidate))
         st = candidate.lstat()
         if not stat.S_ISLNK(st.st_mode):
+            if stat.S_ISDIR(st.st_mode):
+                directories.append((str(candidate), st.st_dev, st.st_ino))
             current = candidate
             continue
         if len(links) >= 40:
@@ -123,7 +127,7 @@ def _trace_venv_path(path: str, expected: str) -> tuple[
             pending = list(target_path.parts) + pending
     if str(current) != expected:
         raise ValueError("Python venv link target changed")
-    return tuple(traversed), tuple(links)
+    return tuple(traversed), tuple(links), tuple(directories)
 
 
 def _python_context(path: str, resolved: str) -> _PythonContext:
@@ -142,9 +146,10 @@ def _python_context(path: str, resolved: str) -> _PythonContext:
     links = []
 
     def trace(value: str, expected: str) -> None:
-        paths, hops = _trace_venv_path(value, expected)
+        paths, hops, dir_ids = _trace_venv_path(value, expected)
         traversed.extend(paths)
         links.extend(hops)
+        directories.extend(dir_ids)
 
     def inspect(directory: Path) -> bool:
         found = False
@@ -252,6 +257,21 @@ class MvpTrustedTools:
                     candidates += tuple(cfg[0] for cfg in context.configs if cfg is not None)
                     candidates += tuple(home[0] for home in context.homes)
                     candidates += context.traversed
+                    if context.venv_roots:
+                        # Physical directory identities also catch aliases on
+                        # case-insensitive/firmlink filesystems. Do not let a
+                        # newly preserved Python path traverse Workspace data.
+                        root_ids = {_directory_identity(root)[1:] for root in roots}
+                        visited_ids = {item[1:] for item in context.directories}
+                        if root_ids & visited_ids:
+                            raise ValueError("Python venv traverses Workspace")
+                        venv_ids = {_directory_identity(Path(venv))[1:]
+                                    for venv in context.venv_roots}
+                        root_ancestors = {_directory_identity(parent)[1:]
+                                          for root in roots
+                                          for parent in (root, *root.parents)}
+                        if venv_ids & root_ancestors:
+                            raise ValueError("Workspace overlaps Python venv")
                     if any(Path(venv).is_relative_to(root) or root.is_relative_to(venv)
                            for venv in context.venv_roots for root in roots):
                         raise ValueError("Python venv overlaps Workspace")

@@ -222,3 +222,28 @@ def test_pipenv_retains_project_interpreter_and_old_path(tools, monkeypatch):
     assert env["PIPENV_PYTHON"] == str(workspace / "py-pipenv/.venv/bin/python")
     assert env["PIPENV_PIPFILE"] == str(workspace / "py-pipenv/Pipfile")
     assert env["PIPENV_IGNORE_VIRTUALENVS"] == "1"
+
+
+@pytest.mark.parametrize("kind", ["inside", "intermediate-link", "nested-workspace"])
+def test_physical_workspace_identity_denies_venv_even_without_text_overlap(
+        tools, monkeypatch, kind):
+    """Model a textual alias miss; actual directory identities remain real."""
+    load, root, workspace, base, python, _, _ = tools
+    if kind == "inside":
+        python = _venv(workspace / "inside", base)
+    elif kind == "intermediate-link":
+        hop = workspace / "python-hop"
+        hop.symlink_to(base)
+        python.unlink()
+        python.symlink_to(hop)
+    else:
+        python = _venv(root / "container", base)
+        nested = python.parent.parent / "nested"
+        nested.mkdir()
+        load(python)
+    monkeypatch.setattr(Path, "is_relative_to", lambda *args: False)
+    with pytest.raises(PrivateFileError):
+        if kind == "nested-workspace":
+            MvpTrustedTools.load(root / "private", workspace_roots=(str(nested),))
+        else:
+            load(python)

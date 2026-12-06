@@ -1,0 +1,41 @@
+test_bad_predecessor_never_enters_mixed (__main__.WorkflowTests.test_bad_predecessor_never_enters_mixed) ... ok
+test_exit_zero_without_expected_witness_is_unknown (__main__.WorkflowTests.test_exit_zero_without_expected_witness_is_unknown) ... ok
+test_expiry_before_start_no_consume (__main__.WorkflowTests.test_expiry_before_start_no_consume) ... ok
+test_fixture_drift_does_not_consume (__main__.WorkflowTests.test_fixture_drift_does_not_consume) ... ok
+test_lock_excludes_second_workflow (__main__.WorkflowTests.test_lock_excludes_second_workflow) ... ok
+test_mixed_unknown_never_completes (__main__.WorkflowTests.test_mixed_unknown_never_completes) ... ok
+test_ordinary_failure_then_distinct_run (__main__.WorkflowTests.test_ordinary_failure_then_distinct_run) ... ok
+test_phase_revalidation_failure_stops (__main__.WorkflowTests.test_phase_revalidation_failure_stops) ... ok
+test_preflight_drift_does_not_consume (__main__.WorkflowTests.test_preflight_drift_does_not_consume) ... ok
+test_repeat_success_with_fresh_layout_and_preserved_output (__main__.WorkflowTests.test_repeat_success_with_fresh_layout_and_preserved_output) ... ok
+test_setup_failure_stops (__main__.WorkflowTests.test_setup_failure_stops) ... ok
+test_unknown_after_incomplete_output (__main__.WorkflowTests.test_unknown_after_incomplete_output) ... ok
+test_wrong_bound_input_no_consume (__main__.WorkflowTests.test_wrong_bound_input_no_consume) ... ok
+test_wrong_result_vector_is_unknown (__main__.WorkflowTests.test_wrong_result_vector_is_unknown) ... ok
+
+----------------------------------------------------------------------
+Ran 14 tests in 0.941s
+
+OK
+test_historical_receipt_loss_blocks (__main__.HistoryTests.test_historical_receipt_loss_blocks) ... DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+ok
+test_ordinary_failure_history_repeat (__main__.HistoryTests.test_ordinary_failure_history_repeat) ... DEV_OBSERVATION=FAILED SUCCESS_COUNT=2
+DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+ok
+test_post_effects_tampering_blocks (__main__.HistoryTests.test_post_effects_tampering_blocks) ... DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+ok
+test_two_actual_client_flows_with_real_history (__main__.HistoryTests.test_two_actual_client_flows_with_real_history) ... DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+ok
+test_unknown_history_blocks (__main__.HistoryTests.test_unknown_history_blocks) ... DEV_OBSERVATION=FAILED SUCCESS_COUNT=1
+ok
+test_phase_nonzero_preserves_unresolved (__main__.PhaseTests.test_phase_nonzero_preserves_unresolved) ... ok
+test_phase_process_without_worker_evidence_refuses (__main__.PhaseTests.test_phase_process_without_worker_evidence_refuses) ... ok
+test_phase_specific_fresh_inputs (__main__.PhaseTests.test_phase_specific_fresh_inputs) ... ok
+test_same_lock_and_budget_exact_dispatch (__main__.PhaseTests.test_same_lock_and_budget_exact_dispatch) ... ok
+test_worker_wrong_parent_no_execution (__main__.PhaseTests.test_worker_wrong_parent_no_execution) ... ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 1.043s
+
+OK

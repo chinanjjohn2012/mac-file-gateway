@@ -1,0 +1,131 @@
+T0_SCOPE=EXACT_CHANGED_ADAPTER_AND_SESSION_EXCERPTS
+test_current_design_and_same_coordinator (__main__.TestBinding.test_current_design_and_same_coordinator) ... ERROR
+test_old_session_refused (__main__.TestBinding.test_old_session_refused) ... FAIL
+test_profile_drift_after_confirmation (__main__.TestBinding.test_profile_drift_after_confirmation) ... ERROR
+test_profile_rehash_does_not_reuse_old_qualification (__main__.TestBinding.test_profile_rehash_does_not_reuse_old_qualification) ... FAIL
+test_qualification_drift (__main__.TestBinding.test_qualification_drift) ... ERROR
+test_replaced_adapter_inputs (__main__.TestBinding.test_replaced_adapter_inputs) ... ERROR
+
+======================================================================
+ERROR: test_current_design_and_same_coordinator (__main__.TestBinding.test_current_design_and_same_coordinator)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/mnt/data/rc119-fix004-dev/test_fix004_binding.py", line 86, in test_current_design_and_same_coordinator
+    self.adapter().check_immutable();self.assertEqual(self.calls,['verify_pins'])
+    ~~~~~~~~~~~~^^
+  File "/mnt/data/rc119-fix004-dev/test_fix004_binding.py", line 83, in adapter
+    def adapter(self):return LOCAL['LocalAdapter'](self.prepared,self.coord,self.bundle,digest(self.bundle),self.prepared,self.package)
+                             ~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/data/rc119-fix004-dev/adapter_excerpt.py", line 14, in __init__
+    c.require(owner.get('decision')=='APPROVED_LOCAL_DEV_REPEATABLE_SESSION' and owner.get('risk_accepted') is True
+    ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+              and owner.get('inputs_sha256')==self.session['inputs_sha256'] and owner.get('host_sha256')==self.session['host_sha256']
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+              and owner.get('expires_epoch')==self.session['expires_epoch'] and owner.get('qualification_sha256')==self.session['qualification_sha256']
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+              and type(owner.get('approval_ref')) is str and owner['approval_ref'].startswith('https://github.com/chinanjjohn2012/mac-file-gateway/pull/119#issuecomment-'), 'actual separately approved session record required')
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/data/rc119-fix004-dev/test_fix004_binding.py", line 23, in require
+    if not ok: raise ValueError(reason)
+               ^^^^^^^^^^^^^^^^^^^^^^^^
+ValueError: actual separately approved session record required
+
+======================================================================
+ERROR: test_profile_drift_after_confirmation (__main__.TestBinding.test_profile_drift_after_confirmation)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/mnt/data/rc119-fix004-dev/test_fix004_binding.py", line 93, in test_profile_drift_after_confirmation
+    a=self.adapter();a.check_immutable();self.inputs['homebrew_startup']['test']='drift'
+  File "/mnt/data/rc119-fix004-dev/test_fix004_binding.py", line 83, in adapter
+    def adapter(self):return LOCAL['LocalAdapter'](self.prepared,self.coord,self.bundle,digest(self.bundle),self.prepared,self.package)
+                             ~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/data/rc119-fix004-dev/adapter_excerpt.py", line 14, in __init__
+    c.require(owner.get('decision')=='APPROVED_LOCAL_DEV_REPEATABLE_SESSION' and owner.get('risk_accepted') is True
+    ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+              and owner.get('inputs_sha256')==self.session['inputs_sha256'] and owner.get('host_sha256')==self.session['host_sha256']
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+              and owner.get('expires_epoch')==self.session['expires_epoch'] and owner.get('qualification_sha256')==self.session['qualification_sha256']
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+              and type(owner.get('approval_ref')) is str and owner['approval_ref'].startswith('https://github.com/chinanjjohn2012/mac-file-gateway/pull/119#issuecomment-'), 'actual separately approved session record required')
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/data/rc119-fix004-dev/test_fix004_binding.py", line 23, in require
+    if not ok: raise ValueError(reason)
+               ^^^^^^^^^^^^^^^^^^^^^^^^
+ValueError: actual separately approved session record required
+
+======================================================================
+ERROR: test_qualification_drift (__main__.TestBinding.test_qualification_drift)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/mnt/data/rc119-fix004-dev/test_fix004_binding.py", line 101, in test_qualification_drift
+    a=self.adapter();self.q['design']=OLD_DESIGN
+  File "/mnt/data/rc119-fix004-dev/test_fix004_binding.py", line 83, in adapter
+    def adapter(self):return LOCAL['LocalAdapter'](self.prepared,self.coord,self.bundle,digest(self.bundle),self.prepared,self.package)
+                             ~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/data/rc119-fix004-dev/adapter_excerpt.py", line 14, in __init__
+    c.require(owner.get('decision')=='APPROVED_LOCAL_DEV_REPEATABLE_SESSION' and owner.get('risk_accepted') is True
+    ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+              and owner.get('inputs_sha256')==self.session['inputs_sha256'] and owner.get('host_sha256')==self.session['host_sha256']
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+              and owner.get('expires_epoch')==self.session['expires_epoch'] and owner.get('qualification_sha256')==self.session['qualification_sha256']
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+              and type(owner.get('approval_ref')) is str and owner['approval_ref'].startswith('https://github.com/chinanjjohn2012/mac-file-gateway/pull/119#issuecomment-'), 'actual separately approved session record required')
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/data/rc119-fix004-dev/test_fix004_binding.py", line 23, in require
+    if not ok: raise ValueError(reason)
+               ^^^^^^^^^^^^^^^^^^^^^^^^
+ValueError: actual separately approved session record required
+
+======================================================================
+ERROR: test_replaced_adapter_inputs (__main__.TestBinding.test_replaced_adapter_inputs)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/mnt/data/rc119-fix004-dev/test_fix004_binding.py", line 97, in test_replaced_adapter_inputs
+    a=self.adapter();a.inputs=dict(self.inputs)
+  File "/mnt/data/rc119-fix004-dev/test_fix004_binding.py", line 83, in adapter
+    def adapter(self):return LOCAL['LocalAdapter'](self.prepared,self.coord,self.bundle,digest(self.bundle),self.prepared,self.package)
+                             ~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/data/rc119-fix004-dev/adapter_excerpt.py", line 14, in __init__
+    c.require(owner.get('decision')=='APPROVED_LOCAL_DEV_REPEATABLE_SESSION' and owner.get('risk_accepted') is True
+    ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+              and owner.get('inputs_sha256')==self.session['inputs_sha256'] and owner.get('host_sha256')==self.session['host_sha256']
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+              and owner.get('expires_epoch')==self.session['expires_epoch'] and owner.get('qualification_sha256')==self.session['qualification_sha256']
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+              and type(owner.get('approval_ref')) is str and owner['approval_ref'].startswith('https://github.com/chinanjjohn2012/mac-file-gateway/pull/119#issuecomment-'), 'actual separately approved session record required')
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/data/rc119-fix004-dev/test_fix004_binding.py", line 23, in require
+    if not ok: raise ValueError(reason)
+               ^^^^^^^^^^^^^^^^^^^^^^^^
+ValueError: actual separately approved session record required
+
+======================================================================
+FAIL: test_old_session_refused (__main__.TestBinding.test_old_session_refused)
+----------------------------------------------------------------------
+ValueError: actual separately approved session record required
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/mnt/data/rc119-fix004-dev/test_fix004_binding.py", line 89, in test_old_session_refused
+    with self.assertRaisesRegex(ValueError,'source/contract mismatch'):self.adapter()
+         ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: "source/contract mismatch" does not match "actual separately approved session record required"
+
+======================================================================
+FAIL: test_profile_rehash_does_not_reuse_old_qualification (__main__.TestBinding.test_profile_rehash_does_not_reuse_old_qualification)
+----------------------------------------------------------------------
+ValueError: actual separately approved session record required
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/mnt/data/rc119-fix004-dev/test_fix004_binding.py", line 107, in test_profile_rehash_does_not_reuse_old_qualification
+    with self.assertRaisesRegex(ValueError,'actual consolidated qualification'):self.adapter()
+         ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: "actual consolidated qualification" does not match "actual separately approved session record required"
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.008s
+
+FAILED (failures=2, errors=4)

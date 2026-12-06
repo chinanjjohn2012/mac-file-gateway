@@ -1,0 +1,29 @@
+T0_SCOPE=EXACT_CHANGED_BLOCK_WITH_VERIFIED_BASELINE_EXCERPTS
+NATIVE=NOT_RUN
+test_actual_verify_pins_late_selector_drift (__main__.IntegratedPins.test_actual_verify_pins_late_selector_drift) ... skipped 'requires the exact complete module package'
+test_actual_verify_pins_legal_profile (__main__.IntegratedPins.test_actual_verify_pins_legal_profile) ... skipped 'requires the exact complete module package'
+test_actual_verify_pins_no_shebang (__main__.IntegratedPins.test_actual_verify_pins_no_shebang) ... skipped 'requires the exact complete module package'
+test_actual_verify_pins_wrong_shebang (__main__.IntegratedPins.test_actual_verify_pins_wrong_shebang) ... skipped 'requires the exact complete module package'
+test_bom_pipenv_unknown_executable (__main__.ReviewRegressions.test_bom_pipenv_unknown_executable) ... ok
+test_bom_user_site_unknown_executable (__main__.ReviewRegressions.test_bom_user_site_unknown_executable) ... ok
+test_distutils_reachable_by_earlier_plain_append (__main__.ReviewRegressions.test_distutils_reachable_by_earlier_plain_append) ... ok
+test_distutils_unreachable_until_later_plain_append (__main__.ReviewRegressions.test_distutils_unreachable_until_later_plain_append) ... ok
+test_early_distutils_only_in_later_certifi (__main__.ReviewRegressions.test_early_distutils_only_in_later_certifi) ... ok
+test_exact_legal_homebrew (__main__.ReviewRegressions.test_exact_legal_homebrew) ... ok
+test_global_rewrite_different_physical_root (__main__.ReviewRegressions.test_global_rewrite_different_physical_root) ... ok
+test_invalid_pth_encoding (__main__.ReviewRegressions.test_invalid_pth_encoding) ... ok
+test_isolated_plain_path_inside_venv (__main__.ReviewRegressions.test_isolated_plain_path_inside_venv) ... ok
+test_isolated_s3_plain_user_site (__main__.ReviewRegressions.test_isolated_s3_plain_user_site) ... ok
+test_isolated_service_plain_user_site (__main__.ReviewRegressions.test_isolated_service_plain_user_site) ... ok
+test_plain_append_does_not_process_nested_pth (__main__.ReviewRegressions.test_plain_append_does_not_process_nested_pth) ... ok
+test_plain_append_inert_nested_pth_not_processed (__main__.ReviewRegressions.test_plain_append_inert_nested_pth_not_processed) ... ok
+test_plain_bom_path_positive (__main__.ReviewRegressions.test_plain_bom_path_positive) ... ok
+test_unknown_plain_executable_even_pinned (__main__.ReviewRegressions.test_unknown_plain_executable_even_pinned) ... ok
+test_wrapper_no_shebang (__main__.ReviewRegressions.test_wrapper_no_shebang) ... ok
+test_wrapper_plain_path_positive (__main__.ReviewRegressions.test_wrapper_plain_path_positive) ... ok
+test_wrapper_wrong_shebang (__main__.ReviewRegressions.test_wrapper_wrong_shebang) ... ok
+
+----------------------------------------------------------------------
+Ran 22 tests in 0.876s
+
+OK (skipped=4)

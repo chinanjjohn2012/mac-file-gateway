@@ -1,0 +1,12 @@
+T0_SCOPE=EXACT_CHANGED_ADAPTER_AND_SESSION_EXCERPTS
+test_current_design_and_same_coordinator (__main__.TestBinding.test_current_design_and_same_coordinator) ... ok
+test_old_session_refused (__main__.TestBinding.test_old_session_refused) ... ok
+test_profile_drift_after_confirmation (__main__.TestBinding.test_profile_drift_after_confirmation) ... ok
+test_profile_rehash_does_not_reuse_old_qualification (__main__.TestBinding.test_profile_rehash_does_not_reuse_old_qualification) ... ok
+test_qualification_drift (__main__.TestBinding.test_qualification_drift) ... ok
+test_replaced_adapter_inputs (__main__.TestBinding.test_replaced_adapter_inputs) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.006s
+
+OK

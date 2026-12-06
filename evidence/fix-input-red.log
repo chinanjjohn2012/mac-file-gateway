@@ -1,0 +1,292 @@
+test_both_phases_physical_replacements (__main__.FirstInstallTests.test_both_phases_physical_replacements) ... 
+  test_both_phases_physical_replacements (__main__.FirstInstallTests.test_both_phases_physical_replacements) (phase='SIX', path='owner.lock') ... FAIL
+  test_both_phases_physical_replacements (__main__.FirstInstallTests.test_both_phases_physical_replacements) (phase='SIX', path='exec-state') ... FAIL
+  test_both_phases_physical_replacements (__main__.FirstInstallTests.test_both_phases_physical_replacements) (phase='SIX', path='private') ... FAIL
+  test_both_phases_physical_replacements (__main__.FirstInstallTests.test_both_phases_physical_replacements) (phase='MIXED', path='owner.lock') ... FAIL
+  test_both_phases_physical_replacements (__main__.FirstInstallTests.test_both_phases_physical_replacements) (phase='MIXED', path='exec-state') ... FAIL
+  test_both_phases_physical_replacements (__main__.FirstInstallTests.test_both_phases_physical_replacements) (phase='MIXED', path='private') ... FAIL
+test_go_ancestor_workspace_drift (__main__.SelectedInputTests.test_go_ancestor_workspace_drift) ... 
+  test_go_ancestor_workspace_drift (__main__.SelectedInputTests.test_go_ancestor_workspace_drift) (parent=PosixPath('/tmp/rev15-local-9sdlrut7/prepared/workspace/go-project')) ... FAIL
+  test_go_ancestor_workspace_drift (__main__.SelectedInputTests.test_go_ancestor_workspace_drift) (parent=PosixPath('/tmp/rev15-local-9sdlrut7/prepared/workspace')) ... FAIL
+  test_go_ancestor_workspace_drift (__main__.SelectedInputTests.test_go_ancestor_workspace_drift) (parent=PosixPath('/tmp/rev15-local-9sdlrut7/prepared')) ... FAIL
+test_known_pinned_startup (__main__.SelectedInputTests.test_known_pinned_startup) ... ok
+test_product_git_distinct_unbound_or_missing (__main__.SelectedInputTests.test_product_git_distinct_unbound_or_missing) ... 
+  test_product_git_distinct_unbound_or_missing (__main__.SelectedInputTests.test_product_git_distinct_unbound_or_missing) (replacement='/tmp/rev15-local-rusp7cp2/alternate/git') ... FAIL
+  test_product_git_distinct_unbound_or_missing (__main__.SelectedInputTests.test_product_git_distinct_unbound_or_missing) (replacement=None) ... FAIL
+test_restricted_ambient_selectors (__main__.SelectedInputTests.test_restricted_ambient_selectors) ... 
+  test_restricted_ambient_selectors (__main__.SelectedInputTests.test_restricted_ambient_selectors) (name='SSH_AUTH_SOCK') ... FAIL
+  test_restricted_ambient_selectors (__main__.SelectedInputTests.test_restricted_ambient_selectors) (name='WORKON_HOME') ... FAIL
+  test_restricted_ambient_selectors (__main__.SelectedInputTests.test_restricted_ambient_selectors) (name='HTTPS_PROXY') ... FAIL
+  test_restricted_ambient_selectors (__main__.SelectedInputTests.test_restricted_ambient_selectors) (name='http_proxy') ... FAIL
+  test_restricted_ambient_selectors (__main__.SelectedInputTests.test_restricted_ambient_selectors) (name='ALL_PROXY') ... FAIL
+  test_restricted_ambient_selectors (__main__.SelectedInputTests.test_restricted_ambient_selectors) (name='ACTIONS_ID_TOKEN_REQUEST_URL') ... FAIL
+  test_restricted_ambient_selectors (__main__.SelectedInputTests.test_restricted_ambient_selectors) (name='ACTIONS_ID_TOKEN_REQUEST_TOKEN') ... FAIL
+test_service_s3_bin_cfg_drift (__main__.SelectedInputTests.test_service_s3_bin_cfg_drift) ... 
+  test_service_s3_bin_cfg_drift (__main__.SelectedInputTests.test_service_s3_bin_cfg_drift) (role='service_python') ... FAIL
+  test_service_s3_bin_cfg_drift (__main__.SelectedInputTests.test_service_s3_bin_cfg_drift) (role='s3_python') ... FAIL
+test_service_s3_customization_package_and_bytecode (__main__.SelectedInputTests.test_service_s3_customization_package_and_bytecode) ... 
+  test_service_s3_customization_package_and_bytecode (__main__.SelectedInputTests.test_service_s3_customization_package_and_bytecode) (role='service_pytest', rel='sitecustomize/__init__.py') ... FAIL
+  test_service_s3_customization_package_and_bytecode (__main__.SelectedInputTests.test_service_s3_customization_package_and_bytecode) (role='service_pytest', rel='sitecustomize.pyc') ... FAIL
+  test_service_s3_customization_package_and_bytecode (__main__.SelectedInputTests.test_service_s3_customization_package_and_bytecode) (role='service_pytest', rel='usercustomize/__init__.py') ... FAIL
+  test_service_s3_customization_package_and_bytecode (__main__.SelectedInputTests.test_service_s3_customization_package_and_bytecode) (role='service_pytest', rel='usercustomize.pyc') ... FAIL
+  test_service_s3_customization_package_and_bytecode (__main__.SelectedInputTests.test_service_s3_customization_package_and_bytecode) (role='s3_pytest', rel='sitecustomize/__init__.py') ... FAIL
+  test_service_s3_customization_package_and_bytecode (__main__.SelectedInputTests.test_service_s3_customization_package_and_bytecode) (role='s3_pytest', rel='sitecustomize.pyc') ... FAIL
+  test_service_s3_customization_package_and_bytecode (__main__.SelectedInputTests.test_service_s3_customization_package_and_bytecode) (role='s3_pytest', rel='usercustomize/__init__.py') ... FAIL
+  test_service_s3_customization_package_and_bytecode (__main__.SelectedInputTests.test_service_s3_customization_package_and_bytecode) (role='s3_pytest', rel='usercustomize.pyc') ... FAIL
+
+======================================================================
+FAIL: test_both_phases_physical_replacements (__main__.FirstInstallTests.test_both_phases_physical_replacements) (phase='SIX', path='owner.lock')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/rev15-fix-red-002/test_rev15_fix_inputs.py", line 109, in test_both_phases_physical_replacements
+    with self.assertRaises(ValueError):self.a.verify_phase_inputs(r,phase)
+         ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+AssertionError: ValueError not raised
+
+======================================================================
+FAIL: test_both_phases_physical_replacements (__main__.FirstInstallTests.test_both_phases_physical_replacements) (phase='SIX', path='exec-state')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/rev15-fix-red-002/test_rev15_fix_inputs.py", line 109, in test_both_phases_physical_replacements
+    with self.assertRaises(ValueError):self.a.verify_phase_inputs(r,phase)
+         ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+AssertionError: ValueError not raised
+
+======================================================================
+FAIL: test_both_phases_physical_replacements (__main__.FirstInstallTests.test_both_phases_physical_replacements) (phase='SIX', path='private')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/rev15-fix-red-002/test_rev15_fix_inputs.py", line 109, in test_both_phases_physical_replacements
+    with self.assertRaises(ValueError):self.a.verify_phase_inputs(r,phase)
+         ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+AssertionError: ValueError not raised
+
+======================================================================
+FAIL: test_both_phases_physical_replacements (__main__.FirstInstallTests.test_both_phases_physical_replacements) (phase='MIXED', path='owner.lock')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/rev15-fix-red-002/test_rev15_fix_inputs.py", line 109, in test_both_phases_physical_replacements
+    with self.assertRaises(ValueError):self.a.verify_phase_inputs(r,phase)
+         ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+AssertionError: ValueError not raised
+
+======================================================================
+FAIL: test_both_phases_physical_replacements (__main__.FirstInstallTests.test_both_phases_physical_replacements) (phase='MIXED', path='exec-state')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/rev15-fix-red-002/test_rev15_fix_inputs.py", line 109, in test_both_phases_physical_replacements
+    with self.assertRaises(ValueError):self.a.verify_phase_inputs(r,phase)
+         ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+AssertionError: ValueError not raised
+
+======================================================================
+FAIL: test_both_phases_physical_replacements (__main__.FirstInstallTests.test_both_phases_physical_replacements) (phase='MIXED', path='private')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/rev15-fix-red-002/test_rev15_fix_inputs.py", line 109, in test_both_phases_physical_replacements
+    with self.assertRaises(ValueError):self.a.verify_phase_inputs(r,phase)
+         ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+AssertionError: ValueError not raised
+
+======================================================================
+FAIL: test_go_ancestor_workspace_drift (__main__.SelectedInputTests.test_go_ancestor_workspace_drift) (parent=PosixPath('/tmp/rev15-local-9sdlrut7/prepared/workspace/go-project'))
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/rev15-fix-red-002/test_rev15_fix_inputs.py", line 76, in test_go_ancestor_workspace_drift
+    with self.assertRaises(ValueError):self.verify()
+         ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+AssertionError: ValueError not raised
+
+======================================================================
+FAIL: test_go_ancestor_workspace_drift (__main__.SelectedInputTests.test_go_ancestor_workspace_drift) (parent=PosixPath('/tmp/rev15-local-9sdlrut7/prepared/workspace'))
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/rev15-fix-red-002/test_rev15_fix_inputs.py", line 76, in test_go_ancestor_workspace_drift
+    with self.assertRaises(ValueError):self.verify()
+         ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+AssertionError: ValueError not raised
+
+======================================================================
+FAIL: test_go_ancestor_workspace_drift (__main__.SelectedInputTests.test_go_ancestor_workspace_drift) (parent=PosixPath('/tmp/rev15-local-9sdlrut7/prepared'))
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/rev15-fix-red-002/test_rev15_fix_inputs.py", line 76, in test_go_ancestor_workspace_drift
+    with self.assertRaises(ValueError):self.verify()
+         ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+AssertionError: ValueError not raised
+
+======================================================================
+FAIL: test_product_git_distinct_unbound_or_missing (__main__.SelectedInputTests.test_product_git_distinct_unbound_or_missing) (replacement='/tmp/rev15-local-rusp7cp2/alternate/git')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/rev15-fix-red-002/test_rev15_fix_inputs.py", line 69, in test_product_git_distinct_unbound_or_missing
+    with self.assertRaises(ValueError):self.verify()
+         ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+AssertionError: ValueError not raised
+
+======================================================================
+FAIL: test_product_git_distinct_unbound_or_missing (__main__.SelectedInputTests.test_product_git_distinct_unbound_or_missing) (replacement=None)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/rev15-fix-red-002/test_rev15_fix_inputs.py", line 69, in test_product_git_distinct_unbound_or_missing
+    with self.assertRaises(ValueError):self.verify()
+         ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+AssertionError: ValueError not raised
+
+======================================================================
+FAIL: test_restricted_ambient_selectors (__main__.SelectedInputTests.test_restricted_ambient_selectors) (name='SSH_AUTH_SOCK')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/rev15-fix-red-002/test_rev15_fix_inputs.py", line 63, in test_restricted_ambient_selectors
+    with self.assertRaises(ValueError): l.check_environment(os.environ['PATH'])
+         ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+AssertionError: ValueError not raised
+
+======================================================================
+FAIL: test_restricted_ambient_selectors (__main__.SelectedInputTests.test_restricted_ambient_selectors) (name='WORKON_HOME')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/rev15-fix-red-002/test_rev15_fix_inputs.py", line 63, in test_restricted_ambient_selectors
+    with self.assertRaises(ValueError): l.check_environment(os.environ['PATH'])
+         ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+AssertionError: ValueError not raised
+
+======================================================================
+FAIL: test_restricted_ambient_selectors (__main__.SelectedInputTests.test_restricted_ambient_selectors) (name='HTTPS_PROXY')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/rev15-fix-red-002/test_rev15_fix_inputs.py", line 63, in test_restricted_ambient_selectors
+    with self.assertRaises(ValueError): l.check_environment(os.environ['PATH'])
+         ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+AssertionError: ValueError not raised
+
+======================================================================
+FAIL: test_restricted_ambient_selectors (__main__.SelectedInputTests.test_restricted_ambient_selectors) (name='http_proxy')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/rev15-fix-red-002/test_rev15_fix_inputs.py", line 63, in test_restricted_ambient_selectors
+    with self.assertRaises(ValueError): l.check_environment(os.environ['PATH'])
+         ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+AssertionError: ValueError not raised
+
+======================================================================
+FAIL: test_restricted_ambient_selectors (__main__.SelectedInputTests.test_restricted_ambient_selectors) (name='ALL_PROXY')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/rev15-fix-red-002/test_rev15_fix_inputs.py", line 63, in test_restricted_ambient_selectors
+    with self.assertRaises(ValueError): l.check_environment(os.environ['PATH'])
+         ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+AssertionError: ValueError not raised
+
+======================================================================
+FAIL: test_restricted_ambient_selectors (__main__.SelectedInputTests.test_restricted_ambient_selectors) (name='ACTIONS_ID_TOKEN_REQUEST_URL')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/rev15-fix-red-002/test_rev15_fix_inputs.py", line 63, in test_restricted_ambient_selectors
+    with self.assertRaises(ValueError): l.check_environment(os.environ['PATH'])
+         ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+AssertionError: ValueError not raised
+
+======================================================================
+FAIL: test_restricted_ambient_selectors (__main__.SelectedInputTests.test_restricted_ambient_selectors) (name='ACTIONS_ID_TOKEN_REQUEST_TOKEN')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/rev15-fix-red-002/test_rev15_fix_inputs.py", line 63, in test_restricted_ambient_selectors
+    with self.assertRaises(ValueError): l.check_environment(os.environ['PATH'])
+         ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+AssertionError: ValueError not raised
+
+======================================================================
+FAIL: test_service_s3_bin_cfg_drift (__main__.SelectedInputTests.test_service_s3_bin_cfg_drift) (role='service_python')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/rev15-fix-red-002/test_rev15_fix_inputs.py", line 49, in test_service_s3_bin_cfg_drift
+    with self.assertRaises(ValueError): self.verify()
+         ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+AssertionError: ValueError not raised
+
+======================================================================
+FAIL: test_service_s3_bin_cfg_drift (__main__.SelectedInputTests.test_service_s3_bin_cfg_drift) (role='s3_python')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/rev15-fix-red-002/test_rev15_fix_inputs.py", line 49, in test_service_s3_bin_cfg_drift
+    with self.assertRaises(ValueError): self.verify()
+         ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+AssertionError: ValueError not raised
+
+======================================================================
+FAIL: test_service_s3_customization_package_and_bytecode (__main__.SelectedInputTests.test_service_s3_customization_package_and_bytecode) (role='service_pytest', rel='sitecustomize/__init__.py')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/rev15-fix-red-002/test_rev15_fix_inputs.py", line 39, in test_service_s3_customization_package_and_bytecode
+    with self.assertRaises(ValueError): self.verify()
+         ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+AssertionError: ValueError not raised
+
+======================================================================
+FAIL: test_service_s3_customization_package_and_bytecode (__main__.SelectedInputTests.test_service_s3_customization_package_and_bytecode) (role='service_pytest', rel='sitecustomize.pyc')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/rev15-fix-red-002/test_rev15_fix_inputs.py", line 39, in test_service_s3_customization_package_and_bytecode
+    with self.assertRaises(ValueError): self.verify()
+         ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+AssertionError: ValueError not raised
+
+======================================================================
+FAIL: test_service_s3_customization_package_and_bytecode (__main__.SelectedInputTests.test_service_s3_customization_package_and_bytecode) (role='service_pytest', rel='usercustomize/__init__.py')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/rev15-fix-red-002/test_rev15_fix_inputs.py", line 39, in test_service_s3_customization_package_and_bytecode
+    with self.assertRaises(ValueError): self.verify()
+         ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+AssertionError: ValueError not raised
+
+======================================================================
+FAIL: test_service_s3_customization_package_and_bytecode (__main__.SelectedInputTests.test_service_s3_customization_package_and_bytecode) (role='service_pytest', rel='usercustomize.pyc')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/rev15-fix-red-002/test_rev15_fix_inputs.py", line 39, in test_service_s3_customization_package_and_bytecode
+    with self.assertRaises(ValueError): self.verify()
+         ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+AssertionError: ValueError not raised
+
+======================================================================
+FAIL: test_service_s3_customization_package_and_bytecode (__main__.SelectedInputTests.test_service_s3_customization_package_and_bytecode) (role='s3_pytest', rel='sitecustomize/__init__.py')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/rev15-fix-red-002/test_rev15_fix_inputs.py", line 39, in test_service_s3_customization_package_and_bytecode
+    with self.assertRaises(ValueError): self.verify()
+         ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+AssertionError: ValueError not raised
+
+======================================================================
+FAIL: test_service_s3_customization_package_and_bytecode (__main__.SelectedInputTests.test_service_s3_customization_package_and_bytecode) (role='s3_pytest', rel='sitecustomize.pyc')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/rev15-fix-red-002/test_rev15_fix_inputs.py", line 39, in test_service_s3_customization_package_and_bytecode
+    with self.assertRaises(ValueError): self.verify()
+         ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+AssertionError: ValueError not raised
+
+======================================================================
+FAIL: test_service_s3_customization_package_and_bytecode (__main__.SelectedInputTests.test_service_s3_customization_package_and_bytecode) (role='s3_pytest', rel='usercustomize/__init__.py')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/rev15-fix-red-002/test_rev15_fix_inputs.py", line 39, in test_service_s3_customization_package_and_bytecode
+    with self.assertRaises(ValueError): self.verify()
+         ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+AssertionError: ValueError not raised
+
+======================================================================
+FAIL: test_service_s3_customization_package_and_bytecode (__main__.SelectedInputTests.test_service_s3_customization_package_and_bytecode) (role='s3_pytest', rel='usercustomize.pyc')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/rev15-fix-red-002/test_rev15_fix_inputs.py", line 39, in test_service_s3_customization_package_and_bytecode
+    with self.assertRaises(ValueError): self.verify()
+         ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+AssertionError: ValueError not raised
+
+----------------------------------------------------------------------
+Ran 7 tests in 0.120s
+
+FAILED (failures=28)

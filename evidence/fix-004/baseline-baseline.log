@@ -1,0 +1,22 @@
+SOURCE_EXCERPTS_SHA256_MATCH=3/3
+PLATFORM=linux PYTHON=3.13.5
+SCOPE=SYNTHETIC_FILESYSTEM_EXACT_EXCERPTS_WITH_REQUIRE_STUB
+ADJACENT isolated_normal: ALLOW
+COMPAT_RED pipenv_system_site_true: venv system site packages not disabled
+COMPAT_RED pipenv_lib64_same_install_alias: redirected Python lib root
+COMPAT_RED base_framework_site_alias: bad selected startup directory
+ADJACENT service_system_site_true: venv system site packages not disabled
+ADJACENT s3_system_site_true: venv system site packages not disabled
+ADJACENT known_sitecustomize: ALLOW
+ADJACENT changed_sitecustomize: startup selector drift
+ADJACENT unknown_pth: startup selector drift
+ADJACENT unbound_pth_target: unbound .pth target
+ADJACENT bound_absent_pth_target: ALLOW
+ADJACENT optional_root_appears: new startup path
+ADJACENT shadow_cfg: executable-directory pyvenv.cfg not qualified
+ADJACENT missing_startup_inventory: missing startup inventory
+ADJACENT duplicate_system_site_key: venv system site packages not disabled
+COMPATIBILITY_RED_REPRODUCED=3/3
+ADJACENT_BASELINE_EXPECTED=12/12
+FIX004_IMPLEMENTATION=NOT_TESTED
+NATIVE=NOT_RUN

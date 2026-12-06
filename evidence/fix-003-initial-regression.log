@@ -1,0 +1,183 @@
+MILESTONE=LBE-MVP-RELEASE-CANDIDATE-001
+ROUND=RC119-LOCAL-DEV-REPEATABLE-IMPLEMENTATION-003
+HEAD=033827f02aa63ea39bac962bab80d17d58760caa
+BASE=be9796bf8040014454a5b24bc3f694421758cdce
+TREE=102cdd23d1fdaf2889761fd146cde67c9f851965
+PROFILE=T0_SYNTHETIC_NO_PRODUCT_NATIVE_NETWORK
+405ad752b7784d4fa7a2b875caaa983c34dc3c6d00a42a8840fef111c52443b5  PACKAGE.sha256
+clients/observe_dev003_mixed_rev15.py: OK
+clients/observe_dev003_six_rev15.py: OK
+repeatable_dev_control.py: OK
+repeatable_dev_entry.py: OK
+repeatable_dev_fixtures.py: OK
+repeatable_dev_local.py: OK
+repeatable_dev_workflow.py: OK
+746a915748e6bc0b117650cc4a8b02ac4e1077726c23b7db0f301412be5cd375  test_repeatable_actual_clients.py
+0fa65c1be178e2e302a1f548c56c251b3665cc0fbd7af09155f837ee77fa0a95  test_repeatable_dev_workflow.py
+903ebe972ab303e9817b5f169ff9230908e514e7932e9847a3c290ab1b00d6b8  test_repeatable_local.py
+e4cbb58bffd9dbaeac6e95bea21140de988d09e98a890f8d826df6fddfc13d35  test_repeatable_phase_history.py
+0d8450171b0d0e0084c48ea9103a769823993407bf9273e991e877de09718c41  test_rev15_active_gate.py
+e9b94cc0b36d32ed6700bb3a64b93809245e2fa54a0c0a7b7b96c033ecf168db  test_rev15_fix_inputs.py
+5d947d1f65369427f8612ca7c88af557e0df13f55f3d8bc5ebf1f2869a1257fc  test_rev15_history_counterexamples.py
+uid=1000(oai) gid=1000(oai) groups=1000(oai),1001(oai_shared)
+Python 3.13.5
+Linux x86_64
+COMMAND=PYTHONDONTWRITEBYTECODE=1 python -B -m unittest discover -v
+test_close_failure_preserves_unresolved_run (test_repeatable_actual_clients.ActualClients.test_close_failure_preserves_unresolved_run) ... ok
+test_copied_six_receipt_is_denied (test_repeatable_actual_clients.ActualClients.test_copied_six_receipt_is_denied) ... DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+ok
+test_exact_full_client_flow_and_second_run (test_repeatable_actual_clients.ActualClients.test_exact_full_client_flow_and_second_run) ... DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+ok
+test_known_nonzero_stops_and_distinct_run_works (test_repeatable_actual_clients.ActualClients.test_known_nonzero_stops_and_distinct_run_works) ... DEV_OBSERVATION=FAILED SUCCESS_COUNT=2
+DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+ok
+test_missing_mixed_overlap_never_completes (test_repeatable_actual_clients.ActualClients.test_missing_mixed_overlap_never_completes) ... DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+ok
+test_mixed_wrong_pytest_count_stops (test_repeatable_actual_clients.ActualClients.test_mixed_wrong_pytest_count_stops) ... DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+ok
+test_operator_stop_no_next_admission (test_repeatable_actual_clients.ActualClients.test_operator_stop_no_next_admission) ... DEV_OBSERVATION=UNKNOWN SUCCESS_COUNT=1
+ok
+test_s1_false_success_stops (test_repeatable_actual_clients.ActualClients.test_s1_false_success_stops) ... DEV_OBSERVATION=FAILED SUCCESS_COUNT=1
+ok
+test_s3_wrong_witness_stops (test_repeatable_actual_clients.ActualClients.test_s3_wrong_witness_stops) ... DEV_OBSERVATION=FAILED SUCCESS_COUNT=8
+ok
+test_status_mismatch_before_first_exec (test_repeatable_actual_clients.ActualClients.test_status_mismatch_before_first_exec) ... DEV_OBSERVATION=UNKNOWN SUCCESS_COUNT=0
+ok
+test_bad_predecessor_never_enters_mixed (test_repeatable_dev_workflow.WorkflowTests.test_bad_predecessor_never_enters_mixed) ... ok
+test_exit_zero_without_expected_witness_is_unknown (test_repeatable_dev_workflow.WorkflowTests.test_exit_zero_without_expected_witness_is_unknown) ... ok
+test_expiry_before_start_no_consume (test_repeatable_dev_workflow.WorkflowTests.test_expiry_before_start_no_consume) ... ok
+test_fixture_drift_does_not_consume (test_repeatable_dev_workflow.WorkflowTests.test_fixture_drift_does_not_consume) ... ok
+test_lock_excludes_second_workflow (test_repeatable_dev_workflow.WorkflowTests.test_lock_excludes_second_workflow) ... ok
+test_mixed_unknown_never_completes (test_repeatable_dev_workflow.WorkflowTests.test_mixed_unknown_never_completes) ... ok
+test_ordinary_failure_then_distinct_run (test_repeatable_dev_workflow.WorkflowTests.test_ordinary_failure_then_distinct_run) ... ok
+test_phase_revalidation_failure_stops (test_repeatable_dev_workflow.WorkflowTests.test_phase_revalidation_failure_stops) ... ok
+test_preflight_drift_does_not_consume (test_repeatable_dev_workflow.WorkflowTests.test_preflight_drift_does_not_consume) ... ok
+test_repeat_success_with_fresh_layout_and_preserved_output (test_repeatable_dev_workflow.WorkflowTests.test_repeat_success_with_fresh_layout_and_preserved_output) ... ok
+test_setup_failure_stops (test_repeatable_dev_workflow.WorkflowTests.test_setup_failure_stops) ... ok
+test_unknown_after_incomplete_output (test_repeatable_dev_workflow.WorkflowTests.test_unknown_after_incomplete_output) ... ok
+test_wrong_bound_input_no_consume (test_repeatable_dev_workflow.WorkflowTests.test_wrong_bound_input_no_consume) ... ok
+test_wrong_result_vector_is_unknown (test_repeatable_dev_workflow.WorkflowTests.test_wrong_result_vector_is_unknown) ... ok
+test_bootstrap_bundle_bytes_and_canonical (test_repeatable_local.LocalTests.test_bootstrap_bundle_bytes_and_canonical) ... ok
+test_bundle_missing_actual_approval_refuses (test_repeatable_local.LocalTests.test_bundle_missing_actual_approval_refuses) ... ok
+test_environment_selectors (test_repeatable_local.LocalTests.test_environment_selectors) ... ok
+test_exact_tool_venv_pins_and_no_relocation (test_repeatable_local.LocalTests.test_exact_tool_venv_pins_and_no_relocation) ... ok
+test_g05_exact_raw_receipt (test_repeatable_local.LocalTests.test_g05_exact_raw_receipt) ... ok
+test_legacy_readonly_absence_not_qualification (test_repeatable_local.LocalTests.test_legacy_readonly_absence_not_qualification) ... ok
+test_legacy_redirect_parent_denied (test_repeatable_local.LocalTests.test_legacy_redirect_parent_denied) ... ok
+test_local_git_init_scoped (test_repeatable_local.LocalTests.test_local_git_init_scoped) ... ERROR
+test_new_git_config_refuses (test_repeatable_local.LocalTests.test_new_git_config_refuses) ... ok
+test_new_startup_hook_refuses (test_repeatable_local.LocalTests.test_new_startup_hook_refuses) ... ok
+test_original_first_install_scope_and_receipt (test_repeatable_local.LocalTests.test_original_first_install_scope_and_receipt) ... ok
+test_package_exact_closure (test_repeatable_local.LocalTests.test_package_exact_closure) ... ok
+test_pipenv_script_interpreter_bound (test_repeatable_local.LocalTests.test_pipenv_script_interpreter_bound) ... ok
+test_source_exact_set_and_drift (test_repeatable_local.LocalTests.test_source_exact_set_and_drift) ... ok
+test_source_manifest_link_denied (test_repeatable_local.LocalTests.test_source_manifest_link_denied) ... ok
+test_venv_system_site_refuses_even_with_updated_pin (test_repeatable_local.LocalTests.test_venv_system_site_refuses_even_with_updated_pin) ... ok
+test_entire_old_middle_last_run_loss (test_repeatable_phase_history.HistoryTests.test_entire_old_middle_last_run_loss) ... DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+ok
+test_historical_receipt_loss_blocks (test_repeatable_phase_history.HistoryTests.test_historical_receipt_loss_blocks) ... DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+ok
+test_missing_mandatory_proof_denies_before_new_run (test_repeatable_phase_history.HistoryTests.test_missing_mandatory_proof_denies_before_new_run) ... DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+ok
+test_mixed_ambiguous_exit_never_repeat (test_repeatable_phase_history.HistoryTests.test_mixed_ambiguous_exit_never_repeat) ... DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+ok
+test_mixed_close_failure_not_known (test_repeatable_phase_history.HistoryTests.test_mixed_close_failure_not_known) ... DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+ok
+test_mixed_early_ordinary_failure_and_distinct_run (test_repeatable_phase_history.HistoryTests.test_mixed_early_ordinary_failure_and_distinct_run) ... DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+ok
+test_mixed_known_generated_outputs_after_child_are_allowed (test_repeatable_phase_history.HistoryTests.test_mixed_known_generated_outputs_after_child_are_allowed) ... DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+ok
+test_mixed_ordinary_failure_and_distinct_run (test_repeatable_phase_history.HistoryTests.test_mixed_ordinary_failure_and_distinct_run) ... DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+ok
+test_mixed_unexpected_pre_native_output_stops (test_repeatable_phase_history.HistoryTests.test_mixed_unexpected_pre_native_output_stops) ... DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+ok
+test_ordinary_failure_history_repeat (test_repeatable_phase_history.HistoryTests.test_ordinary_failure_history_repeat) ... DEV_OBSERVATION=FAILED SUCCESS_COUNT=2
+DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+ok
+test_post_effects_tampering_blocks (test_repeatable_phase_history.HistoryTests.test_post_effects_tampering_blocks) ... DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+ok
+test_preserved_prior_generated_loss (test_repeatable_phase_history.HistoryTests.test_preserved_prior_generated_loss) ... DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+ok
+test_reconcile_current_effect_drift_denied (test_repeatable_phase_history.HistoryTests.test_reconcile_current_effect_drift_denied) ... ok
+test_reconcile_effectful_without_seal_denied (test_repeatable_phase_history.HistoryTests.test_reconcile_effectful_without_seal_denied) ... ok
+test_reconcile_original_sealed_outcome (test_repeatable_phase_history.HistoryTests.test_reconcile_original_sealed_outcome) ... DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+ok
+test_reconcile_proven_pre_effect_missing_terminal (test_repeatable_phase_history.HistoryTests.test_reconcile_proven_pre_effect_missing_terminal) ... DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+ok
+test_reconcile_proven_pre_effect_unknown_terminal (test_repeatable_phase_history.HistoryTests.test_reconcile_proven_pre_effect_unknown_terminal) ... DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+ok
+test_two_actual_client_flows_with_real_history (test_repeatable_phase_history.HistoryTests.test_two_actual_client_flows_with_real_history) ... DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+ok
+test_unknown_history_blocks (test_repeatable_phase_history.HistoryTests.test_unknown_history_blocks) ... DEV_OBSERVATION=FAILED SUCCESS_COUNT=1
+ok
+test_phase_nonzero_preserves_unresolved (test_repeatable_phase_history.PhaseTests.test_phase_nonzero_preserves_unresolved) ... ok
+test_phase_process_without_worker_evidence_refuses (test_repeatable_phase_history.PhaseTests.test_phase_process_without_worker_evidence_refuses) ... ok
+test_phase_specific_fresh_inputs (test_repeatable_phase_history.PhaseTests.test_phase_specific_fresh_inputs) ... ok
+test_same_lock_and_budget_exact_dispatch (test_repeatable_phase_history.PhaseTests.test_same_lock_and_budget_exact_dispatch) ... ok
+test_worker_wrong_parent_no_execution (test_repeatable_phase_history.PhaseTests.test_worker_wrong_parent_no_execution) ... ok
+test_after_confirmation_fixed_input_drift_stops_before_after_group (test_rev15_active_gate.ActiveMixedTests.test_after_confirmation_fixed_input_drift_stops_before_after_group) ... DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+ok
+test_changed_and_added_mixed_inputs_stop_before_s1 (test_rev15_active_gate.ActiveMixedTests.test_changed_and_added_mixed_inputs_stop_before_s1) ... DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+ok
+test_missing_and_redirected_input_stop_before_s1 (test_rev15_active_gate.ActiveMixedTests.test_missing_and_redirected_input_stop_before_s1) ... DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+ok
+test_nonvenv_shebang_with_unbound_user_site_refuses (test_rev15_active_gate.PipenvContextTests.test_nonvenv_shebang_with_unbound_user_site_refuses) ... ok
+test_both_phases_physical_replacements (test_rev15_fix_inputs.FirstInstallTests.test_both_phases_physical_replacements) ... ok
+test_go_ancestor_workspace_drift (test_rev15_fix_inputs.SelectedInputTests.test_go_ancestor_workspace_drift) ... ok
+test_known_pinned_startup (test_rev15_fix_inputs.SelectedInputTests.test_known_pinned_startup) ... ok
+test_product_git_distinct_bound (test_rev15_fix_inputs.SelectedInputTests.test_product_git_distinct_bound) ... ok
+test_product_git_distinct_unbound_or_missing (test_rev15_fix_inputs.SelectedInputTests.test_product_git_distinct_unbound_or_missing) ... ok
+test_restricted_ambient_selectors (test_rev15_fix_inputs.SelectedInputTests.test_restricted_ambient_selectors) ... ok
+test_service_s3_bin_cfg_drift (test_rev15_fix_inputs.SelectedInputTests.test_service_s3_bin_cfg_drift) ... ok
+test_service_s3_customization_package_and_bytecode (test_rev15_fix_inputs.SelectedInputTests.test_service_s3_customization_package_and_bytecode) ... ok
+test_mixed_known_nonzero (test_rev15_history_counterexamples.HistoricalCounterexamples.test_mixed_known_nonzero) ... DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+ok
+test_whole_run_loss (test_rev15_history_counterexamples.HistoricalCounterexamples.test_whole_run_loss) ... DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+ok
+
+======================================================================
+ERROR: test_local_git_init_scoped (test_repeatable_local.LocalTests.test_local_git_init_scoped)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/rev15-final-2wraFy/test_repeatable_local.py", line 233, in test_local_git_init_scoped
+    self.assertEqual(adapter.initialize_git(control)['status'],'PASS')
+                     ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^
+  File "/tmp/rev15-final-2wraFy/repeatable_dev_local.py", line 688, in initialize_git
+    c.save(control.path/'mixed-git-input.json',{'binding':control.binding(),'raw':{'config_sha256':hash_file(git/'config',65536),'directories':mixed_directory_identities(root)}})
+                                                                                                                                               ~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^
+  File "/tmp/rev15-final-2wraFy/repeatable_dev_local.py", line 167, in mixed_directory_identities
+    return {name:c.dir_identity(root/name) for name in ('','.git','py-direct','py-direct/src')}
+                 ~~~~~~~~~~~~~~^^^^^^^^^^^
+  File "/tmp/rev15-final-2wraFy/repeatable_dev_control.py", line 56, in dir_identity
+    and path.resolve(strict=True) == path, "noncanonical directory")
+        ~~~~~~~~~~~~^^^^^^^^^^^^^
+  File "/usr/lib/python3.13/pathlib/_local.py", line 672, in resolve
+    return self.with_segments(os.path.realpath(self, strict=strict))
+                              ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^
+  File "<frozen posixpath>", line 451, in realpath
+FileNotFoundError: [Errno 2] No such file or directory: '/tmp/rev15-local-nzntzrd4/run/mixed/workspace/py-direct'
+
+----------------------------------------------------------------------
+Ran 78 tests in 12.251s
+
+FAILED (errors=1)
+
+T0_EXIT=1

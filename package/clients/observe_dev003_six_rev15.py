@@ -1,0 +1,416 @@
+"""Rev1.5 repeatable SIX18 development client; NOT qualified or a grant.
+
+No setup, acquisition, environment qualification, product modification, retry,
+cleanup or arbitrary requests. Use only after the separate Owner event decision,
+manual admission, source verification and genuine first-install provisioning.
+The product's existing WorkspaceService, worker, HTTP/MCP and launcher own Exec.
+"""
+from __future__ import annotations
+
+import asyncio
+from contextlib import contextmanager
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import socket
+import stat
+import sys
+import threading
+import time
+
+HEAD = "033827f02aa63ea39bac962bab80d17d58760caa"
+TREE = "102cdd23d1fdaf2889761fd146cde67c9f851965"
+PORT = 18765
+# Expected prepared S3 inputs, reconciled against original preparation reports.
+# These are reference pins, not proof of current local files or event admission.
+# Manual live preflight must independently check them and the installed runtime.
+S3_PIPFILE_SHA256 = "53d08599df3dab5601f447063287459b09e4807b368dbe20d58997329f826957"
+S3_LOCK_SHA256 = "4c95900bd343b3973afd883163be01673acdf48d3d2ac843823888c522563213"
+S3_FIXTURE_SHA256 = "c3ab002b57cf72e5cffc8770c4c5abdb25352b299dfee37a6f98f2b7c2d778d1"
+CASES = (
+    ("S1", "py-direct", ("python", "-m", "pytest", "-q")),
+    ("S2", "py-direct", ("python", "-m", "compileall", "-q", "./src")),
+    ("S3", "py-pipenv", ("python", "-m", "pytest", "-q")),
+    ("S4", "go-project", ("go", "test", "./...")),
+    ("S5", "go-project", ("go", "vet", "./...")),
+    ("S6", "go-project", ("go", "build", "-o", "bin/app", "./cmd/app")),
+)
+# Actual tool selection is the separately bound private mvp-exec-tools.json.
+
+
+def config(root: Path, prepared_root: Path) -> dict:
+    return {
+        "schema_version": 2,
+        "server": {"port": PORT, "transport": "http", "exec": {"enabled": True}},
+        "workspaces": {"a": {"root": str(prepared_root / "workspace"),
+            "exec": {"enabled": True, "paths": ["py-direct", "py-pipenv", "go-project"],
+                     "runners": ["py-direct=direct", "py-pipenv=pipenv", "go-project=direct"]}}},
+    }
+
+
+def arguments(case: tuple) -> dict:
+    _, cwd, argv = case
+    return {"workspace": "a", "cwd": cwd, "argv": list(argv),
+            "timeout_seconds": 120, "dry_run": False}
+
+
+def pytest_witness(stdout: str, stderr: str, expected: int) -> bool:
+    """Exact final summary for the prebound fixed fixture, not arbitrary exit 0."""
+    lines = [line.strip() for line in stdout.splitlines() if line.strip()]
+    if not lines or re.fullmatch(rf"{expected} passed in [0-9]+(?:\.[0-9]+)?s", lines[-1]) is None:
+        return False
+    # Reject contradictory/additional pytest summaries, including stderr.
+    # The fixed quiet fixtures require exactly one clean completion summary.
+    summary = re.compile(r"^(?:=+\s*)?\d+\s+(?:passed|failed|skipped|deselected|xfailed|xpassed|errors?|warnings?)\b")
+    return sum(bool(summary.match(line.strip())) for line in
+               (stdout + "\n" + stderr).splitlines()) == 1
+
+
+def observed_success(result: dict, case: tuple, *, phase: str = "SIX") -> bool:
+    cid, cwd, argv = case
+    if (type(result) is not dict or phase not in ("SIX", "MIXED")
+            or (phase == "MIXED" and case != CASES[0])):
+        return False
+    expected_pytest = 3 if phase == "MIXED" else (2 if cid in ("S1", "S3") else None)
+    runner = "pipenv" if cid == "S3" else "direct"
+    effective = ["pipenv", "run", *argv] if cid == "S3" else list(argv)
+    pipfile = S3_PIPFILE_SHA256 if cid == "S3" else None
+    return (
+        result.get("workspace") == "a" and result.get("cwd") == cwd
+        and result.get("requested_argv") == list(argv)
+        and result.get("effective_argv") == effective
+        and result.get("runner") == runner
+        and result.get("runner_project") == cwd
+        and "planned_go_output" in result
+        and result["planned_go_output"] == ("go-project/bin/app" if case[0] == "S6" else None)
+        and "planned_script_sha256" in result and result["planned_script_sha256"] is None
+        and "planned_pipfile_sha256" in result and result["planned_pipfile_sha256"] == pipfile
+        and result.get("process_may_be_running") is True
+        and result.get("dry_run") is False and result.get("mode") == "local_best_effort"
+        and result.get("status") == "exited" and result.get("executed") is True
+        and type(result.get("exit_code")) is int and result["exit_code"] == 0
+        and result.get("timed_out") is False
+        and result.get("pipe_reader_failed") is False
+        and result.get("pipe_reader_finished") is True
+        and result.get("output_complete") is True
+        and result.get("stdout_truncated") is False
+        and result.get("stderr_truncated") is False
+        and result.get("cleanup_proven") is False
+        and result.get("full_descendant_tree_clean") == "not_proven"
+        and type(result.get("output_limit_chars")) is int and result["output_limit_chars"] == 48000
+        and result.get("content_trust") == "untrusted_command_output"
+        and isinstance(result.get("stdout"), str) and len(result["stdout"]) <= 48000
+        and isinstance(result.get("stderr"), str) and len(result["stderr"]) <= 48000
+        # SIX S1/S3 require both fixed tests; MIXED S1 requires all three.
+        # Never count skip/deselect/partial/contradictory output as a witness.
+        and (expected_pytest is None or pytest_witness(result["stdout"], result["stderr"], expected_pytest))
+    )
+
+
+# This cap is only for reading the tiny synthetic build artifact, not a native
+# command/output permission, disk quota, or descendant termination guarantee.
+BUILD_READ_LIMIT = 64 * 1024 * 1024
+
+
+@contextmanager
+def build_parent_fds(root: Path, expected: tuple | None = None):
+    """Open the fixed physical root/Workspace/Go/bin chain, never follow links.
+
+    The already approved canonical root and private directory identities are
+    prerequisites. Hold FDs while reading, compare the initial directory IDs,
+    and recheck the live path after reading. Not a same-UID sandbox.
+    """
+    if not root.is_absolute() or '..' in root.parts or root == Path('/'):
+        raise ValueError('Noncanonical test root')
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    fds = []
+    ids = []
+    try:
+        fd = os.open('/', flags)
+        fds.append(fd)
+        # Starting from / avoids an unnoticed symlink in the root's ancestors.
+        names = (*root.parts[1:], 'workspace', 'go-project', 'bin')
+        for index, name in enumerate(names):
+            fd = os.open(name, flags, dir_fd=fd)
+            fds.append(fd)
+            st = os.fstat(fd)
+            if not stat.S_ISDIR(st.st_mode):
+                raise ValueError('Build parent is not a directory')
+            if index >= len(root.parts) - 2:
+                if st.st_uid != os.geteuid() or stat.S_IMODE(st.st_mode) & 0o077:
+                    raise ValueError('Build parent is not private and owned')
+                if ids and st.st_dev != ids[0][0]:
+                    raise ValueError('Build parent device changed')
+                ids.append((st.st_dev, st.st_ino))
+        identity = tuple(ids)
+        if len(identity) != 4 or (expected is not None and identity != expected):
+            raise ValueError('Build parent identity changed')
+        yield fd, identity
+    finally:
+        for fd in reversed(fds):
+            os.close(fd)
+
+
+def build_parent_identity(root: Path) -> tuple:
+    with build_parent_fds(root) as (_, ids):
+        return ids
+
+
+def build_output_digest(root: Path, expected: tuple) -> dict:
+    """Read only the fixed regular, single-link synthetic output, by FD."""
+    def identity(st):
+        if (not stat.S_ISREG(st.st_mode) or st.st_nlink != 1
+                or st.st_uid != os.geteuid() or stat.S_IMODE(st.st_mode) & 0o022
+                or st.st_size <= 0 or st.st_size > BUILD_READ_LIMIT):
+            raise ValueError('Build output is not an eligible regular single-link file')
+        return (st.st_dev, st.st_ino, st.st_mode, st.st_uid, st.st_nlink,
+                st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+
+    with build_parent_fds(root, expected) as (parent, _):
+        before = identity(os.stat('app', dir_fd=parent, follow_symlinks=False))
+        if before[0] != expected[-1][0]:
+            raise ValueError('Build output device changed')
+        fd = os.open('app', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
+                     dir_fd=parent)
+        try:
+            if identity(os.fstat(fd)) != before:
+                raise ValueError('Build output changed before read')
+            digest = hashlib.sha256()
+            remaining = before[5]
+            while remaining:
+                data = os.read(fd, min(remaining, 65536))
+                if not data:
+                    raise ValueError('Build output shortened')
+                digest.update(data)
+                remaining -= len(data)
+            if os.read(fd, 1) or identity(os.fstat(fd)) != before:
+                raise ValueError('Build output changed during read')
+            with build_parent_fds(root, expected) as (live_parent, _):
+                if identity(os.stat('app', dir_fd=live_parent, follow_symlinks=False)) != before:
+                    raise ValueError('Build output path changed during read')
+            return {'path': 'go-project/bin/app', 'sha256': digest.hexdigest(),
+                    'size': before[5]}
+        finally:
+            os.close(fd)
+
+
+def save(path: Path, data: dict) -> None:
+    # Preserve the original result. Never replace an existing receipt.
+    payload = (json.dumps(data, ensure_ascii=True, sort_keys=True, indent=2) + "\n").encode("ascii")
+    with path.open("xb") as f:
+        f.write(payload)
+        f.flush()
+        os.fsync(f.fileno())
+    print(path.name, "SHA256=" + hashlib.sha256(payload).hexdigest(), flush=True)
+
+
+def operator_admission(route: str, case: tuple) -> None:
+    """One already-authorized event; manual per-request continue or stop.
+
+    This is not a new grant. Do not admit on missing, invalid or closed input.
+    The operator must check continuing consent, no interference, unchanged
+    expected inputs and no unexpected effects before entering CONTINUE.
+    """
+    if not sys.stdin.isatty():
+        raise RuntimeError("Interactive operator input required; stop")
+    cid = case[0]
+    answer = input(f"{route}/{cid}: enter CONTINUE only if still eligible; otherwise STOP: ")
+    if answer != "CONTINUE":
+        raise RuntimeError("Operator stopped further admissions")
+
+
+def run(control, prepared_root: Path) -> None:
+    # The independently qualified outer controller must hold the common
+    # resource lock from before setup through both phases; no standalone use.
+    root = control.path
+    expires_epoch = control.start["expires_epoch"]
+    source = prepared_root / "source"
+    reports = root
+    if control.phase != "SIX" or prepared_root.resolve(strict=True) != prepared_root:
+        raise RuntimeError("Wrong phase or prepared root")
+    control.reserve()
+    if Path.cwd() != source or source.resolve(strict=True) != source:
+        raise RuntimeError("Wrong source checkout")
+    if os.path.lexists(reports / "client-start.json"):
+        raise RuntimeError("SIX already started; preserve, do not replay")
+    def save(path, data):
+        if path.parent != reports:
+            raise RuntimeError("Wrong receipt directory")
+        control.record_six(path.name, data)
+    deadline = time.monotonic() + 45 * 60
+    os.umask(0o077)
+    save(reports / "client-start.json", {"head": HEAD, "tree": TREE,
+        "grade": "LOCAL_DEV_OBSERVATION", "expires_epoch": expires_epoch,
+        "case_ids": [c[0] for c in CASES], "routes": ["Direct", "REST", "MCP"],
+        "expected_s3_input_sha256": {"Pipfile": S3_PIPFILE_SHA256,
+            "Pipfile.lock": S3_LOCK_SHA256, "test_fixture.py": S3_FIXTURE_SHA256},
+        "s3": "PLANNED_NOT_RUN", "mixed": "NOT_RUN", "actual_native_authority": "EXTERNAL_OWNER_DECISION_REQUIRED"})
+    control.reserve()
+    # The verified checkout is the only explicit inserted application path.
+    sys.path.insert(0, str(source))
+    import httpx2
+    import uvicorn
+    from mcp.client.session import ClientSession
+    from mcp.client.streamable_http import streamable_http_client
+    from gateway.http_multi import create_multi_app
+    from gateway.workspaces import WorkspaceService
+    from gateway.workspaces_config import parse_workspace_config
+
+    service = None
+    server = None
+    thread = None
+    sock = None
+    results = 0
+    terminal = "UNKNOWN"
+    error_class = None
+    build_parent_ids = None
+    token = secrets.token_urlsafe(32)  # fresh synthetic local-only token; never print
+
+    def admit_next(route: str, case: tuple) -> None:
+        # Manual stop without a signal; recheck deadline/readiness AFTER input.
+        operator_admission(route, case)
+        if hasattr(control,"admission_check"):
+            control.admission_check()
+        control.reserve()
+        # This only constrains this client; not a product permission or hard OS cap.
+        if time.monotonic() + 300 > deadline or time.time() + 300 > expires_epoch:
+            raise RuntimeError("Budget or expiry reserve insufficient")
+        if thread is None or not thread.is_alive() or not server.started:
+            raise RuntimeError("Listener no longer ready")
+        if service.info()["exec_policy"]["mvp_readiness"]["six_command_apply"] != "eligible":
+            raise RuntimeError("Ordinary product readiness not eligible")
+        if case[0] == "S6":
+            if build_parent_ids is None:
+                raise RuntimeError("Build parents not established")
+            with build_parent_fds(prepared_root, build_parent_ids):
+                pass
+
+    def record(route: str, case: tuple, result: dict) -> None:
+        nonlocal results, terminal
+        cid, cwd, argv = case
+        ok = observed_success(result, case, phase="SIX")
+        build = None
+        if cid == "S6" and ok:
+            try:
+                if build_parent_ids is None:
+                    raise ValueError("Build parents not established")
+                build = build_output_digest(prepared_root, build_parent_ids)
+            except (OSError, ValueError):
+                ok = False
+                build = {"path": "go-project/bin/app", "status": "OUTPUT_IDENTITY_UNVERIFIED"}
+        # An actual normal child exit is the product witness, not descendant cleanup.
+        save(reports / f"{route}-{cid}.json", {"route": route, "case": cid,
+            "request": arguments(case), "result": result, "build_output": build,
+            "observed_success": ok, "source_head": HEAD, "source_tree": TREE})
+        if not ok:
+            if (type(result) is dict and result.get("status") == "exited" and result.get("executed") is True
+                    and type(result.get("exit_code")) is int
+                    and result.get("pipe_reader_finished") is True):
+                terminal = "FAILED"
+            raise RuntimeError("Unexpected product receipt; stop, preserve, no retry")
+        results += 1
+
+    async def exercise() -> None:
+        base = f"http://127.0.0.1:{PORT}"
+        headers = {"Authorization": "Bearer " + token}
+        async with httpx2.AsyncClient(base_url=base, headers=headers,
+                trust_env=False, follow_redirects=False,
+                timeout=httpx2.Timeout(5.0, read=140.0)) as http:
+            async with streamable_http_client(base + "/mcp", http_client=http) as (reader, writer):
+                async with ClientSession(reader, writer) as session:
+                    await session.initialize()
+                    tools = {tool.name for tool in (await session.list_tools()).tools}
+                    if not {"run_command", "gateway_info", "list_workspaces"} <= tools:
+                        raise RuntimeError("Required official tools unavailable")
+                    rest_info = await http.get("/info")
+                    sdk_info = await session.call_tool("gateway_info", {})
+                    if (rest_info.status_code != 200 or sdk_info.is_error is True
+                            or sdk_info.structured_content != rest_info.json()
+                            or rest_info.json() != service.info()):
+                        raise RuntimeError("Same-service REST/MCP status mismatch")
+                    for case in CASES:
+                        admit_next("Direct", case)
+                        args = arguments(case)
+                        # Same ordinary service, actual native worker, not fake.
+                        value = service.invoke_exec("a", args["cwd"], args["argv"],
+                            timeout_seconds=120, dry_run=False)
+                        record("Direct", case, value)
+                        admit_next("REST", case)
+                        response = await http.post("/run", json=args)
+                        if response.status_code != 200:
+                            save(reports / f"REST-{case[0]}.json", {"request": args,
+                                "http_status": response.status_code, "body": response.text})
+                            raise RuntimeError("REST refused or failed; stop")
+                        record("REST", case, response.json())
+                        admit_next("MCP", case)
+                        reply = await session.call_tool("run_command", args)
+                        if reply.is_error is True or type(reply.structured_content) is not dict:
+                            save(reports / f"MCP-{case[0]}.json", {"request": args,
+                                "reply": reply.model_dump(mode="json")})
+                            raise RuntimeError("MCP refused or failed; stop")
+                        record("MCP", case, reply.structured_content)
+
+    try:
+        if time.monotonic() + 300 > deadline or time.time() + 300 > expires_epoch:
+            raise RuntimeError("Budget or expiry reserve insufficient")
+        # Capture the actual private parent IDs once before any positive request.
+        control.reserve()
+        build_parent_ids = build_parent_identity(prepared_root)
+        # Bind the precise test-only address/port before starting the ordinary
+        # service. No fallback port or real existing Gateway is used.
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.bind(("127.0.0.1", PORT))
+        sock.listen(32)
+        sock.setblocking(False)
+        if hasattr(control,"admission_check"):
+            control.admission_check(fresh=True)
+        service = WorkspaceService(parse_workspace_config(config(root, prepared_root)), config_dir=root / "private")
+        app = create_multi_app(service, port=PORT, token=token, enable_mcp=True)
+        server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=PORT,
+            lifespan="on", access_log=False, proxy_headers=False, log_level="warning"))
+        thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=False)
+        thread.start()
+        ready_until = time.monotonic() + 20
+        while not server.started:
+            if not thread.is_alive() or time.monotonic() > ready_until:
+                raise RuntimeError("Test listener failed to start")
+            time.sleep(0.05)
+        asyncio.run(exercise())
+        terminal = "COMPLETED" if results == 18 else "FAILED"
+    except BaseException as exc:
+        # No new requests, no replay, no signal, no reset. An ambiguous
+        # transport/child outcome remains UNKNOWN; preserve private receipts.
+        error_class = type(exc).__name__
+        if terminal != "FAILED":
+            terminal = "UNKNOWN"
+    finally:
+        # Ordinary graceful service/listener shutdown, not process-tree cleanup.
+        # Never kill or force close a running original child.
+        if server is not None:
+            server.should_exit = True
+        if thread is not None:
+            thread.join(timeout=20)
+        listener_stopped = thread is None or not thread.is_alive()
+        if listener_stopped:
+            if sock is not None:
+                sock.close()
+            if service is not None:
+                service.close()
+        else:
+            terminal = "UNKNOWN"
+        save(reports / "client-terminal.json", {"terminal": terminal,
+            "observed_success_count": results, "expected": 18,
+            "s3_observed_success_count": max(0, min(3, results - 6)),
+            "s3": "OBSERVED_SUCCESS" if results >= 9 else "NOT_COMPLETE",
+            "mixed": "NOT_RUN", "error_class": error_class,
+            "listener_stopped": listener_stopped, "descendant_cleanup": "NOT_PROVEN",
+            "source_closure": "NOT_EXHAUSTIVELY_ATTESTED", "formal_acceptance": "NOT_RUN"})
+    print("DEV_OBSERVATION=" + terminal, "SUCCESS_COUNT=" + str(results), flush=True)
+
+
+if __name__ == "__main__":
+    # Deliberately no automatic operation on script execution or import.
+    print("NONOPERATIVE CANDIDATE: invoke run() only under the approved manual event.")

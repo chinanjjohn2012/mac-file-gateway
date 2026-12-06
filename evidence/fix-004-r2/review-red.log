@@ -1,0 +1,113 @@
+T0_SCOPE=EXACT_CHANGED_BLOCK_WITH_VERIFIED_BASELINE_EXCERPTS
+NATIVE=NOT_RUN
+test_bom_pipenv_unknown_executable (__main__.ReviewRegressions.test_bom_pipenv_unknown_executable) ... FAIL
+test_bom_user_site_unknown_executable (__main__.ReviewRegressions.test_bom_user_site_unknown_executable) ... FAIL
+test_early_distutils_only_in_later_certifi (__main__.ReviewRegressions.test_early_distutils_only_in_later_certifi) ... FAIL
+test_exact_legal_homebrew (__main__.ReviewRegressions.test_exact_legal_homebrew) ... ok
+test_isolated_plain_path_inside_venv (__main__.ReviewRegressions.test_isolated_plain_path_inside_venv) ... ok
+test_isolated_s3_plain_user_site (__main__.ReviewRegressions.test_isolated_s3_plain_user_site) ... FAIL
+test_isolated_service_plain_user_site (__main__.ReviewRegressions.test_isolated_service_plain_user_site) ... FAIL
+test_plain_append_does_not_process_nested_pth (__main__.ReviewRegressions.test_plain_append_does_not_process_nested_pth) ... FAIL
+test_plain_bom_path_positive (__main__.ReviewRegressions.test_plain_bom_path_positive) ... ERROR
+test_unknown_plain_executable_even_pinned (__main__.ReviewRegressions.test_unknown_plain_executable_even_pinned) ... ok
+test_wrapper_no_shebang (__main__.ReviewRegressions.test_wrapper_no_shebang) ... FAIL
+test_wrapper_plain_path_positive (__main__.ReviewRegressions.test_wrapper_plain_path_positive) ... ok
+test_wrapper_wrong_shebang (__main__.ReviewRegressions.test_wrapper_wrong_shebang) ... FAIL
+
+======================================================================
+ERROR: test_plain_bom_path_positive (__main__.ReviewRegressions.test_plain_bom_path_positive)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/mnt/data/rc119-fix004-r2/test_fix004_review_findings.py", line 168, in test_plain_bom_path_positive
+    check(m)
+    ~~~~~^^^
+  File "/mnt/data/rc119-fix004-r2/test_fix004_review_findings.py", line 15, in check
+    return NS['verify_python_startup'](m.inputs, m.paths, m.pins)
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/data/rc119-fix004-t0-baseline/python_startup_excerpt.py", line 9, in verify_python_startup
+    archives=set()
+               ~^^
+  File "/mnt/data/rc119-fix004-r2/startup_block.py", line 232, in verify_homebrew_startup
+    c.require(target in startup, 'unbound .pth target')
+    ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/data/rc119-fix004-r2/test_fix004_startup.py", line 24, in require
+    if not ok: raise ValueError(reason)
+               ^^^^^^^^^^^^^^^^^^^^^^^^
+ValueError: unbound .pth target
+
+======================================================================
+FAIL: test_bom_pipenv_unknown_executable (__main__.ReviewRegressions.test_bom_pipenv_unknown_executable)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/mnt/data/rc119-fix004-r2/test_fix004_review_findings.py", line 64, in test_bom_pipenv_unknown_executable
+    with self.assertRaises(ValueError):
+         ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+AssertionError: ValueError not raised
+
+======================================================================
+FAIL: test_bom_user_site_unknown_executable (__main__.ReviewRegressions.test_bom_user_site_unknown_executable)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/mnt/data/rc119-fix004-r2/test_fix004_review_findings.py", line 75, in test_bom_user_site_unknown_executable
+    with self.assertRaises(ValueError):
+         ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+AssertionError: ValueError not raised
+
+======================================================================
+FAIL: test_early_distutils_only_in_later_certifi (__main__.ReviewRegressions.test_early_distutils_only_in_later_certifi)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/mnt/data/rc119-fix004-r2/test_fix004_review_findings.py", line 109, in test_early_distutils_only_in_later_certifi
+    with self.assertRaises(ValueError):
+         ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+AssertionError: ValueError not raised
+
+======================================================================
+FAIL: test_isolated_s3_plain_user_site (__main__.ReviewRegressions.test_isolated_s3_plain_user_site)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/mnt/data/rc119-fix004-r2/test_fix004_review_findings.py", line 103, in test_isolated_s3_plain_user_site
+    with self.assertRaises(ValueError):
+         ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+AssertionError: ValueError not raised
+
+======================================================================
+FAIL: test_isolated_service_plain_user_site (__main__.ReviewRegressions.test_isolated_service_plain_user_site)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/mnt/data/rc119-fix004-r2/test_fix004_review_findings.py", line 93, in test_isolated_service_plain_user_site
+    with self.assertRaises(ValueError):
+         ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+AssertionError: ValueError not raised
+
+======================================================================
+FAIL: test_plain_append_does_not_process_nested_pth (__main__.ReviewRegressions.test_plain_append_does_not_process_nested_pth)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/mnt/data/rc119-fix004-r2/test_fix004_review_findings.py", line 122, in test_plain_append_does_not_process_nested_pth
+    with self.assertRaises(ValueError):
+         ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+AssertionError: ValueError not raised
+
+======================================================================
+FAIL: test_wrapper_no_shebang (__main__.ReviewRegressions.test_wrapper_no_shebang)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/mnt/data/rc119-fix004-r2/test_fix004_review_findings.py", line 138, in test_wrapper_no_shebang
+    with self.assertRaises(ValueError):
+         ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+AssertionError: ValueError not raised
+
+======================================================================
+FAIL: test_wrapper_wrong_shebang (__main__.ReviewRegressions.test_wrapper_wrong_shebang)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/mnt/data/rc119-fix004-r2/test_fix004_review_findings.py", line 130, in test_wrapper_wrong_shebang
+    with self.assertRaises(ValueError):
+         ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+AssertionError: ValueError not raised
+
+----------------------------------------------------------------------
+Ran 13 tests in 0.620s
+
+FAILED (failures=8, errors=1)

@@ -1,0 +1,228 @@
+"""Rev1.5 candidate entry. Run only in an explicitly qualified/authorized session.
+
+Bootstrap is a trusted, already selected base Python -B -I -S child process.
+No sourcing, auto retry, installation or reset. Diagnostic never authorizes.
+The service interpreter starts only after the parent has an exclusive run
+record and the common resource lock. This is not an adversarial UID sandbox.
+"""
+from __future__ import annotations
+
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import sys
+import time
+import types
+
+PACKAGE_FILES = frozenset({'repeatable_dev_entry.py','repeatable_dev_local.py',
+    'repeatable_dev_control.py','repeatable_dev_fixtures.py','repeatable_dev_workflow.py',
+    'clients/observe_dev003_six_rev15.py','clients/observe_dev003_mixed_rev15.py'})
+
+
+def need(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def private_dir(path):
+    need(path.is_absolute() and path.resolve(strict=True)==path,'noncanonical package directory')
+    st=path.lstat()
+    need(stat.S_ISDIR(st.st_mode) and st.st_uid==os.geteuid() and stat.S_IMODE(st.st_mode)==0o700,'unsafe package directory')
+
+
+def private_raw(path, limit=2*1024**2):
+    private_dir(path.parent)
+    fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC)
+    try:
+        st=os.fstat(fd)
+        need(stat.S_ISREG(st.st_mode) and st.st_uid==os.geteuid() and st.st_nlink==1 and stat.S_IMODE(st.st_mode)==0o600 and 0<=st.st_size<=limit,'unsafe private input')
+        with os.fdopen(fd,'rb',closefd=False) as file:
+            raw=file.read(limit+1)
+        def identity(s):
+            return (s.st_dev,s.st_ino,s.st_mode,s.st_size,s.st_mtime_ns,s.st_ctime_ns)
+        need(len(raw)==st.st_size and identity(st)==identity(os.fstat(fd))==identity(path.lstat()),'private input changed')
+        return raw
+    finally:
+        os.close(fd)
+
+
+def verify_package(root, expected_sha):
+    private_dir(root); private_dir(root/'clients')
+    raw=private_raw(root/'PACKAGE.sha256')
+    need(hashlib.sha256(raw).hexdigest()==expected_sha,'package manifest mismatch')
+    rows={}
+    for line in raw.decode('ascii').splitlines():
+        m=re.fullmatch(r'([0-9a-f]{64})  ([a-zA-Z0-9_./-]+)',line)
+        need(m is not None and m[2] in PACKAGE_FILES and m[2] not in rows,'invalid package entry')
+        rows[m[2]]=m[1]
+    need(set(rows)==PACKAGE_FILES,'incomplete package')
+    need({p.name for p in root.iterdir()}=={n for n in PACKAGE_FILES if '/' not in n}|{'clients','PACKAGE.sha256'},'unexpected package input')
+    need({p.name for p in (root/'clients').iterdir()}=={Path(n).name for n in PACKAGE_FILES if '/' in n},'unexpected client input')
+    for name,digest in rows.items():
+        need(hashlib.sha256(private_raw(root/name)).hexdigest()==digest,'package source drift')
+    return rows
+
+
+def load_bundle(path, expected):
+    raw=private_raw(path)
+    need(hashlib.sha256(raw).hexdigest()==expected,'wrong approved bundle bytes')
+    value=json.loads(raw)
+    need(type(value) is dict,'invalid bundle')
+    # Controller's canonical record digest equals the bytes supplied by A.
+    encoded=(json.dumps(value,sort_keys=True,ensure_ascii=True,separators=(',',':'),allow_nan=False)+'\n').encode('ascii')
+    need(raw==encoded,'noncanonical approved bundle')
+    return value
+
+
+def bind_modules(root, package_sha):
+    rows=verify_package(root,package_sha)
+    # Compile the bytes checked against the manifest, not a path-search
+    # import (including a possibly installed package called clients).
+    def load(name, rel):
+        raw=private_raw(root/rel)
+        need(hashlib.sha256(raw).hexdigest()==rows[rel], 'source changed before load')
+        need(name not in sys.modules, 'module already loaded before qualification')
+        module=types.ModuleType(name)
+        module.__file__=str(root/rel)
+        sys.modules[name]=module
+        exec(compile(raw,module.__file__,'exec'),module.__dict__)
+        return module
+    c=load('repeatable_dev_control','repeatable_dev_control.py')
+    load('repeatable_dev_fixtures','repeatable_dev_fixtures.py')
+    workflow=load('repeatable_dev_workflow','repeatable_dev_workflow.py')
+    local=load('repeatable_dev_local','repeatable_dev_local.py')
+    six=load('_rev15_six','clients/observe_dev003_six_rev15.py')
+    mixed=load('_rev15_mixed','clients/observe_dev003_mixed_rev15.py')
+    verify_package(root,package_sha)
+    return c,local,workflow,six,mixed
+
+
+def dispatch(control,adapter,root,package_sha,bundle_path,bundle_sha,phase):
+    """One child, one phase. Parent retains lock; child inherits same lock FD."""
+    c=__import__('repeatable_dev_control')
+    need(control.phase==phase and phase in ('SIX','MIXED'),'wrong dispatch phase')
+    adapter.check_immutable(); adapter.verify_phase_inputs(control,phase); verify_package(root,package_sha); control.reserve()
+    payload={'binding':control.binding(),'phase':phase,'parent_pid':os.getpid(),
+             'lock_fd':control.lock_fd,'domain':control.domain,'begin':control.begin,
+             'until':control.until,'phase_begin':control.phase_begin,
+             'entry_sha256':c.digest(c.read(control.path/(phase.lower()+'-entry.json')))}
+    c.save(control.path/(phase.lower()+'-dispatch.json'),payload)
+    argv=[str(adapter.paths['service_python']),'-B','-I',str(root/'repeatable_dev_entry.py'),
+          '--package-sha256',package_sha,'--prepared-root',str(adapter.prepared),
+          '--bundle',str(bundle_path),'--bundle-sha256',bundle_sha,'phase',
+          '--run-id',control.start['run_id'],'--phase',phase,'--lock-fd',str(control.lock_fd)]
+    # Inherit interactive input/output; actual raw phase receipts are private
+    # no-clobber files. No timeout signal/kill, retry or alternative invocation.
+    child=subprocess.run(argv,cwd=adapter.prepared/'source',check=False,pass_fds=(control.lock_fd,))
+    c.save(control.path/(phase.lower()+'-process.json'),{'binding':control.binding(),'raw':{'returncode':child.returncode}})
+    need(child.returncode==0,'phase process failed; preserve unresolved run')
+    witness=c.read(control.path/(phase.lower()+'-worker-start.json'))
+    need(witness['binding']==control.binding() and witness['raw']['phase']==phase
+         and type(witness['raw']['pid']) is int and witness['raw']['pid']>0,'phase worker evidence missing')
+    control.reserve(0)
+
+
+def worker(c,adapter,root,args,six,mixed):
+    """Internal phase child; no independent authorization or run allocation."""
+    fd=args.lock_fd
+    run=adapter.coordinator/'runs'/args.run_id
+    need(c.ID.fullmatch(args.run_id) is not None,'bad run ID')
+    c.dir_identity(run)
+    start=c.read(run/'start.json'); phase=args.phase
+    record=c.read(run/(phase.lower()+'-dispatch.json'))
+    control=c.Run(run,start,c.domain_identity(adapter.coordinator))
+    need(record['binding']==control.binding() and record['phase']==phase and record['parent_pid']==os.getppid() and record['lock_fd']==fd and record['domain']==control.domain,'dispatch mismatch')
+    need(c.digest(adapter.session)==start['session_sha256'] and c.digest(adapter.inputs)==start['inputs_sha256'],'wrong phase session')
+    need(c.digest(c.read(run/(phase.lower()+'-entry.json')))==record['entry_sha256'],'phase entry drift')
+    st=os.fstat(fd)
+    need([st.st_dev,st.st_ino]==control.domain['lock'],'inherited lock identity mismatch')
+    fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    os.set_inheritable(fd,False)
+    control.phase=phase; control.begin=record['begin']; control.until=record['until']; control.phase_begin=record['phase_begin']
+    now=time.monotonic()
+    need(control.begin<=control.phase_begin<=now and control.until<=control.begin+4800 and control.until>now,'invalid inherited budget')
+    original_check=control.check_records
+    def check():
+        original_check()
+        need(os.getppid()==record['parent_pid'] and [os.fstat(fd).st_dev,os.fstat(fd).st_ino]==control.domain['lock'],'parent/lock lost')
+    control.check_records=check
+    adapter.check_immutable(); adapter.verify_phase_inputs(control,phase); verify_package(root,args.package_sha256); control.reserve()
+    need(Path(sys.executable)==adapter.paths['service_python'] and Path(sys.prefix)==adapter.paths['service_python'].parent.parent and sys.prefix!=sys.base_prefix,'wrong selected service interpreter')
+    need(not os.path.lexists(run/'terminal.json'),'run already terminal')
+    c.save(run/(phase.lower()+'-worker-start.json'),{'binding':control.binding(),'raw':{'pid':os.getpid(),'phase':phase}})
+    control.admission_check=lambda fresh=False,mixed_stage=None: adapter.verify_active_inputs(control,phase,fresh=fresh,mixed_stage=mixed_stage)
+    if phase=='SIX':
+        six.run(control,adapter.prepared)
+    else:
+        mixed.run(control,adapter.prepared,six=vars(six),six_path=root/'clients/observe_dev003_six_rev15.py')
+    # FD remains held until normal child process exit; no explicit unlock.
+
+
+def main(argv=None):
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--package-sha256',required=True)
+    p.add_argument('--prepared-root',required=True,type=Path)
+    p.add_argument('--bundle',type=Path); p.add_argument('--bundle-sha256')
+    sub=p.add_subparsers(dest='mode',required=True)
+    sub.add_parser('diagnose')
+    sub.add_parser('preflight')
+    reconcile=sub.add_parser('reconcile'); reconcile.add_argument('--run-id',required=True)
+    start=sub.add_parser('run'); start.add_argument('--run-id',required=True)
+    child=sub.add_parser('phase'); child.add_argument('--run-id',required=True); child.add_argument('--phase',choices=('SIX','MIXED'),required=True); child.add_argument('--lock-fd',type=int,required=True)
+    args=p.parse_args(argv)
+    need(sys.flags.isolated and sys.dont_write_bytecode and (args.mode=='phase' or sys.flags.no_site),'use the exact trusted child interpreter flags')
+    need(os.getuid()==os.geteuid()!=0,'nonroot required')
+    os.umask(0o077)
+    root=Path(__file__).resolve(strict=True).parent
+    c,local,workflow,six,mixed=bind_modules(root,args.package_sha256)
+    prepared=args.prepared_root; c.dir_identity(prepared)
+    coord=prepared/'rev15-control'
+    need(not root.is_relative_to(prepared/'source') and not root.is_relative_to(prepared/'workspace'),'package must stay outside source/workspace')
+    if args.mode=='diagnose':
+        # Read-only inventory, not an assertion that earlier work is safe.
+        state=c.diagnose(coord) if os.path.lexists(coord) else {'status':'COORDINATOR_ABSENT_NOT_QUALIFIED'}
+        print(json.dumps({'status':'DIAGNOSTIC_ONLY','legacy':local.legacy_inventory(prepared),'coordinator':state,'native':'NOT_RUN'},sort_keys=True))
+        return 0
+    need(args.bundle is not None and args.bundle_sha256 is not None,'separate actual session bundle required')
+    bundle=load_bundle(args.bundle,args.bundle_sha256)
+    adapter=local.LocalAdapter(prepared,coord,bundle,args.bundle_sha256,root,args.package_sha256)
+    adapter.package_check=lambda: verify_package(root,args.package_sha256)
+    if args.mode=='phase':
+        worker(c,adapter,root,args,six,mixed); return 0
+    adapter.check_immutable()
+    need(Path(sys.executable)==adapter.paths['base_python'],'wrong trusted base interpreter')
+    if args.mode=='reconcile':
+        need(c.ID.fullmatch(args.run_id) is not None,'bad reconciliation ID')
+        result=local.reconcile_prior(adapter,args.run_id)
+        print('RECONCILIATION='+result+'; NATIVE=NOT_RUN; NO_REPLAY')
+        return 0
+    if args.mode=='preflight':
+        live=adapter.preflight()
+        workflow.bound_preflight(live,adapter.session,{'prepared_root':str(prepared),'six_path':str(root/'clients/observe_dev003_six_rev15.py')})
+        import repeatable_dev_fixtures as fixtures
+        need(fixtures.inspect_workspace(prepared/'workspace',adapter.inputs['expected_venv_sha256'],tuple(adapter.inputs['runtime']))==live['prior_outputs'],'unreconciled fixture output')
+        print('PREFLIGHT_CANDIDATE_ONLY; NATIVE=NOT_RUN; NO_RUN_RECORD_CREATED')
+        return 0
+    need(sys.stdin.isatty(),'personal initiation required')
+    need(input('Only for the exact separately qualified and currently authorized session. Enter CONTINUE or stop: ')=='CONTINUE','operator stopped')
+    six_ns=dict(vars(six)); mixed_ns=dict(vars(mixed))
+    six_ns['run']=lambda control,prepared_root: dispatch(control,adapter,root,args.package_sha256,args.bundle,args.bundle_sha256,'SIX')
+    mixed_ns['run']=lambda control,prepared_root,**kw: dispatch(control,adapter,root,args.package_sha256,args.bundle,args.bundle_sha256,'MIXED')
+    result=workflow.execute(coord,adapter.session,args.run_id,prepared,adapter.inputs['expected_venv_sha256'],adapter.inputs['tools_sha256'],tuple(adapter.inputs['runtime']),adapter,six_ns,mixed_ns,root/'clients/observe_dev003_six_rev15.py')
+    print('DEV_OBSERVATION='+result)
+    return 0 if result=='COMPLETED' else 2
+
+
+if __name__=='__main__':
+    try:
+        raise SystemExit(main())
+    except (OSError,ValueError,KeyError,RuntimeError) as exc:
+        # Avoid leaking private paths/values into generic shared transcripts.
+        print('STOP_PRESERVE: '+type(exc).__name__,file=sys.stderr)
+        raise SystemExit(2)

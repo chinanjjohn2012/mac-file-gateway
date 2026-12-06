@@ -1,0 +1,101 @@
+PLATFORM=Linux
+PYTHON=Python 3.13.5
+USER=oai NONROOT
+=== PYTHONDONTWRITEBYTECODE=1 python -B test_repeatable_dev_workflow.py ===
+test_bad_predecessor_never_enters_mixed (__main__.WorkflowTests.test_bad_predecessor_never_enters_mixed) ... ok
+test_exit_zero_without_expected_witness_is_unknown (__main__.WorkflowTests.test_exit_zero_without_expected_witness_is_unknown) ... ok
+test_expiry_before_start_no_consume (__main__.WorkflowTests.test_expiry_before_start_no_consume) ... ok
+test_fixture_drift_does_not_consume (__main__.WorkflowTests.test_fixture_drift_does_not_consume) ... ok
+test_lock_excludes_second_workflow (__main__.WorkflowTests.test_lock_excludes_second_workflow) ... ok
+test_mixed_unknown_never_completes (__main__.WorkflowTests.test_mixed_unknown_never_completes) ... ok
+test_ordinary_failure_then_distinct_run (__main__.WorkflowTests.test_ordinary_failure_then_distinct_run) ... ok
+test_phase_revalidation_failure_stops (__main__.WorkflowTests.test_phase_revalidation_failure_stops) ... ok
+test_preflight_drift_does_not_consume (__main__.WorkflowTests.test_preflight_drift_does_not_consume) ... ok
+test_repeat_success_with_fresh_layout_and_preserved_output (__main__.WorkflowTests.test_repeat_success_with_fresh_layout_and_preserved_output) ... ok
+test_setup_failure_stops (__main__.WorkflowTests.test_setup_failure_stops) ... ok
+test_unknown_after_incomplete_output (__main__.WorkflowTests.test_unknown_after_incomplete_output) ... ok
+test_wrong_bound_input_no_consume (__main__.WorkflowTests.test_wrong_bound_input_no_consume) ... ok
+test_wrong_result_vector_is_unknown (__main__.WorkflowTests.test_wrong_result_vector_is_unknown) ... ok
+
+----------------------------------------------------------------------
+Ran 14 tests in 0.911s
+
+OK
+EXIT=0
+=== PYTHONDONTWRITEBYTECODE=1 python -B test_repeatable_actual_clients.py ===
+test_close_failure_preserves_unresolved_run (__main__.ActualClients.test_close_failure_preserves_unresolved_run) ... ok
+test_copied_six_receipt_is_denied (__main__.ActualClients.test_copied_six_receipt_is_denied) ... DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+ok
+test_exact_full_client_flow_and_second_run (__main__.ActualClients.test_exact_full_client_flow_and_second_run) ... DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+ok
+test_known_nonzero_stops_and_distinct_run_works (__main__.ActualClients.test_known_nonzero_stops_and_distinct_run_works) ... DEV_OBSERVATION=FAILED SUCCESS_COUNT=2
+DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+ok
+test_missing_mixed_overlap_never_completes (__main__.ActualClients.test_missing_mixed_overlap_never_completes) ... DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+ok
+test_mixed_wrong_pytest_count_stops (__main__.ActualClients.test_mixed_wrong_pytest_count_stops) ... DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+ok
+test_operator_stop_no_next_admission (__main__.ActualClients.test_operator_stop_no_next_admission) ... DEV_OBSERVATION=UNKNOWN SUCCESS_COUNT=1
+ok
+test_s1_false_success_stops (__main__.ActualClients.test_s1_false_success_stops) ... DEV_OBSERVATION=FAILED SUCCESS_COUNT=1
+ok
+test_s3_wrong_witness_stops (__main__.ActualClients.test_s3_wrong_witness_stops) ... DEV_OBSERVATION=FAILED SUCCESS_COUNT=8
+ok
+test_status_mismatch_before_first_exec (__main__.ActualClients.test_status_mismatch_before_first_exec) ... DEV_OBSERVATION=UNKNOWN SUCCESS_COUNT=0
+ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 1.343s
+
+OK
+EXIT=0
+=== PYTHONDONTWRITEBYTECODE=1 python -B test_repeatable_local.py ===
+test_bootstrap_bundle_bytes_and_canonical (__main__.LocalTests.test_bootstrap_bundle_bytes_and_canonical) ... ok
+test_bundle_missing_actual_approval_refuses (__main__.LocalTests.test_bundle_missing_actual_approval_refuses) ... ok
+test_environment_selectors (__main__.LocalTests.test_environment_selectors) ... ok
+test_exact_tool_venv_pins_and_no_relocation (__main__.LocalTests.test_exact_tool_venv_pins_and_no_relocation) ... ok
+test_g05_exact_raw_receipt (__main__.LocalTests.test_g05_exact_raw_receipt) ... ok
+test_legacy_readonly_absence_not_qualification (__main__.LocalTests.test_legacy_readonly_absence_not_qualification) ... ok
+test_legacy_redirect_parent_denied (__main__.LocalTests.test_legacy_redirect_parent_denied) ... ok
+test_local_git_init_scoped (__main__.LocalTests.test_local_git_init_scoped) ... ok
+test_new_git_config_refuses (__main__.LocalTests.test_new_git_config_refuses) ... ok
+test_new_startup_hook_refuses (__main__.LocalTests.test_new_startup_hook_refuses) ... ok
+test_original_first_install_scope_and_receipt (__main__.LocalTests.test_original_first_install_scope_and_receipt) ... ok
+test_package_exact_closure (__main__.LocalTests.test_package_exact_closure) ... ok
+test_pipenv_script_interpreter_bound (__main__.LocalTests.test_pipenv_script_interpreter_bound) ... ok
+test_source_exact_set_and_drift (__main__.LocalTests.test_source_exact_set_and_drift) ... ok
+test_source_manifest_link_denied (__main__.LocalTests.test_source_manifest_link_denied) ... ok
+test_venv_system_site_refuses_even_with_updated_pin (__main__.LocalTests.test_venv_system_site_refuses_even_with_updated_pin) ... ok
+
+----------------------------------------------------------------------
+Ran 16 tests in 0.178s
+
+OK
+EXIT=0
+=== PYTHONDONTWRITEBYTECODE=1 python -B test_repeatable_phase_history.py ===
+test_historical_receipt_loss_blocks (__main__.HistoryTests.test_historical_receipt_loss_blocks) ... DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+ok
+test_ordinary_failure_history_repeat (__main__.HistoryTests.test_ordinary_failure_history_repeat) ... DEV_OBSERVATION=FAILED SUCCESS_COUNT=2
+DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+ok
+test_post_effects_tampering_blocks (__main__.HistoryTests.test_post_effects_tampering_blocks) ... DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+ok
+test_two_actual_client_flows_with_real_history (__main__.HistoryTests.test_two_actual_client_flows_with_real_history) ... DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+ok
+test_unknown_history_blocks (__main__.HistoryTests.test_unknown_history_blocks) ... DEV_OBSERVATION=FAILED SUCCESS_COUNT=1
+ok
+test_phase_nonzero_preserves_unresolved (__main__.PhaseTests.test_phase_nonzero_preserves_unresolved) ... ok
+test_phase_process_without_worker_evidence_refuses (__main__.PhaseTests.test_phase_process_without_worker_evidence_refuses) ... ok
+test_phase_specific_fresh_inputs (__main__.PhaseTests.test_phase_specific_fresh_inputs) ... ok
+test_same_lock_and_budget_exact_dispatch (__main__.PhaseTests.test_same_lock_and_budget_exact_dispatch) ... ok
+test_worker_wrong_parent_no_execution (__main__.PhaseTests.test_worker_wrong_parent_no_execution) ... ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 1.054s
+
+OK
+EXIT=0
+NATIVE=NOT_RUN

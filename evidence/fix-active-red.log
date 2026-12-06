@@ -1,0 +1,206 @@
+test_after_confirmation_fixed_input_drift_stops_before_after_group (__main__.ActiveMixedTests.test_after_confirmation_fixed_input_drift_stops_before_after_group) ... DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+FAIL
+test_changed_and_added_mixed_inputs_stop_before_s1 (__main__.ActiveMixedTests.test_changed_and_added_mixed_inputs_stop_before_s1) ... DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+
+  test_changed_and_added_mixed_inputs_stop_before_s1 (__main__.ActiveMixedTests.test_changed_and_added_mixed_inputs_stop_before_s1) (name='test_fixture.py') ... FAIL
+DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+  test_changed_and_added_mixed_inputs_stop_before_s1 (__main__.ActiveMixedTests.test_changed_and_added_mixed_inputs_stop_before_s1) (name='test_native_overlap.py') ... FAIL
+DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+  test_changed_and_added_mixed_inputs_stop_before_s1 (__main__.ActiveMixedTests.test_changed_and_added_mixed_inputs_stop_before_s1) (name='src/example.py') ... FAIL
+DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+  test_changed_and_added_mixed_inputs_stop_before_s1 (__main__.ActiveMixedTests.test_changed_and_added_mixed_inputs_stop_before_s1) (name='expected-venv.json') ... FAIL
+DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+  test_changed_and_added_mixed_inputs_stop_before_s1 (__main__.ActiveMixedTests.test_changed_and_added_mixed_inputs_stop_before_s1) (name='conftest.py') ... FAIL
+DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+  test_changed_and_added_mixed_inputs_stop_before_s1 (__main__.ActiveMixedTests.test_changed_and_added_mixed_inputs_stop_before_s1) (name='pytest.ini') ... FAIL
+DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+  test_changed_and_added_mixed_inputs_stop_before_s1 (__main__.ActiveMixedTests.test_changed_and_added_mixed_inputs_stop_before_s1) (name='test_unexpected.py') ... FAIL
+test_missing_and_redirected_input_stop_before_s1 (__main__.ActiveMixedTests.test_missing_and_redirected_input_stop_before_s1) ... DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+
+  test_missing_and_redirected_input_stop_before_s1 (__main__.ActiveMixedTests.test_missing_and_redirected_input_stop_before_s1) (name='missing') ... FAIL
+DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+  test_missing_and_redirected_input_stop_before_s1 (__main__.ActiveMixedTests.test_missing_and_redirected_input_stop_before_s1) (name='redirect') ... FAIL
+DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+  test_missing_and_redirected_input_stop_before_s1 (__main__.ActiveMixedTests.test_missing_and_redirected_input_stop_before_s1) (name='same-shaped-directory-replacement') ... FAIL
+test_nonvenv_shebang_with_unbound_user_site_refuses (__main__.PipenvContextTests.test_nonvenv_shebang_with_unbound_user_site_refuses) ... FAIL
+
+======================================================================
+FAIL: test_after_confirmation_fixed_input_drift_stops_before_after_group (__main__.ActiveMixedTests.test_after_confirmation_fixed_input_drift_stops_before_after_group)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/rev15-red-lZXfMw/test_rev15_active_gate.py", line 58, in test_after_confirmation_fixed_input_drift_stops_before_after_group
+    self.run_drift(lambda root: old.put(root/'py-direct/test_fixture.py',b'late inert drift\n'),route='MIXED-after')
+    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/rev15-red-lZXfMw/test_rev15_active_gate.py", line 28, in run_drift
+    self.assertEqual(h.b.execute(),'UNKNOWN')
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'COMPLETED' != 'UNKNOWN'
+- COMPLETED
++ UNKNOWN
+
+
+======================================================================
+FAIL: test_changed_and_added_mixed_inputs_stop_before_s1 (__main__.ActiveMixedTests.test_changed_and_added_mixed_inputs_stop_before_s1) (name='test_fixture.py')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/rev15-red-lZXfMw/test_rev15_active_gate.py", line 41, in test_changed_and_added_mixed_inputs_stop_before_s1
+    self.run_drift(lambda root: old.put(root/'py-direct'/name,b'inert drift\n'))
+    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/rev15-red-lZXfMw/test_rev15_active_gate.py", line 28, in run_drift
+    self.assertEqual(h.b.execute(),'UNKNOWN')
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'COMPLETED' != 'UNKNOWN'
+- COMPLETED
++ UNKNOWN
+
+
+======================================================================
+FAIL: test_changed_and_added_mixed_inputs_stop_before_s1 (__main__.ActiveMixedTests.test_changed_and_added_mixed_inputs_stop_before_s1) (name='test_native_overlap.py')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/rev15-red-lZXfMw/test_rev15_active_gate.py", line 41, in test_changed_and_added_mixed_inputs_stop_before_s1
+    self.run_drift(lambda root: old.put(root/'py-direct'/name,b'inert drift\n'))
+    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/rev15-red-lZXfMw/test_rev15_active_gate.py", line 28, in run_drift
+    self.assertEqual(h.b.execute(),'UNKNOWN')
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'COMPLETED' != 'UNKNOWN'
+- COMPLETED
++ UNKNOWN
+
+
+======================================================================
+FAIL: test_changed_and_added_mixed_inputs_stop_before_s1 (__main__.ActiveMixedTests.test_changed_and_added_mixed_inputs_stop_before_s1) (name='src/example.py')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/rev15-red-lZXfMw/test_rev15_active_gate.py", line 41, in test_changed_and_added_mixed_inputs_stop_before_s1
+    self.run_drift(lambda root: old.put(root/'py-direct'/name,b'inert drift\n'))
+    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/rev15-red-lZXfMw/test_rev15_active_gate.py", line 28, in run_drift
+    self.assertEqual(h.b.execute(),'UNKNOWN')
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'COMPLETED' != 'UNKNOWN'
+- COMPLETED
++ UNKNOWN
+
+
+======================================================================
+FAIL: test_changed_and_added_mixed_inputs_stop_before_s1 (__main__.ActiveMixedTests.test_changed_and_added_mixed_inputs_stop_before_s1) (name='expected-venv.json')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/rev15-red-lZXfMw/test_rev15_active_gate.py", line 41, in test_changed_and_added_mixed_inputs_stop_before_s1
+    self.run_drift(lambda root: old.put(root/'py-direct'/name,b'inert drift\n'))
+    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/rev15-red-lZXfMw/test_rev15_active_gate.py", line 28, in run_drift
+    self.assertEqual(h.b.execute(),'UNKNOWN')
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'COMPLETED' != 'UNKNOWN'
+- COMPLETED
++ UNKNOWN
+
+
+======================================================================
+FAIL: test_changed_and_added_mixed_inputs_stop_before_s1 (__main__.ActiveMixedTests.test_changed_and_added_mixed_inputs_stop_before_s1) (name='conftest.py')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/rev15-red-lZXfMw/test_rev15_active_gate.py", line 41, in test_changed_and_added_mixed_inputs_stop_before_s1
+    self.run_drift(lambda root: old.put(root/'py-direct'/name,b'inert drift\n'))
+    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/rev15-red-lZXfMw/test_rev15_active_gate.py", line 28, in run_drift
+    self.assertEqual(h.b.execute(),'UNKNOWN')
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'COMPLETED' != 'UNKNOWN'
+- COMPLETED
++ UNKNOWN
+
+
+======================================================================
+FAIL: test_changed_and_added_mixed_inputs_stop_before_s1 (__main__.ActiveMixedTests.test_changed_and_added_mixed_inputs_stop_before_s1) (name='pytest.ini')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/rev15-red-lZXfMw/test_rev15_active_gate.py", line 41, in test_changed_and_added_mixed_inputs_stop_before_s1
+    self.run_drift(lambda root: old.put(root/'py-direct'/name,b'inert drift\n'))
+    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/rev15-red-lZXfMw/test_rev15_active_gate.py", line 28, in run_drift
+    self.assertEqual(h.b.execute(),'UNKNOWN')
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'COMPLETED' != 'UNKNOWN'
+- COMPLETED
++ UNKNOWN
+
+
+======================================================================
+FAIL: test_changed_and_added_mixed_inputs_stop_before_s1 (__main__.ActiveMixedTests.test_changed_and_added_mixed_inputs_stop_before_s1) (name='test_unexpected.py')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/rev15-red-lZXfMw/test_rev15_active_gate.py", line 41, in test_changed_and_added_mixed_inputs_stop_before_s1
+    self.run_drift(lambda root: old.put(root/'py-direct'/name,b'inert drift\n'))
+    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/rev15-red-lZXfMw/test_rev15_active_gate.py", line 28, in run_drift
+    self.assertEqual(h.b.execute(),'UNKNOWN')
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'COMPLETED' != 'UNKNOWN'
+- COMPLETED
++ UNKNOWN
+
+
+======================================================================
+FAIL: test_missing_and_redirected_input_stop_before_s1 (__main__.ActiveMixedTests.test_missing_and_redirected_input_stop_before_s1) (name='missing')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/rev15-red-lZXfMw/test_rev15_active_gate.py", line 55, in test_missing_and_redirected_input_stop_before_s1
+    with self.subTest(name=name):self.run_drift(mutation)
+                                 ~~~~~~~~~~~~~~^^^^^^^^^^
+  File "/tmp/rev15-red-lZXfMw/test_rev15_active_gate.py", line 28, in run_drift
+    self.assertEqual(h.b.execute(),'UNKNOWN')
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'COMPLETED' != 'UNKNOWN'
+- COMPLETED
++ UNKNOWN
+
+
+======================================================================
+FAIL: test_missing_and_redirected_input_stop_before_s1 (__main__.ActiveMixedTests.test_missing_and_redirected_input_stop_before_s1) (name='redirect')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/rev15-red-lZXfMw/test_rev15_active_gate.py", line 55, in test_missing_and_redirected_input_stop_before_s1
+    with self.subTest(name=name):self.run_drift(mutation)
+                                 ~~~~~~~~~~~~~~^^^^^^^^^^
+  File "/tmp/rev15-red-lZXfMw/test_rev15_active_gate.py", line 28, in run_drift
+    self.assertEqual(h.b.execute(),'UNKNOWN')
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'COMPLETED' != 'UNKNOWN'
+- COMPLETED
++ UNKNOWN
+
+
+======================================================================
+FAIL: test_missing_and_redirected_input_stop_before_s1 (__main__.ActiveMixedTests.test_missing_and_redirected_input_stop_before_s1) (name='same-shaped-directory-replacement')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/rev15-red-lZXfMw/test_rev15_active_gate.py", line 55, in test_missing_and_redirected_input_stop_before_s1
+    with self.subTest(name=name):self.run_drift(mutation)
+                                 ~~~~~~~~~~~~~~^^^^^^^^^^
+  File "/tmp/rev15-red-lZXfMw/test_rev15_active_gate.py", line 28, in run_drift
+    self.assertEqual(h.b.execute(),'UNKNOWN')
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'COMPLETED' != 'UNKNOWN'
+- COMPLETED
++ UNKNOWN
+
+
+======================================================================
+FAIL: test_nonvenv_shebang_with_unbound_user_site_refuses (__main__.PipenvContextTests.test_nonvenv_shebang_with_unbound_user_site_refuses)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/rev15-red-lZXfMw/test_rev15_active_gate.py", line 74, in test_nonvenv_shebang_with_unbound_user_site_refuses
+    with self.assertRaises(ValueError):b.verify()
+         ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+AssertionError: ValueError not raised
+
+----------------------------------------------------------------------
+Ran 4 tests in 3.001s
+
+FAILED (failures=12)
+
+RED_EXIT=1

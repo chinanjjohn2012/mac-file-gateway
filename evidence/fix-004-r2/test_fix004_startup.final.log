@@ -1,0 +1,40 @@
+T0_SCOPE=EXACT_CHANGED_BLOCK_WITH_VERIFIED_BASELINE_EXCERPTS
+NATIVE=NOT_RUN
+test_admission_revalidation (__main__.TestHomebrew.test_admission_revalidation) ... ok
+test_alias_raw_target_changed (__main__.TestHomebrew.test_alias_raw_target_changed) ... ok
+test_alias_replaced_same_target (__main__.TestHomebrew.test_alias_replaced_same_target) ... ok
+test_alternate_cfg (__main__.TestHomebrew.test_alternate_cfg) ... ok
+test_base_site_source_drift (__main__.TestHomebrew.test_base_site_source_drift) ... ok
+test_dangling_link (__main__.TestHomebrew.test_dangling_link) ... ok
+test_distutils_drift (__main__.TestHomebrew.test_distutils_drift) ... ok
+test_duplicate_whitespace_cfg (__main__.TestHomebrew.test_duplicate_whitespace_cfg) ... ok
+test_environment_selector (__main__.TestHomebrew.test_environment_selector) ... ok
+test_exact_current_layout_all_three (__main__.TestHomebrew.test_exact_current_layout_all_three) ... ok
+test_known_cache (__main__.TestHomebrew.test_known_cache) ... ok
+test_loop (__main__.TestHomebrew.test_loop) ... ok
+test_missing_alias_trace (__main__.TestHomebrew.test_missing_alias_trace) ... ok
+test_missing_effect_source (__main__.TestHomebrew.test_missing_effect_source) ... ok
+test_missing_source (__main__.TestHomebrew.test_missing_source) ... ok
+test_new_archive (__main__.TestHomebrew.test_new_archive) ... ok
+test_new_certifi_selector (__main__.TestHomebrew.test_new_certifi_selector) ... ok
+test_old_design_profile (__main__.TestHomebrew.test_old_design_profile) ... ok
+test_optional_split_root_appears (__main__.TestHomebrew.test_optional_split_root_appears) ... ok
+test_replaced_same_byte_directory (__main__.TestHomebrew.test_replaced_same_byte_directory) ... ok
+test_service_and_s3_true (__main__.TestHomebrew.test_service_and_s3_true) ... ok
+test_sitecustomize_drift (__main__.TestHomebrew.test_sitecustomize_drift) ... ok
+test_unapproved_intermediate_link (__main__.TestHomebrew.test_unapproved_intermediate_link) ... ok
+test_unapproved_user_link (__main__.TestHomebrew.test_unapproved_user_link) ... ok
+test_unbound_user_context (__main__.TestHomebrew.test_unbound_user_context) ... ok
+test_unknown_cache (__main__.TestHomebrew.test_unknown_cache) ... ok
+test_unknown_pth_even_if_pinned (__main__.TestHomebrew.test_unknown_pth_even_if_pinned) ... ok
+test_unrelated_root (__main__.TestHomebrew.test_unrelated_root) ... ok
+test_unsafe_directory (__main__.TestHomebrew.test_unsafe_directory) ... ok
+test_user_competing_source (__main__.TestHomebrew.test_user_competing_source) ... ok
+test_user_customization (__main__.TestHomebrew.test_user_customization) ... ok
+test_wrong_lib_target (__main__.TestHomebrew.test_wrong_lib_target) ... ok
+test_wrong_profile (__main__.TestHomebrew.test_wrong_profile) ... ok
+
+----------------------------------------------------------------------
+Ran 33 tests in 1.443s
+
+OK

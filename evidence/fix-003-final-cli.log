@@ -1,0 +1,19 @@
+PACKAGE_SHA256=405ad752b7784d4fa7a2b875caaa983c34dc3c6d00a42a8840fef111c52443b5
+PROFILE=T0_EMPTY_DISPOSABLE_PREPARED_ROOT
+COMMAND=diagnose
+{"coordinator": {"status": "COORDINATOR_ABSENT_NOT_QUALIFIED"}, "legacy": {"EVENT_CONSUMED.txt": {"kind": "ABSENT"}, "mixed/private/exec-state": {"kind": "ABSENT"}, "private/exec-state": {"kind": "ABSENT"}, "reports": {"kind": "ABSENT"}}, "native": "NOT_RUN", "status": "DIAGNOSTIC_ONLY"}
+EXIT=0
+COMMAND=diagnose
+{"coordinator": {"status": "COORDINATOR_ABSENT_NOT_QUALIFIED"}, "legacy": {"EVENT_CONSUMED.txt": {"kind": "ABSENT"}, "mixed/private/exec-state": {"kind": "ABSENT"}, "private/exec-state": {"kind": "ABSENT"}, "reports": {"kind": "ABSENT"}}, "native": "NOT_RUN", "status": "DIAGNOSTIC_ONLY"}
+EXIT=0
+COMMAND=preflight
+STOP_PRESERVE: ValueError
+EXIT=2
+COMMAND=run --run-id unauthorized
+STOP_PRESERVE: ValueError
+EXIT=2
+COMMAND=reconcile --run-id unauthorized
+STOP_PRESERVE: ValueError
+EXIT=2
+PREPARED_UNCHANGED=PASS
+NATIVE=NOT_RUN

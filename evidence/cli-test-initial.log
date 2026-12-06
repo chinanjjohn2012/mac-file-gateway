@@ -1,0 +1,10 @@
+=== trusted base interpreter and exact candidate package ===
+PACKAGE_SHA256=6890e0b60f11ad3f04328ffd9f07fdf80d4b05de0e2b8ad12a69cac216aa4abf
+STOP_PRESERVE: ValueError
+DIAG1_EXIT=2
+STOP_PRESERVE: ValueError
+DIAG2_EXIT=2
+STOP_PRESERVE: ValueError
+NO_SESSION_RUN_EXIT=2
+PREPARED_UNCHANGED=PASS
+NATIVE=NOT_RUN

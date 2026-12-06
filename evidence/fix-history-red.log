@@ -1,0 +1,30 @@
+test_mixed_known_nonzero (__main__.HistoricalCounterexamples.test_mixed_known_nonzero) ... DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+FAIL
+test_whole_run_loss (__main__.HistoricalCounterexamples.test_whole_run_loss) ... DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+FAIL
+
+======================================================================
+FAIL: test_mixed_known_nonzero (__main__.HistoricalCounterexamples.test_mixed_known_nonzero)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/rev15-red-history.lpphcC/test_rev15_history_counterexamples.py", line 20, in test_mixed_known_nonzero
+    self.assertEqual(self.b.execute(),'FAILED');self.h.reconcile()
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'UNKNOWN' != 'FAILED'
+- UNKNOWN
++ FAILED
+
+
+======================================================================
+FAIL: test_whole_run_loss (__main__.HistoricalCounterexamples.test_whole_run_loss)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/rev15-red-history.lpphcC/test_rev15_history_counterexamples.py", line 16, in test_whole_run_loss
+    with self.assertRaises((OSError,ValueError)):self.h.reconcile()
+         ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: (<class 'OSError'>, <class 'ValueError'>) not raised
+
+----------------------------------------------------------------------
+Ran 2 tests in 0.343s
+
+FAILED (failures=2)

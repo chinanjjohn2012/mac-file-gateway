@@ -1,0 +1,505 @@
+"""Rev1.5 development control core. No launcher, product import or native grant.
+
+Only a trusted, independently qualified adapter may use this module on an
+approved host. Tests use disposable synthetic directories, never the Mac.
+One fixed coordinator per physical resource domain, shared across sessions.
+The coordinator and persistent lock must be provisioned separately, once;
+never recreate them to recover a lost/uncertain history. No hostile-UID claim.
+"""
+from __future__ import annotations
+
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import time
+from contextlib import contextmanager
+
+DESIGN = "6e00a3bafca878265ba1e6ed5e7d739d2a3b08c2"
+HEAD = "033827f02aa63ea39bac962bab80d17d58760caa"
+TREE = "102cdd23d1fdaf2889761fd146cde67c9f851965"
+CAPS = {"SETUP": 900, "SIX": 2700, "MIXED": 1200}
+SIX_FILES = frozenset(["client-start.json", "client-terminal.json"] + [
+    f"{route}-S{i}.json" for route in ("Direct", "REST", "MCP") for i in range(1, 7)])
+MIXED_FILES = frozenset(["mixed-start.json", "mixed-terminal.json", "mixed-native-s1.json",
+    "mixed-owner-before.json", "mixed-owner-during.json", "mixed-owner-after-git.json",
+    "mixed-owner-after.json"] + [f"mixed-{phase}-{kind}.json"
+    for phase in ("before", "during", "after")
+    for kind in ("git", "read-before", "write", "read-after")])
+ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
+HEX = re.compile(r"[0-9a-f]{64}\Z")
+
+
+def require(ok, why):
+    if not ok:
+        raise ValueError(why)
+
+
+def canonical_bytes(value):
+    return (json.dumps(value, sort_keys=True, ensure_ascii=True,
+                       separators=(",", ":"), allow_nan=False) + "\n").encode("ascii")
+
+
+def digest(value):
+    return hashlib.sha256(canonical_bytes(value)).hexdigest()
+
+
+def is_digest(value):
+    return type(value) is str and HEX.fullmatch(value) is not None
+
+
+def dir_identity(path):
+    require(isinstance(path, Path) and path.is_absolute() and path != Path("/")
+            and path.resolve(strict=True) == path, "noncanonical directory")
+    s = path.lstat()
+    require(stat.S_ISDIR(s.st_mode) and s.st_uid == os.geteuid()
+            and stat.S_IMODE(s.st_mode) == 0o700, "not private directory")
+    return [s.st_dev, s.st_ino]
+
+
+def fsync_dir(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def open_private(path, flags):
+    dir_identity(path.parent)
+    fd = os.open(path, flags | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, 0o600)
+    try:
+        s = os.fstat(fd)
+        live = path.lstat()
+        require(stat.S_ISREG(s.st_mode) and s.st_uid == os.geteuid()
+                and stat.S_IMODE(s.st_mode) == 0o600 and s.st_nlink == 1
+                and (s.st_dev, s.st_ino) == (live.st_dev, live.st_ino), "unsafe record")
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def read(path):
+    fd = open_private(path, os.O_RDONLY)
+    with os.fdopen(fd, "rb") as f:
+        raw = f.read(2 * 1024 * 1024 + 1)
+        require(len(raw) <= 2 * 1024 * 1024, "record too large")
+    value = json.loads(raw)
+    require(type(value) is dict and canonical_bytes(value) == raw, "invalid record")
+    return value
+
+
+def save(path, value):
+    raw = canonical_bytes(value)
+    fd = open_private(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL)
+    with os.fdopen(fd, "wb") as f:
+        f.write(raw)
+        f.flush()
+        os.fsync(f.fileno())
+    fsync_dir(path.parent)
+
+
+def file_identity(path):
+    fd = open_private(path, os.O_RDONLY)
+    try:
+        st = os.fstat(fd)
+        return [st.st_dev, st.st_ino]
+    finally:
+        os.close(fd)
+
+
+JOURNAL = 'run-ledger.jsonl'
+
+
+def domain_identity(coordinator):
+    # The independently retained append-only ledger must already exist. It
+    # is never implicitly created, truncated, or replaced during admission.
+    return {"root": dir_identity(coordinator), "runs": dir_identity(coordinator / "runs"),
+            "lock": file_identity(coordinator / "owner.lock"),
+            "journal": file_identity(coordinator / JOURNAL)}
+
+
+def journal_rows(coordinator, domain):
+    """Read canonical chained entries; partial append or replacement refuses.
+
+    No cumulative attempt count gate. The log is separate from run folders;
+    it detects ordinary evidence loss, not adversarial same-UID rewriting.
+    """
+    require(domain_identity(coordinator)==domain,'ledger domain drift')
+    fd=open_private(coordinator/JOURNAL,os.O_RDONLY)
+    records=[]; previous='0'*64
+    with os.fdopen(fd,'rb') as stream:
+        st=os.fstat(stream.fileno())
+        require([st.st_dev,st.st_ino]==domain['journal'],'ledger identity drift')
+        while True:
+            raw=stream.readline(2*1024**2+1)
+            if not raw:break
+            require(len(raw)<=2*1024**2 and raw.endswith(b'\n'),'incomplete ledger append')
+            row=json.loads(raw)
+            require(type(row) is dict and canonical_bytes(row)==raw
+                    and set(row)=={'domain','previous','run_id','kind','record_sha256','run_identity'}
+                    and row['domain']==domain and row['previous']==previous
+                    and type(row['run_id']) is str and ID.fullmatch(row['run_id'])
+                    and row['kind'] in ('START','EFFECTS','SEALED','TERMINAL','RECONCILED')
+                    and is_digest(row['record_sha256'])
+                    and type(row['run_identity']) is list and len(row['run_identity'])==2
+                    and all(type(n) is int for n in row['run_identity']), 'invalid ledger record')
+            records.append(row);previous=digest(row)
+        after=os.fstat(stream.fileno())
+        require((st.st_size,st.st_mtime_ns,st.st_ctime_ns)==(after.st_size,after.st_mtime_ns,after.st_ctime_ns)
+                and domain_identity(coordinator)==domain,'ledger changed during read')
+    return records
+
+
+def append_journal(coordinator, domain, run_id, kind, record_sha256, run_identity):
+    # Call only while holding the fixed domain's exclusive lock. A torn
+    # append is retained and rejected, never repaired into an unused ID.
+    records=journal_rows(coordinator,domain)
+    row={'domain':domain,'previous':digest(records[-1]) if records else '0'*64,
+         'run_id':run_id,'kind':kind,'record_sha256':record_sha256,'run_identity':run_identity}
+    fd=open_private(coordinator/JOURNAL,os.O_WRONLY|os.O_APPEND)
+    try:
+        st=os.fstat(fd)
+        require([st.st_dev,st.st_ino]==domain['journal'],'ledger identity drift')
+        raw=canonical_bytes(row);written=0
+        while written<len(raw):
+            n=os.write(fd,raw[written:]);require(n>0,'ledger append failed');written+=n
+        os.fsync(fd)
+    finally:os.close(fd)
+    fsync_dir(coordinator)
+    return row
+
+
+def ledger_inventory(coordinator):
+    domain=domain_identity(coordinator);entries={}
+    for row in journal_rows(coordinator,domain):
+        rid=row['run_id'];kind=row['kind']
+        if kind=='START':
+            require(rid not in entries,'duplicate ledger run ID')
+            entries[rid]={kind:row}
+        else:
+            require(rid in entries and rid==next(reversed(entries)),'out of order ledger record')
+            entry=entries[rid]
+            require(kind not in entry and row['run_identity']==entry['START']['run_identity']
+                    and 'RECONCILED' not in entry,'ledger run drift')
+            require(kind not in ('EFFECTS','SEALED') or 'TERMINAL' not in entry,'effects/proof after terminal')
+            require(kind!='SEALED' or 'EFFECTS' in entry,'proof before effect intent')
+            entry[kind]=row
+    require({p.name for p in (coordinator/'runs').iterdir()}==set(entries),'history inventory loss or fork')
+    for rid,entry in entries.items():
+        path=coordinator/'runs'/rid
+        require(dir_identity(path)==entry['START']['run_identity'],'historical run directory replaced')
+        start=read_start(path)
+        require(digest(start)==entry['START']['record_sha256'],'historical start drift')
+        for kind,name in (('EFFECTS','effect-intent.json'),('SEALED','run-proof.json'),('TERMINAL','terminal.json'),('RECONCILED','reconciliation.json')):
+            present=os.path.lexists(path/name)
+            require(present==(kind in entry),'historical ledger/record mismatch: '+name)
+            if present:
+                value=read(path/name)
+                require(digest(value)==entry[kind]['record_sha256'],'historical ledger proof drift: '+name)
+        if 'EFFECTS' in entry:
+            intent=read(path/'effect-intent.json')
+            require(intent=={'binding':run_binding(start),'kind':'BEFORE_ANY_EFFECT'},'wrong effect intent')
+        if 'TERMINAL' in entry:
+            historical_records(path)
+        if 'RECONCILED' in entry:
+            resolution_record(path,start,entry)
+    return entries
+
+
+def run_binding(start):
+    return {'run_id':start['run_id'],'start_sha256':digest(start),'session_sha256':start['session_sha256']}
+
+
+def resolution_record(path,start,entry):
+    value=read(path/'reconciliation.json')
+    end=read(path/'terminal.json') if 'TERMINAL' in entry else None
+    require(end is None or end['terminal']=='UNKNOWN','cannot rewrite a known terminal')
+    require(set(value)=={'binding','raw'} and value['binding']==run_binding(start)
+            and type(value['raw']) is dict,'wrong reconciliation binding')
+    raw=value['raw']
+    require(raw.get('original_terminal_sha256')==(digest(end) if end is not None else None)
+            and raw.get('original_start_sha256')==digest(start)
+            and raw.get('kind') in ('PROVEN_PRE_EFFECT_NO_START','ORIGINAL_SEALED_KNOWN_OUTCOME')
+            and type(raw.get('outputs')) is dict,'invalid reconciliation evidence')
+    return value
+
+
+def valid_session(session, coordinator, now):
+    keys = {"design", "head", "tree", "uid", "host_sha256", "coordinator",
+            "coordinator_identity", "inputs_sha256", "qualification_sha256",
+            "owner_decision_sha256", "expires_epoch", "risk_accepted"}
+    require(type(session) is dict and set(session) == keys, "invalid session fields")
+    require(session["design"] == DESIGN and session["head"] == HEAD and session["tree"] == TREE,
+            "source/contract mismatch")
+    require(type(session["uid"]) is int and session["uid"] == os.geteuid() != 0
+            and os.getuid() == os.geteuid(), "wrong UID")
+    require(session["coordinator"] == str(coordinator)
+            and session["coordinator_identity"] == domain_identity(coordinator), "wrong coordinator")
+    require(all(is_digest(session[k]) for k in ("host_sha256", "inputs_sha256",
+            "qualification_sha256", "owner_decision_sha256")), "missing identity binding")
+    require(session["risk_accepted"] is True and type(session["expires_epoch"]) is int
+            and now + 300 <= session["expires_epoch"], "risk/expiry gate")
+    return digest(session)
+
+
+def read_start(p):
+    dir_identity(p)
+    require(ID.fullmatch(p.name), "invalid historical run ID")
+    start = read(p / "start.json")
+    require(set(start) == {"run_id", "session_sha256", "started_epoch", "expires_epoch",
+                           "inputs_sha256", "preflight_sha256", "prior_effects_sha256"}
+            and type(start["started_epoch"]) is int and type(start["expires_epoch"]) is int
+            and 0 < start["expires_epoch"] - start["started_epoch"] <= 4800
+            and all(is_digest(start[k]) for k in ("session_sha256", "inputs_sha256",
+                    "preflight_sha256", "prior_effects_sha256")) and start['run_id']==p.name, "invalid start record")
+    return start
+
+
+def historical_records(p):
+    start=read_start(p)
+    end=read(p/'terminal.json')
+    end_keys = {"run_id", "start_sha256", "session_sha256", "terminal", "phase", "evidence_sha256"}
+    require(end_keys<=set(end)<=end_keys|{'effects_sha256','proof_sha256'}
+            and all(is_digest(end[k]) for k in set(end)-end_keys)
+            and start["run_id"] == p.name and end["run_id"] == p.name
+            and end["start_sha256"] == digest(start) and end["session_sha256"] == start["session_sha256"]
+            and end["phase"] in CAPS and is_digest(end["evidence_sha256"])
+            and end["terminal"] in ("COMPLETED", "FAILED", "UNKNOWN")
+            and (end["terminal"] != "COMPLETED" or end["phase"] == "MIXED"), "invalid terminal record")
+    return start, end
+
+
+def check_history(coordinator, reconciled):
+    """Require every independently recorded ID and qualified prior effect."""
+    require(type(reconciled) is dict, "missing history reconciliation")
+    actual={}
+    for rid,entry in ledger_inventory(coordinator).items():
+        path=coordinator/'runs'/rid;start=read_start(path)
+        end=read(path/'terminal.json') if 'TERMINAL' in entry else None
+        evidence=reconciled.get(rid)
+        if 'RECONCILED' in entry:
+            resolved=resolution_record(path,start,entry)
+            require(evidence=={'terminal_sha256':digest(end) if end is not None else None,
+                               'effects_sha256':digest(resolved['raw']),
+                               'reconciliation_sha256':digest(resolved)},'reconciliation evidence drift')
+        else:
+            # Missing terminal is deliberately unresolved, not reusable.
+            if end is None:raise FileNotFoundError('unresolved historical run')
+            require(end['terminal'] in ('COMPLETED','FAILED'), 'unknown historical run')
+            require(type(evidence) is dict and set(evidence)=={'terminal_sha256','effects_sha256'}
+                    and evidence['terminal_sha256']==digest(end) and is_digest(evidence['effects_sha256']), 'prior effects not reconciled')
+        actual[rid]=evidence
+    require(actual==reconciled,'history inventory mismatch')
+
+
+@contextmanager
+def coordinator_lock(coordinator, *, readonly=False, retain_fd=False):
+    identity = domain_identity(coordinator)
+    fd = open_private(coordinator / "owner.lock", os.O_RDONLY if readonly else os.O_RDWR)
+    try:
+        fcntl.flock(fd, (fcntl.LOCK_SH if readonly else fcntl.LOCK_EX) | fcntl.LOCK_NB)
+        require(domain_identity(coordinator) == identity and
+                [os.fstat(fd).st_dev, os.fstat(fd).st_ino] == identity["lock"], "lock identity drift")
+        yield (identity, fd) if retain_fd else identity
+    finally:
+        os.close(fd)
+
+
+def diagnose(coordinator):
+    """Repeatable read-only inventory, explicitly not actual eligibility or consent."""
+    result = {"status": "DIAGNOSTIC_ONLY", "runs": {}, "native": "NOT_RUN"}
+    try:
+        with coordinator_lock(coordinator, readonly=True):
+            ledger_inventory(coordinator)
+            for path in sorted((coordinator / "runs").iterdir()):
+                try:
+                    _, end = historical_records(path)
+                    result["runs"][path.name] = {"terminal": end["terminal"], "terminal_sha256": digest(end)}
+                except (OSError, ValueError):
+                    result["runs"][path.name] = {"terminal": "UNRESOLVED"}
+    except BlockingIOError:
+        result["status"] = "ACTIVE_OR_BUSY"
+    except (OSError, ValueError):
+        result["status"] = "DIAGNOSTIC_BLOCKED"
+    return result
+
+
+class Run:
+    def __init__(self, path, start, domain):
+        self.path = path
+        self.start = start
+        self.domain = domain
+        self.path_id = dir_identity(path)
+        self.start_hash = digest(start)
+        self.phase = "SETUP"
+        self.begin = time.monotonic()
+        self.until = self.begin + max(0, start["expires_epoch"] - time.time())
+        self.phase_begin = self.begin
+        self.closed = False
+
+    def binding(self):
+        return {"run_id": self.start["run_id"], "start_sha256": self.start_hash,
+                "session_sha256": self.start["session_sha256"]}
+
+    def check_records(self):
+        require(not self.closed and domain_identity(self.path.parent.parent) == self.domain
+                and dir_identity(self.path) == self.path_id
+                and digest(self.start) == self.start_hash
+                and digest(read(self.path / "start.json")) == self.start_hash, "run/domain drift")
+
+    def begin_effects(self):
+        """Durable intent before any fixture/state/foreign action, parent only."""
+        self.reserve()
+        require(self.phase=='SETUP','wrong effect-intent phase')
+        value={'binding':self.binding(),'kind':'BEFORE_ANY_EFFECT'}
+        save(self.path/'effect-intent.json',value)
+        append_journal(self.path.parent.parent,self.domain,self.start['run_id'],'EFFECTS',digest(value),self.path_id)
+
+    def reserve(self, seconds=300):
+        self.check_records()
+        now = time.monotonic()
+        require(not self.closed and time.time() + seconds <= self.start["expires_epoch"]
+                and now + seconds <= self.until
+                and now + seconds <= self.phase_begin + CAPS[self.phase], "budget/terminal gate")
+
+    def record_six(self, name, raw):
+        self.check_records()
+        require(self.phase == "SIX" and name in SIX_FILES, "wrong SIX record")
+        require(type(raw) is dict, "wrong receipt type")
+        save(self.path / name, {"binding": self.binding(), "raw": raw})
+
+    def record_mixed(self, name, raw):
+        self.check_records()
+        require(self.phase == "MIXED" and name in MIXED_FILES | {"mixed-native-error.json","mixed-failure-effects.json"}, "wrong MIXED record")
+        require(type(raw) is dict, "wrong receipt type")
+        save(self.path / name, {"binding": self.binding(), "raw": raw})
+
+    def receipt_hashes(self, names):
+        self.check_records()
+        hashes = {}
+        for name in names:
+            value = read(self.path / name)
+            require(set(value) == {"binding", "raw"} and value["binding"] == self.binding()
+                    and type(value["raw"]) is dict, "wrong-run raw receipt")
+            hashes[name] = digest(value)
+        return hashes
+
+    def six_hashes(self):
+        return self.receipt_hashes(SIX_FILES)
+
+    def mixed_hashes(self):
+        return self.receipt_hashes(MIXED_FILES)
+
+    def advance(self, phase, evidence):
+        self.reserve(0)
+        require((self.phase, phase) in (("SETUP", "SIX"), ("SIX", "MIXED")), "phase order")
+        require(type(evidence) is dict and evidence.get("binding") == self.binding(), "wrong-run evidence")
+        if phase == "SIX":
+            require(set(evidence) == {"binding", "setup_sha256"} and
+                    is_digest(evidence["setup_sha256"]), "setup evidence missing")
+        else:
+            require(set(evidence) == {"binding", "six_hashes"} and
+                    type(evidence["six_hashes"]) is dict and
+                    set(evidence["six_hashes"]) == SIX_FILES and
+                    all(is_digest(v) for v in evidence["six_hashes"].values()), "incomplete SIX receipts")
+            require(evidence["six_hashes"] == self.six_hashes(), "SIX raw receipt mismatch")
+            terminal = read(self.path / "client-terminal.json")["raw"]
+            require(terminal.get("terminal") == "COMPLETED" and
+                    type(terminal.get("observed_success_count")) is int and
+                    terminal["observed_success_count"] == 18 and
+                    terminal.get("listener_stopped") is True, "SIX terminal not eligible")
+        save(self.path / (phase.lower() + "-entry.json"), evidence)
+        self.phase = phase
+        self.phase_begin = time.monotonic()
+        self.reserve()
+
+    def seal_proof(self, value):
+        self.reserve(0)
+        require(type(value) is dict and value.get('binding')==self.binding()
+                and value.get('raw',{}).get('phase')==self.phase,'wrong proof binding')
+        save(self.path/'run-proof.json',value)
+        append_journal(self.path.parent.parent,self.domain,self.start['run_id'],'SEALED',digest(value),self.path_id)
+
+    def finish(self, terminal, evidence_sha256):
+        self.check_records()
+        require(terminal in ("COMPLETED", "FAILED", "UNKNOWN")
+                and is_digest(evidence_sha256), "terminal evidence required")
+        if terminal == "COMPLETED":
+            self.reserve(0)
+            require(self.phase == "MIXED", "incomplete phases")
+            require(evidence_sha256 == digest(self.mixed_hashes()), "MIXED raw receipt mismatch")
+            terminal_record = read(self.path / "mixed-terminal.json")["raw"]
+            require(terminal_record.get("terminal") == "COMPLETED" and
+                    terminal_record.get("service_closed") is True and
+                    terminal_record.get("overlap_witnessed") is True and
+                    terminal_record.get("phases") == ["before", "during", "after"], "MIXED not eligible")
+        record = dict(self.binding(), terminal=terminal, phase=self.phase, evidence_sha256=evidence_sha256)
+        post = self.path / "post-effects.json"
+        if os.path.lexists(post):
+            effects = read(post)
+            require(set(effects) == {"binding", "raw"} and effects["binding"] == self.binding()
+                    and type(effects["raw"]) is dict and effects["raw"].get("terminal") == terminal,
+                    "wrong post-effects evidence")
+            record["effects_sha256"] = digest(effects["raw"])
+        proof=self.path/'run-proof.json'
+        if os.path.lexists(proof):
+            value=read(proof)
+            require(value.get('binding')==self.binding() and value.get('raw',{}).get('terminal')==terminal
+                    and value['raw'].get('phase')==self.phase and value['raw'].get('evidence_sha256')==evidence_sha256,'wrong run proof')
+            record['proof_sha256']=digest(value)
+        save(self.path / "terminal.json", record)
+        append_journal(self.path.parent.parent,self.domain,self.start['run_id'],'TERMINAL',digest(record),self.path_id)
+        self.closed = True
+
+
+@contextmanager
+def new_run(coordinator, session, run_id, reconciled, current_inputs_sha256,
+            preflight_sha256, *, verify_current=None, preflight_value=None):
+    """Record exclusive per-run state before any future foreign action.
+
+    A qualified adapter must bind live host/input/consent/qualification and
+    evidence, hold this context across preparation and both phases, and stop
+    on every error. No external command execution is implemented here.
+    """
+    require(type(run_id) is str and ID.fullmatch(run_id), "invalid run ID")
+    with coordinator_lock(coordinator, retain_fd=True) as (domain, lock_fd):
+        now = int(time.time())
+        session_sha = valid_session(session, coordinator, now)
+        require(is_digest(preflight_sha256) and current_inputs_sha256 == session["inputs_sha256"],
+                "current input/preflight mismatch")
+        check_history(coordinator, reconciled)
+        # Repeat read-only live validation while holding the physical lock,
+        # before creating the run ID or writing any record. A failed diagnostic
+        # must not leave a consumed/unknown run. The adapter must not mutate
+        # resources here or launch any foreign code.
+        if verify_current is not None:
+            require(verify_current() == preflight_sha256, "preflight changed under lock")
+            now = int(time.time())
+            require(valid_session(session, coordinator, now) == session_sha,
+                    "session drift during preflight")
+            check_history(coordinator, reconciled)
+        require(run_id not in ledger_inventory(coordinator),'duplicate run ID')
+        path = coordinator / "runs" / run_id
+        path.mkdir(mode=0o700)
+        fsync_dir(path.parent)
+        start = {"run_id": run_id, "session_sha256": session_sha, "started_epoch": now,
+                 "expires_epoch": min(now + 4800, session["expires_epoch"]),
+                 "inputs_sha256": current_inputs_sha256, "preflight_sha256": preflight_sha256,
+                 "prior_effects_sha256": digest(reconciled)}
+        save(path / "start.json", start)
+        run = Run(path, start, domain)
+        run.lock_fd = lock_fd  # inherited only by the exact bound phase worker
+        if preflight_value is not None:
+            require(digest(preflight_value)==preflight_sha256,'preflight bytes drift')
+            save(path/'preflight.json',{'binding':run.binding(),'raw':preflight_value})
+        append_journal(coordinator,domain,run_id,'START',digest(start),run.path_id)
+        try:
+            yield run
+        finally:
+            # A missing terminal is deliberately unresolved; never rearm it.
+            run.closed = True

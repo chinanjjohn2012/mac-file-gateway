@@ -1,0 +1,22 @@
+test_after_confirmation_fixed_input_drift_stops_before_after_group (__main__.ActiveMixedTests.test_after_confirmation_fixed_input_drift_stops_before_after_group) ... DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+ok
+test_changed_and_added_mixed_inputs_stop_before_s1 (__main__.ActiveMixedTests.test_changed_and_added_mixed_inputs_stop_before_s1) ... DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+ok
+test_missing_and_redirected_input_stop_before_s1 (__main__.ActiveMixedTests.test_missing_and_redirected_input_stop_before_s1) ... DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+ok
+test_nonvenv_shebang_with_unbound_user_site_refuses (__main__.PipenvContextTests.test_nonvenv_shebang_with_unbound_user_site_refuses) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 2.269s
+
+OK
+
+GREEN_EXIT=0

@@ -1,8 +1,8 @@
-name: RC119 external FIX004 R2 synthetic T0 only
+name: RC119 external FIX004 R3 synthetic T0 only
 on:
   push:
     branches:
-      - test/rc119-fix004-r2-offline-t0-20261206
+      - test/rc119-fix004-r3-offline-t0-20261207
 permissions:
   contents: read
 jobs:
@@ -14,7 +14,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          work="$RUNNER_TEMP/rc119-fix004-r2"
+          work="$RUNNER_TEMP/rc119-fix004-r3"
           git init -q "$work"
           git -C "$work" -c core.hooksPath=/dev/null fetch --no-tags --depth=1 "https://github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_SHA"
           git -C "$work" -c core.hooksPath=/dev/null checkout --detach FETCH_HEAD
@@ -29,11 +29,11 @@ jobs:
         run: |
           set -euo pipefail
           test "$(id -u)" != 0
-          env -i HOME="$HOME" PATH=/usr/bin:/bin LANG=C LC_ALL=C /usr/bin/python3 -I -S -B "$RUNNER_TEMP/rc119-fix004-r2/run_offline_t0.py" legacy
-      - name: New 61 full-module startup and binding regression tests
+          env -i HOME="$HOME" PATH=/usr/bin:/bin LANG=C LC_ALL=C /usr/bin/python3 -I -S -B "$RUNNER_TEMP/rc119-fix004-r3/run_offline_t0.py" legacy
+      - name: New 66 full-module startup and binding regression tests
         if: always()
         shell: bash
         run: |
           set -euo pipefail
           test "$(id -u)" != 0
-          env -i HOME="$HOME" PATH=/usr/bin:/bin LANG=C LC_ALL=C /usr/bin/python3 -I -S -B "$RUNNER_TEMP/rc119-fix004-r2/run_offline_t0.py" new
+          env -i HOME="$HOME" PATH=/usr/bin:/bin LANG=C LC_ALL=C /usr/bin/python3 -I -S -B "$RUNNER_TEMP/rc119-fix004-r3/run_offline_t0.py" new

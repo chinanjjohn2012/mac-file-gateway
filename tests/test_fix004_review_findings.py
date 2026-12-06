@@ -268,5 +268,53 @@ class IntegratedPins(unittest.TestCase):
             with self.assertRaises(ValueError): self.verify(m,prepared)
 
 
+    # Model CPython 3.14's user-site eligibility without changing actual
+    # OS credentials or executing any selected interpreter or .pth code.
+    def user_site_only(self, m):
+        root = m.user/'Library/Python/3.14/lib/python/site-packages'
+        move_module(m, 'pipenv', 'pipenv', root/'pipenv/__init__.py')
+        return self.prepare(m)
+
+    def test_actual_pipenv_user_site_equal_ids(self):
+        with fixture(integrated=True) as m:
+            prepared = self.user_site_only(m)
+            with patch('os.getgid', return_value=1001), patch('os.getegid', return_value=1001):
+                self.assertEqual(self.verify(m,prepared),m.paths)
+
+    def test_actual_pipenv_user_site_unequal_gid(self):
+        with fixture(integrated=True) as m:
+            prepared = self.user_site_only(m)
+            with patch('os.getgid', return_value=1001), patch('os.getegid', return_value=1002):
+                with self.assertRaisesRegex(ValueError,'matching nonroot UID/GID'):
+                    self.verify(m,prepared)
+
+    def test_actual_pipenv_user_site_gid_drift(self):
+        with fixture(integrated=True) as m:
+            prepared = self.user_site_only(m)
+            with patch('os.getgid', return_value=1001), patch('os.getegid', return_value=1001):
+                self.assertEqual(self.verify(m,prepared),m.paths)
+            with patch('os.getgid', return_value=1001), patch('os.getegid', return_value=1002):
+                with self.assertRaisesRegex(ValueError,'matching nonroot UID/GID'):
+                    self.verify(m,prepared)
+
+    def test_actual_pipenv_user_site_unequal_uid(self):
+        with fixture(integrated=True) as m:
+            prepared = self.user_site_only(m)
+            with patch('os.getuid', return_value=os.geteuid()+1):
+                with self.assertRaisesRegex(ValueError,'matching nonroot UID/GID'):
+                    self.verify(m,prepared)
+
+    def test_actual_pipenv_privileged_launch_bits(self):
+        # Inert file mode only; never execute the files or change any ID.
+        for role in ('base_python','pipenv'):
+            for bit in (0o4000,0o2000):
+                with self.subTest(role=role,bit=bit), fixture(integrated=True) as m:
+                    prepared = self.prepare(m)
+                    target = Path(m.pins[role]['resolved'])
+                    target.chmod(0o700 | bit)
+                    with self.assertRaisesRegex(ValueError,'privilege-changing startup executable'):
+                        self.verify(m,prepared)
+
+
 if __name__=='__main__':
     unittest.main(verbosity=2)

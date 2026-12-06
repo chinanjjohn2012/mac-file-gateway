@@ -271,6 +271,12 @@ def verify_homebrew_startup(inputs, paths, pins):
     for key in ('directories','contexts','sources','caches'):
         c.require(type(profile[key]) is dict, 'invalid startup profile field')
     c.require('SETUPTOOLS_USE_DISTUTILS' not in os.environ, 'unqualified startup environment selector')
+    # CPython site.check_enableusersite() also requires matching real and
+    # effective process credentials. Do not infer user-site reachability
+    # from the venv cfg alone. This exact Homebrew profile supports only
+    # ordinary nonroot, matching-ID launches; legacy profiles stay unchanged.
+    c.require(os.getuid() == os.geteuid() != 0 and os.getgid() == os.getegid(),
+              'Homebrew user-site eligibility requires matching nonroot UID/GID')
     cellar, base, pipenv = brew_layout()
     base_exe = base/'bin/python3.14'; wrapper = pipenv/'bin/pipenv'
     c.require(paths.get('base_python') == base_exe and pins['base_python']['resolved'] == str(base_exe)
@@ -279,6 +285,13 @@ def verify_homebrew_startup(inputs, paths, pins):
     c.require(all(pins[r]['sha256'] == pins['base_python']['sha256'] for r in
                   ('service_python','s3_python','pipenv_interpreter')), 'unexpected Python executable bytes')
     c.require(pins['pipenv_interpreter']['resolved'] == str(base_exe), 'unexpected Pipenv interpreter')
+    # Byte hashes do not bind permission bits. The exact launch chain must
+    # not change the credentials that were just checked. Recheck resolved
+    # file modes on every existing startup admission, with no execution.
+    for role in ('base_python','service_python','s3_python','pipenv_interpreter','pipenv'):
+        mode = Path(pins[role]['resolved']).lstat().st_mode
+        c.require(stat.S_ISREG(mode) and not mode & (stat.S_ISUID | stat.S_ISGID),
+                  'privilege-changing startup executable')
     # The exceptional profile must affirmatively bind the wrapper itself,
     # not merely a separately pinned interpreter beside a non-script file.
     c.require(hash_file(wrapper) == pins['pipenv']['sha256'], 'Pipenv wrapper bytes drift')

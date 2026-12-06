@@ -1,0 +1,355 @@
+﻿2026-12-06T17:48:30.4043002Z Current runner version: '2.338.2'
+2026-12-06T17:48:30.4061954Z ##[group]Runner Image Provisioner
+2026-12-06T17:48:30.4062524Z Hosted Compute Agent
+2026-12-06T17:48:30.4062861Z Version: 20261111.635
+2026-12-06T17:48:30.4063298Z Commit: b8a594ea514ff44cadb5342986c68b1eac6e22ed
+2026-12-06T17:48:30.4063725Z Build Date: 2026-11-11T01:49:01Z
+2026-12-06T17:48:30.4064147Z Worker ID: {2a9e0fde-6e73-4fdb-85b6-3b334e2759fd}
+2026-12-06T17:48:30.4064600Z Region: westus3
+2026-12-06T17:48:30.4064933Z Cloud: Azure
+2026-12-06T17:48:30.4065323Z ##[endgroup]
+2026-12-06T17:48:30.4066095Z ##[group]Operating System
+2026-12-06T17:48:30.4066477Z Ubuntu
+2026-12-06T17:48:30.4066842Z 24.04.5
+2026-12-06T17:48:30.4067154Z LTS
+2026-12-06T17:48:30.4067498Z ##[endgroup]
+2026-12-06T17:48:30.4067843Z ##[group]Runner Image
+2026-12-06T17:48:30.4068190Z Image: ubuntu-24.04
+2026-12-06T17:48:30.4068604Z Version: 20261129.29.1
+2026-12-06T17:48:30.4069389Z Included Software: https://github.com/actions/runner-images/blob/ubuntu24/20261129.29/images/ubuntu/Ubuntu2404-Readme.md
+2026-12-06T17:48:30.4070454Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu24%2F20261129.29
+2026-12-06T17:48:30.4070988Z ##[endgroup]
+2026-12-06T17:48:30.4071719Z ##[group]GITHUB_TOKEN Permissions
+2026-12-06T17:48:30.4073038Z Contents: read
+2026-12-06T17:48:30.4073448Z Metadata: read
+2026-12-06T17:48:30.4073812Z ##[endgroup]
+2026-12-06T17:48:30.4075215Z Secret source: Actions
+2026-12-06T17:48:30.4075741Z Cache mode: write
+2026-12-06T17:48:30.4076453Z Prepare workflow directory
+2026-12-06T17:48:30.4276000Z Prepare all required actions
+2026-12-06T17:48:30.4347657Z Complete job name: isolated-t0
+2026-12-06T17:48:30.5004629Z ##[group]Run set -euo pipefail
+2026-12-06T17:48:30.5005194Z [36;1mset -euo pipefail[0m
+2026-12-06T17:48:30.5005626Z [36;1mwork="$RUNNER_TEMP/rc119-fix004-r3"[0m
+2026-12-06T17:48:30.5006157Z [36;1mgit init -q "$work"[0m
+2026-12-06T17:48:30.5006886Z [36;1mgit -C "$work" -c core.hooksPath=/dev/null fetch --no-tags --depth=1 "https://github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_SHA"[0m
+2026-12-06T17:48:30.5007699Z [36;1mgit -C "$work" -c core.hooksPath=/dev/null checkout --detach FETCH_HEAD[0m
+2026-12-06T17:48:30.5008284Z [36;1mtest "$(git -C "$work" rev-parse HEAD)" = "$GITHUB_SHA"[0m
+2026-12-06T17:48:30.5008741Z [36;1mtest ! -e "$work/gateway"[0m
+2026-12-06T17:48:30.5009175Z [36;1mtest ! -e "$work/run.sh"[0m
+2026-12-06T17:48:30.5009693Z [36;1mtest "$(find "$work/.github/workflows" -type f | wc -l | tr -d ' ')" = 1[0m
+2026-12-06T17:48:30.5010342Z [36;1mecho "EXTERNAL_T0_COMMIT=$GITHUB_SHA"[0m
+2026-12-06T17:48:30.5010937Z [36;1mecho "EXTERNAL_T0_TREE=$(git -C "$work" rev-parse 'HEAD^{tree}')"[0m
+2026-12-06T17:48:30.5683061Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-12-06T17:48:30.5684172Z ##[endgroup]
+2026-12-06T17:48:31.1900973Z From https://github.com/chinanjjohn2012/mac-file-gateway
+2026-12-06T17:48:31.1901691Z  * branch            fbf3f46c7359a00ffb08686838da3cc6f9dc327e -> FETCH_HEAD
+2026-12-06T17:48:31.1986629Z HEAD is now at fbf3f46 test(rc119): reproduce R3 residual CPython user-site credential eligibility against R2 runtime (RED)
+2026-12-06T17:48:31.2042390Z EXTERNAL_T0_COMMIT=fbf3f46c7359a00ffb08686838da3cc6f9dc327e
+2026-12-06T17:48:31.2059391Z EXTERNAL_T0_TREE=417b8eb98da56a076de3d8ef9d156bc8a468db50
+2026-12-06T17:48:31.2147351Z ##[group]Run set -euo pipefail
+2026-12-06T17:48:31.2147718Z [36;1mset -euo pipefail[0m
+2026-12-06T17:48:31.2148015Z [36;1mtest "$(id -u)" != 0[0m
+2026-12-06T17:48:31.2148613Z [36;1menv -i HOME="$HOME" PATH=/usr/bin:/bin LANG=C LC_ALL=C /usr/bin/python3 -I -S -B "$RUNNER_TEMP/rc119-fix004-r3/run_offline_t0.py" legacy[0m
+2026-12-06T17:48:31.2183591Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-12-06T17:48:31.2183981Z ##[endgroup]
+2026-12-06T17:48:31.2605346Z INDEX_SHA256=3f5d02b81e27ef5ea6fa81e773eaed92eef93e8df9541cfe0b3a271dec09bcf1
+2026-12-06T17:48:31.2606306Z INDEX_CONTENT_PASS=67
+2026-12-06T17:48:31.2607151Z PACKAGE_MANIFEST_SHA256=7f556322529c9fa7d3a0b7ef6129c266e151e0c824751091b2e5b088e4b625a8
+2026-12-06T17:48:31.2608478Z RUNTIME_SOURCE_PASS=7/7
+2026-12-06T17:48:31.2609017Z T0_SCOPE=FULL_MODULE_PACKAGE_OFFLINE_SYNTHETIC
+2026-12-06T17:48:31.2609601Z PYTHON=3.12.3 UID=1001
+2026-12-06T17:48:31.2610074Z NATIVE=NOT_RUN
+2026-12-06T17:48:31.2610769Z PROCESS_NETWORK_AUDIT_TRAP=ACTIVE
+2026-12-06T17:48:31.3316897Z EXPECTED_TEST_COUNT=78 DISCOVERED=78
+2026-12-06T17:48:31.3996817Z test_close_failure_preserves_unresolved_run (test_repeatable_actual_clients.ActualClients.test_close_failure_preserves_unresolved_run) ... ok
+2026-12-06T17:48:31.4524074Z DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+2026-12-06T17:48:31.6067702Z DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+2026-12-06T17:48:31.6214702Z test_copied_six_receipt_is_denied (test_repeatable_actual_clients.ActualClients.test_copied_six_receipt_is_denied) ... ok
+2026-12-06T17:48:31.6871786Z DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+2026-12-06T17:48:31.8482514Z DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+2026-12-06T17:48:31.9512686Z test_exact_full_client_flow_and_second_run (test_repeatable_actual_clients.ActualClients.test_exact_full_client_flow_and_second_run) ... ok
+2026-12-06T17:48:32.0087849Z DEV_OBSERVATION=FAILED SUCCESS_COUNT=2
+2026-12-06T17:48:32.0623283Z DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+2026-12-06T17:48:32.1671418Z test_known_nonzero_stops_and_distinct_run_works (test_repeatable_actual_clients.ActualClients.test_known_nonzero_stops_and_distinct_run_works) ... ok
+2026-12-06T17:48:32.2285771Z DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+2026-12-06T17:48:32.3340940Z test_missing_mixed_overlap_never_completes (test_repeatable_actual_clients.ActualClients.test_missing_mixed_overlap_never_completes) ... ok
+2026-12-06T17:48:32.3860064Z DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+2026-12-06T17:48:32.4962191Z test_mixed_wrong_pytest_count_stops (test_repeatable_actual_clients.ActualClients.test_mixed_wrong_pytest_count_stops) ... ok
+2026-12-06T17:48:32.6600308Z DEV_OBSERVATION=UNKNOWN SUCCESS_COUNT=1
+2026-12-06T17:48:32.6669791Z test_operator_stop_no_next_admission (test_repeatable_actual_clients.ActualClients.test_operator_stop_no_next_admission) ... ok
+2026-12-06T17:48:32.7076988Z DEV_OBSERVATION=FAILED SUCCESS_COUNT=1
+2026-12-06T17:48:32.7152026Z test_s1_false_success_stops (test_repeatable_actual_clients.ActualClients.test_s1_false_success_stops) ... ok
+2026-12-06T17:48:32.7601554Z DEV_OBSERVATION=FAILED SUCCESS_COUNT=8
+2026-12-06T17:48:32.7695859Z test_s3_wrong_witness_stops (test_repeatable_actual_clients.ActualClients.test_s3_wrong_witness_stops) ... ok
+2026-12-06T17:48:32.8198152Z DEV_OBSERVATION=UNKNOWN SUCCESS_COUNT=0
+2026-12-06T17:48:32.8268331Z test_status_mismatch_before_first_exec (test_repeatable_actual_clients.ActualClients.test_status_mismatch_before_first_exec) ... ok
+2026-12-06T17:48:32.8829788Z test_bad_predecessor_never_enters_mixed (test_repeatable_dev_workflow.WorkflowTests.test_bad_predecessor_never_enters_mixed) ... ok
+2026-12-06T17:48:32.9295039Z test_exit_zero_without_expected_witness_is_unknown (test_repeatable_dev_workflow.WorkflowTests.test_exit_zero_without_expected_witness_is_unknown) ... ok
+2026-12-06T17:48:32.9423435Z test_expiry_before_start_no_consume (test_repeatable_dev_workflow.WorkflowTests.test_expiry_before_start_no_consume) ... ok
+2026-12-06T17:48:32.9703971Z test_fixture_drift_does_not_consume (test_repeatable_dev_workflow.WorkflowTests.test_fixture_drift_does_not_consume) ... ok
+2026-12-06T17:48:32.9832785Z test_lock_excludes_second_workflow (test_repeatable_dev_workflow.WorkflowTests.test_lock_excludes_second_workflow) ... ok
+2026-12-06T17:48:33.1229550Z test_mixed_unknown_never_completes (test_repeatable_dev_workflow.WorkflowTests.test_mixed_unknown_never_completes) ... ok
+2026-12-06T17:48:33.3035673Z test_ordinary_failure_then_distinct_run (test_repeatable_dev_workflow.WorkflowTests.test_ordinary_failure_then_distinct_run) ... ok
+2026-12-06T17:48:33.3608946Z test_phase_revalidation_failure_stops (test_repeatable_dev_workflow.WorkflowTests.test_phase_revalidation_failure_stops) ... ok
+2026-12-06T17:48:33.4427115Z test_preflight_drift_does_not_consume (test_repeatable_dev_workflow.WorkflowTests.test_preflight_drift_does_not_consume) ... ok
+2026-12-06T17:48:33.6090459Z test_repeat_success_with_fresh_layout_and_preserved_output (test_repeatable_dev_workflow.WorkflowTests.test_repeat_success_with_fresh_layout_and_preserved_output) ... ok
+2026-12-06T17:48:33.6666563Z test_setup_failure_stops (test_repeatable_dev_workflow.WorkflowTests.test_setup_failure_stops) ... ok
+2026-12-06T17:48:33.7142564Z test_unknown_after_incomplete_output (test_repeatable_dev_workflow.WorkflowTests.test_unknown_after_incomplete_output) ... ok
+2026-12-06T17:48:33.7228508Z test_wrong_bound_input_no_consume (test_repeatable_dev_workflow.WorkflowTests.test_wrong_bound_input_no_consume) ... ok
+2026-12-06T17:48:33.7659222Z test_wrong_result_vector_is_unknown (test_repeatable_dev_workflow.WorkflowTests.test_wrong_result_vector_is_unknown) ... ok
+2026-12-06T17:48:33.7671819Z test_bootstrap_bundle_bytes_and_canonical (test_repeatable_local.LocalTests.test_bootstrap_bundle_bytes_and_canonical) ... ok
+2026-12-06T17:48:33.7681546Z test_bundle_missing_actual_approval_refuses (test_repeatable_local.LocalTests.test_bundle_missing_actual_approval_refuses) ... ok
+2026-12-06T17:48:33.7687812Z test_environment_selectors (test_repeatable_local.LocalTests.test_environment_selectors) ... ok
+2026-12-06T17:48:33.7748793Z test_exact_tool_venv_pins_and_no_relocation (test_repeatable_local.LocalTests.test_exact_tool_venv_pins_and_no_relocation) ... ok
+2026-12-06T17:48:33.7761096Z test_g05_exact_raw_receipt (test_repeatable_local.LocalTests.test_g05_exact_raw_receipt) ... ok
+2026-12-06T17:48:33.7761890Z test_legacy_readonly_absence_not_qualification (test_repeatable_local.LocalTests.test_legacy_readonly_absence_not_qualification) ... ok
+2026-12-06T17:48:33.7768837Z test_legacy_redirect_parent_denied (test_repeatable_local.LocalTests.test_legacy_redirect_parent_denied) ... ok
+2026-12-06T17:48:33.7936431Z test_local_git_init_scoped (test_repeatable_local.LocalTests.test_local_git_init_scoped) ... ok
+2026-12-06T17:48:33.7984284Z test_new_git_config_refuses (test_repeatable_local.LocalTests.test_new_git_config_refuses) ... ok
+2026-12-06T17:48:33.8026936Z test_new_startup_hook_refuses (test_repeatable_local.LocalTests.test_new_startup_hook_refuses) ... ok
+2026-12-06T17:48:33.8050809Z test_original_first_install_scope_and_receipt (test_repeatable_local.LocalTests.test_original_first_install_scope_and_receipt) ... ok
+2026-12-06T17:48:33.8089203Z test_package_exact_closure (test_repeatable_local.LocalTests.test_package_exact_closure) ... ok
+2026-12-06T17:48:33.8153263Z test_pipenv_script_interpreter_bound (test_repeatable_local.LocalTests.test_pipenv_script_interpreter_bound) ... ok
+2026-12-06T17:48:33.8925460Z test_source_exact_set_and_drift (test_repeatable_local.LocalTests.test_source_exact_set_and_drift) ... ok
+2026-12-06T17:48:33.9200551Z test_source_manifest_link_denied (test_repeatable_local.LocalTests.test_source_manifest_link_denied) ... ok
+2026-12-06T17:48:33.9245208Z test_venv_system_site_refuses_even_with_updated_pin (test_repeatable_local.LocalTests.test_venv_system_site_refuses_even_with_updated_pin) ... ok
+2026-12-06T17:48:34.0525931Z DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+2026-12-06T17:48:34.3292012Z DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+2026-12-06T17:48:34.6348658Z DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+2026-12-06T17:48:34.8467110Z test_entire_old_middle_last_run_loss (test_repeatable_phase_history.HistoryTests.test_entire_old_middle_last_run_loss) ... ok
+2026-12-06T17:48:34.9833656Z DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+2026-12-06T17:48:35.1460979Z test_historical_receipt_loss_blocks (test_repeatable_phase_history.HistoryTests.test_historical_receipt_loss_blocks) ... ok
+2026-12-06T17:48:35.2647224Z DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+2026-12-06T17:48:35.4821926Z test_missing_mandatory_proof_denies_before_new_run (test_repeatable_phase_history.HistoryTests.test_missing_mandatory_proof_denies_before_new_run) ... ok
+2026-12-06T17:48:35.6044497Z DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+2026-12-06T17:48:35.7364182Z test_mixed_ambiguous_exit_never_repeat (test_repeatable_phase_history.HistoryTests.test_mixed_ambiguous_exit_never_repeat) ... ok
+2026-12-06T17:48:35.8717643Z DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+2026-12-06T17:48:36.0011713Z test_mixed_close_failure_not_known (test_repeatable_phase_history.HistoryTests.test_mixed_close_failure_not_known) ... ok
+2026-12-06T17:48:36.1355113Z DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+2026-12-06T17:48:36.3363670Z DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+2026-12-06T17:48:36.5175182Z test_mixed_early_ordinary_failure_and_distinct_run (test_repeatable_phase_history.HistoryTests.test_mixed_early_ordinary_failure_and_distinct_run) ... ok
+2026-12-06T17:48:36.6517101Z DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+2026-12-06T17:48:36.8168465Z test_mixed_known_generated_outputs_after_child_are_allowed (test_repeatable_phase_history.HistoryTests.test_mixed_known_generated_outputs_after_child_are_allowed) ... ok
+2026-12-06T17:48:36.9358062Z DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+2026-12-06T17:48:37.1995430Z DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+2026-12-06T17:48:37.3713322Z test_mixed_ordinary_failure_and_distinct_run (test_repeatable_phase_history.HistoryTests.test_mixed_ordinary_failure_and_distinct_run) ... ok
+2026-12-06T17:48:37.5051560Z DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+2026-12-06T17:48:37.5611257Z test_mixed_unexpected_pre_native_output_stops (test_repeatable_phase_history.HistoryTests.test_mixed_unexpected_pre_native_output_stops) ... ok
+2026-12-06T17:48:37.8514296Z DEV_OBSERVATION=FAILED SUCCESS_COUNT=2
+2026-12-06T17:48:38.6186485Z DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+2026-12-06T17:48:38.7907911Z test_ordinary_failure_history_repeat (test_repeatable_phase_history.HistoryTests.test_ordinary_failure_history_repeat) ... ok
+2026-12-06T17:48:38.9242313Z DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+2026-12-06T17:48:39.0937446Z test_post_effects_tampering_blocks (test_repeatable_phase_history.HistoryTests.test_post_effects_tampering_blocks) ... ok
+2026-12-06T17:48:39.2231564Z DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+2026-12-06T17:48:39.4863950Z DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+2026-12-06T17:48:39.6681544Z test_preserved_prior_generated_loss (test_repeatable_phase_history.HistoryTests.test_preserved_prior_generated_loss) ... ok
+2026-12-06T17:48:39.6861382Z test_reconcile_current_effect_drift_denied (test_repeatable_phase_history.HistoryTests.test_reconcile_current_effect_drift_denied) ... ok
+2026-12-06T17:48:39.7081988Z test_reconcile_effectful_without_seal_denied (test_repeatable_phase_history.HistoryTests.test_reconcile_effectful_without_seal_denied) ... ok
+2026-12-06T17:48:39.8247299Z DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+2026-12-06T17:48:40.1175349Z DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+2026-12-06T17:48:40.2869128Z test_reconcile_original_sealed_outcome (test_repeatable_phase_history.HistoryTests.test_reconcile_original_sealed_outcome) ... ok
+2026-12-06T17:48:40.4321866Z DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+2026-12-06T17:48:40.5951647Z test_reconcile_proven_pre_effect_missing_terminal (test_repeatable_phase_history.HistoryTests.test_reconcile_proven_pre_effect_missing_terminal) ... ok
+2026-12-06T17:48:40.7433329Z DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+2026-12-06T17:48:40.8907473Z test_reconcile_proven_pre_effect_unknown_terminal (test_repeatable_phase_history.HistoryTests.test_reconcile_proven_pre_effect_unknown_terminal) ... ok
+2026-12-06T17:48:41.0295443Z DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+2026-12-06T17:48:41.3168658Z DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+2026-12-06T17:48:41.4866372Z test_two_actual_client_flows_with_real_history (test_repeatable_phase_history.HistoryTests.test_two_actual_client_flows_with_real_history) ... ok
+2026-12-06T17:48:41.5411620Z DEV_OBSERVATION=FAILED SUCCESS_COUNT=1
+2026-12-06T17:48:41.5521030Z test_unknown_history_blocks (test_repeatable_phase_history.HistoryTests.test_unknown_history_blocks) ... ok
+2026-12-06T17:48:41.5649569Z test_phase_nonzero_preserves_unresolved (test_repeatable_phase_history.PhaseTests.test_phase_nonzero_preserves_unresolved) ... ok
+2026-12-06T17:48:41.5771347Z test_phase_process_without_worker_evidence_refuses (test_repeatable_phase_history.PhaseTests.test_phase_process_without_worker_evidence_refuses) ... ok
+2026-12-06T17:48:41.6070773Z test_phase_specific_fresh_inputs (test_repeatable_phase_history.PhaseTests.test_phase_specific_fresh_inputs) ... ok
+2026-12-06T17:48:41.6224562Z test_same_lock_and_budget_exact_dispatch (test_repeatable_phase_history.PhaseTests.test_same_lock_and_budget_exact_dispatch) ... ok
+2026-12-06T17:48:41.6551165Z test_worker_wrong_parent_no_execution (test_repeatable_phase_history.PhaseTests.test_worker_wrong_parent_no_execution) ... ok
+2026-12-06T17:48:41.7719195Z DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+2026-12-06T17:48:41.9020111Z test_after_confirmation_fixed_input_drift_stops_before_after_group (test_rev15_active_gate.ActiveMixedTests.test_after_confirmation_fixed_input_drift_stops_before_after_group) ... ok
+2026-12-06T17:48:42.0293248Z DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+2026-12-06T17:48:42.2109835Z DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+2026-12-06T17:48:42.3974752Z DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+2026-12-06T17:48:42.5856504Z DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+2026-12-06T17:48:42.7697262Z DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+2026-12-06T17:48:42.9704260Z DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+2026-12-06T17:48:43.1568030Z DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+2026-12-06T17:48:43.2130351Z test_changed_and_added_mixed_inputs_stop_before_s1 (test_rev15_active_gate.ActiveMixedTests.test_changed_and_added_mixed_inputs_stop_before_s1) ... ok
+2026-12-06T17:48:43.3489082Z DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+2026-12-06T17:48:43.5373477Z DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+2026-12-06T17:48:43.7378305Z DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+2026-12-06T17:48:43.7925950Z test_missing_and_redirected_input_stop_before_s1 (test_rev15_active_gate.ActiveMixedTests.test_missing_and_redirected_input_stop_before_s1) ... ok
+2026-12-06T17:48:43.8114870Z test_nonvenv_shebang_with_unbound_user_site_refuses (test_rev15_active_gate.PipenvContextTests.test_nonvenv_shebang_with_unbound_user_site_refuses) ... ok
+2026-12-06T17:48:43.8432347Z test_both_phases_physical_replacements (test_rev15_fix_inputs.FirstInstallTests.test_both_phases_physical_replacements) ... ok
+2026-12-06T17:48:43.8515021Z test_go_ancestor_workspace_drift (test_rev15_fix_inputs.SelectedInputTests.test_go_ancestor_workspace_drift) ... ok
+2026-12-06T17:48:43.8581048Z test_known_pinned_startup (test_rev15_fix_inputs.SelectedInputTests.test_known_pinned_startup) ... ok
+2026-12-06T17:48:43.8637782Z test_product_git_distinct_bound (test_rev15_fix_inputs.SelectedInputTests.test_product_git_distinct_bound) ... ok
+2026-12-06T17:48:43.8708541Z test_product_git_distinct_unbound_or_missing (test_rev15_fix_inputs.SelectedInputTests.test_product_git_distinct_unbound_or_missing) ... ok
+2026-12-06T17:48:43.8737887Z test_restricted_ambient_selectors (test_rev15_fix_inputs.SelectedInputTests.test_restricted_ambient_selectors) ... ok
+2026-12-06T17:48:43.8793955Z test_service_s3_bin_cfg_drift (test_rev15_fix_inputs.SelectedInputTests.test_service_s3_bin_cfg_drift) ... ok
+2026-12-06T17:48:43.8946832Z test_service_s3_customization_package_and_bytecode (test_rev15_fix_inputs.SelectedInputTests.test_service_s3_customization_package_and_bytecode) ... ok
+2026-12-06T17:48:44.0354863Z DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+2026-12-06T17:48:44.3159276Z DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+2026-12-06T17:48:44.4714633Z test_mixed_known_nonzero (test_rev15_history_counterexamples.HistoricalCounterexamples.test_mixed_known_nonzero) ... ok
+2026-12-06T17:48:44.6033638Z DEV_OBSERVATION=COMPLETED SUCCESS_COUNT=18
+2026-12-06T17:48:44.7651019Z test_whole_run_loss (test_rev15_history_counterexamples.HistoricalCounterexamples.test_whole_run_loss) ... ok
+2026-12-06T17:48:44.7651908Z 
+2026-12-06T17:48:44.7660849Z FOREIGN_AUDIT_EVENTS=0
+2026-12-06T17:48:44.7661475Z T0_SUITE=legacy RESULT=PASS TESTS=78 SKIPPED=0
+2026-12-06T17:48:44.7661722Z NATIVE=NOT_RUN
+2026-12-06T17:48:44.7690900Z ----------------------------------------------------------------------
+2026-12-06T17:48:44.7691636Z Ran 78 tests in 13.433s
+2026-12-06T17:48:44.7691882Z 
+2026-12-06T17:48:44.7691985Z OK
+2026-12-06T17:48:44.7830507Z ##[group]Run set -euo pipefail
+2026-12-06T17:48:44.7830724Z [36;1mset -euo pipefail[0m
+2026-12-06T17:48:44.7830858Z [36;1mtest "$(id -u)" != 0[0m
+2026-12-06T17:48:44.7831154Z [36;1menv -i HOME="$HOME" PATH=/usr/bin:/bin LANG=C LC_ALL=C /usr/bin/python3 -I -S -B "$RUNNER_TEMP/rc119-fix004-r3/run_offline_t0.py" new[0m
+2026-12-06T17:48:44.7866326Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-12-06T17:48:44.7866515Z ##[endgroup]
+2026-12-06T17:48:44.8222221Z INDEX_SHA256=3f5d02b81e27ef5ea6fa81e773eaed92eef93e8df9541cfe0b3a271dec09bcf1
+2026-12-06T17:48:44.8222856Z INDEX_CONTENT_PASS=67
+2026-12-06T17:48:44.8223220Z PACKAGE_MANIFEST_SHA256=7f556322529c9fa7d3a0b7ef6129c266e151e0c824751091b2e5b088e4b625a8
+2026-12-06T17:48:44.8223629Z RUNTIME_SOURCE_PASS=7/7
+2026-12-06T17:48:44.8223850Z T0_SCOPE=FULL_MODULE_PACKAGE_OFFLINE_SYNTHETIC
+2026-12-06T17:48:44.8224087Z PYTHON=3.12.3 UID=1001
+2026-12-06T17:48:44.8224259Z NATIVE=NOT_RUN
+2026-12-06T17:48:44.8224513Z PROCESS_NETWORK_AUDIT_TRAP=ACTIVE
+2026-12-06T17:48:44.8476105Z T0_SCOPE=FULL_MODULE
+2026-12-06T17:48:44.8476383Z NATIVE=NOT_RUN
+2026-12-06T17:48:44.8625270Z T0_SCOPE=FULL_MODULE
+2026-12-06T17:48:44.8649463Z EXPECTED_TEST_COUNT=66 DISCOVERED=66
+2026-12-06T17:48:44.9168046Z test_admission_revalidation (test_fix004_startup.TestHomebrew.test_admission_revalidation) ... ok
+2026-12-06T17:48:44.9386813Z test_alias_raw_target_changed (test_fix004_startup.TestHomebrew.test_alias_raw_target_changed) ... ok
+2026-12-06T17:48:44.9604075Z test_alias_replaced_same_target (test_fix004_startup.TestHomebrew.test_alias_replaced_same_target) ... ok
+2026-12-06T17:48:44.9843236Z test_alternate_cfg (test_fix004_startup.TestHomebrew.test_alternate_cfg) ... ok
+2026-12-06T17:48:45.0134172Z test_base_site_source_drift (test_fix004_startup.TestHomebrew.test_base_site_source_drift) ... ok
+2026-12-06T17:48:45.0354607Z test_dangling_link (test_fix004_startup.TestHomebrew.test_dangling_link) ... ok
+2026-12-06T17:48:45.0694895Z test_distutils_drift (test_fix004_startup.TestHomebrew.test_distutils_drift) ... ok
+2026-12-06T17:48:45.0934121Z test_duplicate_whitespace_cfg (test_fix004_startup.TestHomebrew.test_duplicate_whitespace_cfg) ... ok
+2026-12-06T17:48:45.1099442Z test_environment_selector (test_fix004_startup.TestHomebrew.test_environment_selector) ... ok
+2026-12-06T17:48:45.1493536Z test_exact_current_layout_all_three (test_fix004_startup.TestHomebrew.test_exact_current_layout_all_three) ... ok
+2026-12-06T17:48:45.1900419Z test_known_cache (test_fix004_startup.TestHomebrew.test_known_cache) ... ok
+2026-12-06T17:48:45.2077164Z test_loop (test_fix004_startup.TestHomebrew.test_loop) ... ok
+2026-12-06T17:48:45.2296648Z test_missing_alias_trace (test_fix004_startup.TestHomebrew.test_missing_alias_trace) ... ok
+2026-12-06T17:48:45.2637499Z test_missing_effect_source (test_fix004_startup.TestHomebrew.test_missing_effect_source) ... ok
+2026-12-06T17:48:45.2978421Z test_missing_source (test_fix004_startup.TestHomebrew.test_missing_source) ... ok
+2026-12-06T17:48:45.3160426Z test_new_archive (test_fix004_startup.TestHomebrew.test_new_archive) ... ok
+2026-12-06T17:48:45.3420724Z test_new_certifi_selector (test_fix004_startup.TestHomebrew.test_new_certifi_selector) ... ok
+2026-12-06T17:48:45.3599939Z test_old_design_profile (test_fix004_startup.TestHomebrew.test_old_design_profile) ... ok
+2026-12-06T17:48:45.3818495Z test_optional_split_root_appears (test_fix004_startup.TestHomebrew.test_optional_split_root_appears) ... ok
+2026-12-06T17:48:45.3995538Z test_replaced_same_byte_directory (test_fix004_startup.TestHomebrew.test_replaced_same_byte_directory) ... ok
+2026-12-06T17:48:45.4457819Z test_service_and_s3_true (test_fix004_startup.TestHomebrew.test_service_and_s3_true) ... ok
+2026-12-06T17:48:45.4721049Z test_sitecustomize_drift (test_fix004_startup.TestHomebrew.test_sitecustomize_drift) ... ok
+2026-12-06T17:48:45.4934123Z test_unapproved_intermediate_link (test_fix004_startup.TestHomebrew.test_unapproved_intermediate_link) ... ok
+2026-12-06T17:48:45.5151126Z test_unapproved_user_link (test_fix004_startup.TestHomebrew.test_unapproved_user_link) ... ok
+2026-12-06T17:48:45.5568851Z test_unbound_user_context (test_fix004_startup.TestHomebrew.test_unbound_user_context) ... ok
+2026-12-06T17:48:45.5927022Z test_unknown_cache (test_fix004_startup.TestHomebrew.test_unknown_cache) ... ok
+2026-12-06T17:48:45.6331906Z test_unknown_pth_even_if_pinned (test_fix004_startup.TestHomebrew.test_unknown_pth_even_if_pinned) ... ok
+2026-12-06T17:48:45.6730740Z test_unrelated_root (test_fix004_startup.TestHomebrew.test_unrelated_root) ... ok
+2026-12-06T17:48:45.6906469Z test_unsafe_directory (test_fix004_startup.TestHomebrew.test_unsafe_directory) ... ok
+2026-12-06T17:48:45.7291163Z test_user_competing_source (test_fix004_startup.TestHomebrew.test_user_competing_source) ... ok
+2026-12-06T17:48:45.7556051Z test_user_customization (test_fix004_startup.TestHomebrew.test_user_customization) ... ok
+2026-12-06T17:48:45.7776097Z test_wrong_lib_target (test_fix004_startup.TestHomebrew.test_wrong_lib_target) ... ok
+2026-12-06T17:48:45.7942786Z test_wrong_profile (test_fix004_startup.TestHomebrew.test_wrong_profile) ... ok
+2026-12-06T17:48:45.7948728Z test_current_design_and_same_coordinator (test_fix004_binding.TestBinding.test_current_design_and_same_coordinator) ... ok
+2026-12-06T17:48:45.7953116Z test_old_session_refused (test_fix004_binding.TestBinding.test_old_session_refused) ... ok
+2026-12-06T17:48:45.7957592Z test_profile_drift_after_confirmation (test_fix004_binding.TestBinding.test_profile_drift_after_confirmation) ... ok
+2026-12-06T17:48:45.7961690Z test_profile_rehash_does_not_reuse_old_qualification (test_fix004_binding.TestBinding.test_profile_rehash_does_not_reuse_old_qualification) ... ok
+2026-12-06T17:48:45.7965199Z test_qualification_drift (test_fix004_binding.TestBinding.test_qualification_drift) ... ok
+2026-12-06T17:48:45.7968639Z test_replaced_adapter_inputs (test_fix004_binding.TestBinding.test_replaced_adapter_inputs) ... ok
+2026-12-06T17:48:45.8409214Z test_actual_pipenv_privileged_launch_bits (test_fix004_review_findings.IntegratedPins.test_actual_pipenv_privileged_launch_bits) ... 
+2026-12-06T17:48:45.8410265Z   test_actual_pipenv_privileged_launch_bits (test_fix004_review_findings.IntegratedPins.test_actual_pipenv_privileged_launch_bits) (role='base_python', bit=2048) ... FAIL
+2026-12-06T17:48:45.8845340Z   test_actual_pipenv_privileged_launch_bits (test_fix004_review_findings.IntegratedPins.test_actual_pipenv_privileged_launch_bits) (role='base_python', bit=1024) ... FAIL
+2026-12-06T17:48:45.9292001Z   test_actual_pipenv_privileged_launch_bits (test_fix004_review_findings.IntegratedPins.test_actual_pipenv_privileged_launch_bits) (role='pipenv', bit=2048) ... FAIL
+2026-12-06T17:48:45.9725557Z   test_actual_pipenv_privileged_launch_bits (test_fix004_review_findings.IntegratedPins.test_actual_pipenv_privileged_launch_bits) (role='pipenv', bit=1024) ... FAIL
+2026-12-06T17:48:46.0178526Z test_actual_pipenv_user_site_equal_ids (test_fix004_review_findings.IntegratedPins.test_actual_pipenv_user_site_equal_ids) ... ok
+2026-12-06T17:48:46.0872531Z test_actual_pipenv_user_site_gid_drift (test_fix004_review_findings.IntegratedPins.test_actual_pipenv_user_site_gid_drift) ... FAIL
+2026-12-06T17:48:46.1325277Z test_actual_pipenv_user_site_unequal_gid (test_fix004_review_findings.IntegratedPins.test_actual_pipenv_user_site_unequal_gid) ... FAIL
+2026-12-06T17:48:46.1768307Z test_actual_pipenv_user_site_unequal_uid (test_fix004_review_findings.IntegratedPins.test_actual_pipenv_user_site_unequal_uid) ... FAIL
+2026-12-06T17:48:46.2324379Z test_actual_verify_pins_late_selector_drift (test_fix004_review_findings.IntegratedPins.test_actual_verify_pins_late_selector_drift) ... ok
+2026-12-06T17:48:46.2791384Z test_actual_verify_pins_legal_profile (test_fix004_review_findings.IntegratedPins.test_actual_verify_pins_legal_profile) ... ok
+2026-12-06T17:48:46.2996672Z test_actual_verify_pins_no_shebang (test_fix004_review_findings.IntegratedPins.test_actual_verify_pins_no_shebang) ... ok
+2026-12-06T17:48:46.3199548Z test_actual_verify_pins_wrong_shebang (test_fix004_review_findings.IntegratedPins.test_actual_verify_pins_wrong_shebang) ... ok
+2026-12-06T17:48:46.3547396Z test_bom_pipenv_unknown_executable (test_fix004_review_findings.ReviewRegressions.test_bom_pipenv_unknown_executable) ... ok
+2026-12-06T17:48:46.3894370Z test_bom_user_site_unknown_executable (test_fix004_review_findings.ReviewRegressions.test_bom_user_site_unknown_executable) ... ok
+2026-12-06T17:48:46.4308829Z test_distutils_reachable_by_earlier_plain_append (test_fix004_review_findings.ReviewRegressions.test_distutils_reachable_by_earlier_plain_append) ... ok
+2026-12-06T17:48:46.4668341Z test_distutils_unreachable_until_later_plain_append (test_fix004_review_findings.ReviewRegressions.test_distutils_unreachable_until_later_plain_append) ... ok
+2026-12-06T17:48:46.5008283Z test_early_distutils_only_in_later_certifi (test_fix004_review_findings.ReviewRegressions.test_early_distutils_only_in_later_certifi) ... ok
+2026-12-06T17:48:46.5507932Z test_exact_legal_homebrew (test_fix004_review_findings.ReviewRegressions.test_exact_legal_homebrew) ... ok
+2026-12-06T17:48:46.5778757Z test_global_rewrite_different_physical_root (test_fix004_review_findings.ReviewRegressions.test_global_rewrite_different_physical_root) ... ok
+2026-12-06T17:48:46.6121967Z test_invalid_pth_encoding (test_fix004_review_findings.ReviewRegressions.test_invalid_pth_encoding) ... ok
+2026-12-06T17:48:46.6541017Z test_isolated_plain_path_inside_venv (test_fix004_review_findings.ReviewRegressions.test_isolated_plain_path_inside_venv) ... ok
+2026-12-06T17:48:46.6862522Z test_isolated_s3_plain_user_site (test_fix004_review_findings.ReviewRegressions.test_isolated_s3_plain_user_site) ... ok
+2026-12-06T17:48:46.7146064Z test_isolated_service_plain_user_site (test_fix004_review_findings.ReviewRegressions.test_isolated_service_plain_user_site) ... ok
+2026-12-06T17:48:46.7510411Z test_plain_append_does_not_process_nested_pth (test_fix004_review_findings.ReviewRegressions.test_plain_append_does_not_process_nested_pth) ... ok
+2026-12-06T17:48:46.7926653Z test_plain_append_inert_nested_pth_not_processed (test_fix004_review_findings.ReviewRegressions.test_plain_append_inert_nested_pth_not_processed) ... ok
+2026-12-06T17:48:46.8349028Z test_plain_bom_path_positive (test_fix004_review_findings.ReviewRegressions.test_plain_bom_path_positive) ... ok
+2026-12-06T17:48:46.8688982Z test_unknown_plain_executable_even_pinned (test_fix004_review_findings.ReviewRegressions.test_unknown_plain_executable_even_pinned) ... ok
+2026-12-06T17:48:46.8872994Z test_wrapper_no_shebang (test_fix004_review_findings.ReviewRegressions.test_wrapper_no_shebang) ... ok
+2026-12-06T17:48:46.9287777Z test_wrapper_plain_path_positive (test_fix004_review_findings.ReviewRegressions.test_wrapper_plain_path_positive) ... ok
+2026-12-06T17:48:46.9463751Z test_wrapper_wrong_shebang (test_fix004_review_findings.ReviewRegressions.test_wrapper_wrong_shebang) ... ok
+2026-12-06T17:48:46.9464188Z 
+2026-12-06T17:48:46.9464321Z ======================================================================
+2026-12-06T17:48:46.9464949Z FAIL: test_actual_pipenv_privileged_launch_bits (test_fix004_review_findings.IntegratedPins.test_actual_pipenv_privileged_launch_bits) (role='base_python', bit=2048)
+2026-12-06T17:48:46.9465546Z ----------------------------------------------------------------------
+2026-12-06T17:48:46.9465831Z Traceback (most recent call last):
+2026-12-06T17:48:46.9466352Z   File "/home/runner/work/_temp/rc119-fix004-r3/tests/test_fix004_review_findings.py", line 315, in test_actual_pipenv_privileged_launch_bits
+2026-12-06T17:48:46.9466962Z     with self.assertRaisesRegex(ValueError,'privilege-changing startup executable'):
+2026-12-06T17:48:46.9467560Z AssertionError: ValueError not raised
+2026-12-06T17:48:46.9467707Z 
+2026-12-06T17:48:46.9467797Z ======================================================================
+2026-12-06T17:48:46.9468506Z FAIL: test_actual_pipenv_privileged_launch_bits (test_fix004_review_findings.IntegratedPins.test_actual_pipenv_privileged_launch_bits) (role='base_python', bit=1024)
+2026-12-06T17:48:46.9469111Z ----------------------------------------------------------------------
+2026-12-06T17:48:46.9469371Z Traceback (most recent call last):
+2026-12-06T17:48:46.9469831Z   File "/home/runner/work/_temp/rc119-fix004-r3/tests/test_fix004_review_findings.py", line 315, in test_actual_pipenv_privileged_launch_bits
+2026-12-06T17:48:46.9470547Z     with self.assertRaisesRegex(ValueError,'privilege-changing startup executable'):
+2026-12-06T17:48:46.9470891Z AssertionError: ValueError not raised
+2026-12-06T17:48:46.9471037Z 
+2026-12-06T17:48:46.9471130Z ======================================================================
+2026-12-06T17:48:46.9471706Z FAIL: test_actual_pipenv_privileged_launch_bits (test_fix004_review_findings.IntegratedPins.test_actual_pipenv_privileged_launch_bits) (role='pipenv', bit=2048)
+2026-12-06T17:48:46.9472291Z ----------------------------------------------------------------------
+2026-12-06T17:48:46.9472554Z Traceback (most recent call last):
+2026-12-06T17:48:46.9473074Z   File "/home/runner/work/_temp/rc119-fix004-r3/tests/test_fix004_review_findings.py", line 315, in test_actual_pipenv_privileged_launch_bits
+2026-12-06T17:48:46.9473673Z     with self.assertRaisesRegex(ValueError,'privilege-changing startup executable'):
+2026-12-06T17:48:46.9474012Z AssertionError: ValueError not raised
+2026-12-06T17:48:46.9474153Z 
+2026-12-06T17:48:46.9474238Z ======================================================================
+2026-12-06T17:48:46.9474800Z FAIL: test_actual_pipenv_privileged_launch_bits (test_fix004_review_findings.IntegratedPins.test_actual_pipenv_privileged_launch_bits) (role='pipenv', bit=1024)
+2026-12-06T17:48:46.9475385Z ----------------------------------------------------------------------
+2026-12-06T17:48:46.9475650Z Traceback (most recent call last):
+2026-12-06T17:48:46.9476100Z   File "/home/runner/work/_temp/rc119-fix004-r3/tests/test_fix004_review_findings.py", line 315, in test_actual_pipenv_privileged_launch_bits
+2026-12-06T17:48:46.9476674Z     with self.assertRaisesRegex(ValueError,'privilege-changing startup executable'):
+2026-12-06T17:48:46.9477009Z AssertionError: ValueError not raised
+2026-12-06T17:48:46.9477154Z 
+2026-12-06T17:48:46.9477239Z ======================================================================
+2026-12-06T17:48:46.9477702Z FAIL: test_actual_pipenv_user_site_gid_drift (test_fix004_review_findings.IntegratedPins.test_actual_pipenv_user_site_gid_drift)
+2026-12-06T17:48:46.9478186Z ----------------------------------------------------------------------
+2026-12-06T17:48:46.9478439Z Traceback (most recent call last):
+2026-12-06T17:48:46.9478877Z   File "/home/runner/work/_temp/rc119-fix004-r3/tests/test_fix004_review_findings.py", line 297, in test_actual_pipenv_user_site_gid_drift
+2026-12-06T17:48:46.9479402Z     with self.assertRaisesRegex(ValueError,'matching nonroot UID/GID'):
+2026-12-06T17:48:46.9479702Z AssertionError: ValueError not raised
+2026-12-06T17:48:46.9479842Z 
+2026-12-06T17:48:46.9479927Z ======================================================================
+2026-12-06T17:48:46.9480499Z FAIL: test_actual_pipenv_user_site_unequal_gid (test_fix004_review_findings.IntegratedPins.test_actual_pipenv_user_site_unequal_gid)
+2026-12-06T17:48:46.9480994Z ----------------------------------------------------------------------
+2026-12-06T17:48:46.9481255Z Traceback (most recent call last):
+2026-12-06T17:48:46.9481693Z   File "/home/runner/work/_temp/rc119-fix004-r3/tests/test_fix004_review_findings.py", line 288, in test_actual_pipenv_user_site_unequal_gid
+2026-12-06T17:48:46.9482212Z     with self.assertRaisesRegex(ValueError,'matching nonroot UID/GID'):
+2026-12-06T17:48:46.9482621Z AssertionError: ValueError not raised
+2026-12-06T17:48:46.9482756Z 
+2026-12-06T17:48:46.9482838Z ======================================================================
+2026-12-06T17:48:46.9483383Z FAIL: test_actual_pipenv_user_site_unequal_uid (test_fix004_review_findings.IntegratedPins.test_actual_pipenv_user_site_unequal_uid)
+2026-12-06T17:48:46.9483850Z ----------------------------------------------------------------------
+2026-12-06T17:48:46.9484102Z Traceback (most recent call last):
+2026-12-06T17:48:46.9484591Z   File "/home/runner/work/_temp/rc119-fix004-r3/tests/test_fix004_review_findings.py", line 304, in test_actual_pipenv_user_site_unequal_uid
+2026-12-06T17:48:46.9485099Z     with self.assertRaisesRegex(ValueError,'matching nonroot UID/GID'):
+2026-12-06T17:48:46.9485383Z AssertionError: ValueError not raised
+2026-12-06T17:48:46.9485521Z 
+2026-12-06T17:48:46.9485624Z ----------------------------------------------------------------------
+2026-12-06T17:48:46.9485871Z Ran 66 tests in 2.081s
+2026-12-06T17:48:46.9485976Z 
+2026-12-06T17:48:46.9486042Z FAILED (failures=7)
+2026-12-06T17:48:46.9486204Z FOREIGN_AUDIT_EVENTS=0
+2026-12-06T17:48:46.9486389Z T0_SUITE=new RESULT=FAIL TESTS=66 SKIPPED=0
+2026-12-06T17:48:46.9486596Z NATIVE=NOT_RUN
+2026-12-06T17:48:46.9623139Z ##[error]Process completed with exit code 1.
+2026-12-06T17:48:46.9689634Z Cleaning up orphan processes

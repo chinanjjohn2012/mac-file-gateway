@@ -1,0 +1,2 @@
+Initial isolated CI run 47677102485 / job 146169337292, commit e3a5190680edaccb0de6000ad3a13b327281f330.
+Full new module suite: 61/61 PASS. Original suite: 77 PASS, 1 ERROR; test_package_exact_closure read package sources from the legacy flat tests directory rather than the reconstructed package directory. Only fixture source directory changed; all assertions and all seven runtime modules unchanged. Original log preserved. Repeat both suites in separate synthetic offline T0 job; actual Native NOT_RUN.

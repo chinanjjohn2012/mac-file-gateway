@@ -178,7 +178,7 @@ class LocalTests(unittest.TestCase):
 
     def test_package_exact_closure(self):
         root=self.root/'package';root.mkdir(mode=0o700);(root/'clients').mkdir(mode=0o700)
-        src=Path(__file__).parent
+        src=Path(__file__).resolve().parent.parent/'package'
         rows=[]
         for n in sorted(e.PACKAGE_FILES):
             raw=(src/n).read_bytes();put(root/n,raw);rows.append(f'{sha(raw)}  {n}\n')

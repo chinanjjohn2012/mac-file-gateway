@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parent
 LEGACY = ('test_repeatable_actual_clients', 'test_repeatable_dev_workflow', 'test_repeatable_local',
           'test_repeatable_phase_history', 'test_rev15_active_gate', 'test_rev15_fix_inputs',
           'test_rev15_history_counterexamples')
-NEW = ('test_fix004_startup', 'test_fix004_binding', 'test_fix004_review_findings', 'test_rev17_permissions')
+NEW = ('test_fix004_startup', 'test_fix004_binding', 'test_fix004_review_findings', 'test_rev17_permissions', 'test_rev17_fix_findings')
 
 
 def verify_index():
@@ -64,7 +64,7 @@ def main():
     print('PROCESS_NETWORK_AUDIT_TRAP=ACTIVE',flush=True)
     sys.path[:0]=[str(ROOT/'tests'),str(ROOT/'package')]
     label=sys.argv[1]
-    names, count=(LEGACY,78) if label=='legacy' else (NEW,81)
+    names, count=(LEGACY,78) if label=='legacy' else (NEW,89)
     suite=unittest.defaultTestLoader.loadTestsFromNames(names)
     actual=suite.countTestCases()
     print('EXPECTED_TEST_COUNT='+str(count)+' DISCOVERED='+str(actual),flush=True)

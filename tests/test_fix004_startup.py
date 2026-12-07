@@ -15,8 +15,8 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 
 HERE = Path(__file__).resolve().parent
-DESIGN = '6e00a3bafca878265ba1e6ed5e7d739d2a3b08c2'
-OLD_DESIGN = 'f563bba90465d2922a57a953e2688ff04d633569'
+DESIGN = '31e70613fc5411aa7278d4df21e4be60ef0c9cf3'
+OLD_DESIGN = '6e00a3bafca878265ba1e6ed5e7d739d2a3b08c2'
 BASELINE = HERE.parent/'rc119-fix004-t0-baseline'
 
 
@@ -184,7 +184,11 @@ class TestHomebrew(unittest.TestCase):
         def mutate(m):
             p=m.base_site;p.unlink();p.symlink_to(p)
         self.deny(mutate)
-    def test_unsafe_directory(self):self.deny(lambda m:m.cellar_site.chmod(0o775))
+    # Rev1.7 replaces the old exclusive-writer rejection oracle.
+    def test_installed_group_writable_directory(self):
+        with fixture() as m:
+            m.cellar_site.chmod(0o775)
+            self.check(m)
     def test_optional_split_root_appears(self):self.deny(lambda m:(m.brew/'opt/python-tk@3.14/libexec').mkdir(parents=True))
     def test_unbound_user_context(self):self.deny(lambda m:m.profile['contexts']['pipenv'].remove(str(m.user/'Library/Python/3.14/lib/python/site-packages')))
     def test_user_competing_source(self):self.deny(lambda m:m.write(m.user/'Library/Python/3.14/lib/python/site-packages/pipenv/__init__.py',b'# competing'))

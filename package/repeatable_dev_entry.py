@@ -191,7 +191,7 @@ def main(argv=None):
         return 0
     need(args.bundle is not None and args.bundle_sha256 is not None,'separate actual session bundle required')
     bundle=load_bundle(args.bundle,args.bundle_sha256)
-    adapter=local.LocalAdapter(prepared,coord,bundle,args.bundle_sha256,root,args.package_sha256)
+    adapter=local.LocalAdapter(prepared,coord,bundle,args.bundle_sha256,root,args.package_sha256,args.bundle)
     adapter.package_check=lambda: verify_package(root,args.package_sha256)
     if args.mode=='phase':
         worker(c,adapter,root,args,six,mixed); return 0

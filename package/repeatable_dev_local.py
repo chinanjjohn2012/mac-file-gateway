@@ -37,14 +37,19 @@ LEGACY_NAMES = ('EVENT_CONSUMED.txt', 'private/exec-state', 'mixed/private/exec-
 
 
 def hash_file(path, limit=1024*1024*1024):
-    """Read an explicitly prequalified nonsecret file, no launch, no symlink leaf."""
+    """Original strict reader for protected source, state, evidence and config."""
+    return _hash_file(path, limit, installed=False)
+
+
+def _hash_file(path, limit, *, installed):
+    """Sample exact bytes and identity; only selected installed inputs may be writable."""
     c.require(path.is_absolute() and path.resolve(strict=True) == path, 'noncanonical input')
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
     try:
         st = os.fstat(fd)
         def ident(x):
             return (x.st_dev, x.st_ino, x.st_mode, x.st_size, x.st_mtime_ns, x.st_ctime_ns)
-        c.require(stat.S_ISREG(st.st_mode) and 0 <= st.st_size <= limit and not st.st_mode & 0o022,
+        c.require(stat.S_ISREG(st.st_mode) and 0 <= st.st_size <= limit and (installed or not st.st_mode & 0o022),
                   'unsafe bound input')
         h = hashlib.sha256()
         remaining = st.st_size
@@ -57,6 +62,72 @@ def hash_file(path, limit=1024*1024*1024):
         return h.hexdigest()
     finally:
         os.close(fd)
+
+
+class InstalledInputScope:
+    """Rev1.7: installed-role exception only, never an adversarial sandbox.
+
+    Prepared product, controller, fixture, session and history paths remain
+    protected. The S3 venv root is a fixture directory; only its installed
+    descendants are eligible for the installed-input exception.
+    """
+    def __init__(self, prepared=None, package_root=None, bundle_path=None):
+        self.prepared = prepared
+        self.s3 = prepared/'workspace/py-pipenv/.venv' if prepared is not None else None
+        self.package = package_root if package_root is not None else Path(__file__).resolve().parent
+        self.bundle = bundle_path
+
+    def protected(self, path):
+        if path.is_relative_to(self.package) or (self.bundle is not None and path.is_relative_to(self.bundle)):
+            return True
+        if self.prepared is None or not path.is_relative_to(self.prepared):
+            return False
+        return path == self.s3 or not path.is_relative_to(self.s3)
+
+    def protected_alias(self, path, st):
+        # Check actual dual-role hardlinks, not a blanket link-count/writer
+        # restriction. No installed tree or whole HOME scan, no file contents.
+        if st.st_nlink <= 1:
+            return False
+        identity = (st.st_dev, st.st_ino)
+        def matches(q):
+            info = q.lstat()
+            return stat.S_ISREG(info.st_mode) and (info.st_dev, info.st_ino) == identity
+        def error(exc):
+            raise exc
+        for root in dict.fromkeys(r for r in (self.prepared, self.package, self.bundle) if r is not None):
+            if not os.path.lexists(root):
+                continue
+            root_info = root.lstat()
+            if root_info.st_dev != st.st_dev:
+                continue
+            if stat.S_ISREG(root_info.st_mode):
+                if matches(root):
+                    return True
+                continue
+            if not stat.S_ISDIR(root_info.st_mode):
+                continue
+            for parent, dirs, files in os.walk(root, followlinks=False, onerror=error):
+                p = Path(parent)
+                dirs[:] = [name for name in dirs if p/name != self.s3 and self.protected(p/name)]
+                for name in files:
+                    q = p/name
+                    if self.protected(q) and matches(q):
+                        return True
+        return False
+
+    def protected_file(self, path, st):
+        return self.protected(path) or self.protected_alias(path, st)
+
+    def read(self, path, limit=1024*1024*1024, *, lexical=None):
+        # Protected roles/paths always take the original strict reader. For
+        # a multiply-linked writable installed file also check actual alias
+        # identity against the bounded protected resource domain.
+        st = path.lstat()
+        if (not st.st_mode & 0o022 or self.protected_file(path, st)
+                or (lexical is not None and self.protected(lexical))):
+            return hash_file(path, limit)
+        return _hash_file(path, limit, installed=True)
 
 
 def host_identity():
@@ -142,7 +213,7 @@ def legacy_inventory(root):
     return result
 
 
-def verify_startup_directory(path, expected):
+def verify_startup_directory(path, expected, reader=None):
     """Bound, non-executing check of startup selectors in a selected import root.
 
     Known reviewed .pth and source customization files are allowed by exact
@@ -151,6 +222,7 @@ def verify_startup_directory(path, expected):
     """
     c.require(type(expected) is dict and path.is_absolute() and path.resolve(strict=True)==path
               and path.is_dir(), 'bad selected startup directory')
+    reader = hash_file if reader is None else reader
     actual={}
     for q in path.iterdir():
         name=q.name
@@ -159,7 +231,7 @@ def verify_startup_directory(path, expected):
         elif not name.endswith('.pth'):
             continue
         c.require(name in expected, 'startup selector drift')
-        actual[name]=hash_file(q,2*1024**2)
+        actual[name]=reader(q,2*1024**2)
     c.require(actual==expected, 'startup selector drift')
 
 
@@ -210,19 +282,22 @@ def approved_brew_link(path, raw):
     return False
 
 
-def startup_directory_trace(path):
+def startup_directory_trace(path, scope=None):
     """Pin physical directory identities and every raw hop, including absent tails.
 
     Called only for bounded, separately approved startup inputs. This is not a
     race-free sandbox. No selector code or interpreter is executed.
     """
+    scope = InstalledInputScope() if scope is None else scope
     path = startup_path(str(path))
     todo = list(path.parts[1:]); current = Path('/'); chain = []; links = 0
     def metadata(st):
         return [st.st_dev, st.st_ino, st.st_uid, st.st_gid, stat.S_IMODE(st.st_mode)]
     def directory(p, st):
-        c.require(stat.S_ISDIR(st.st_mode) and st.st_uid in (0, os.geteuid())
-                  and not st.st_mode & 0o022, 'unsafe startup directory')
+        c.require(stat.S_ISDIR(st.st_mode), 'unsafe startup directory')
+        if scope.protected(p):
+            c.require(st.st_uid in (0, os.geteuid()) and not st.st_mode & 0o022,
+                      'unsafe protected startup directory')
         chain.append([str(p), 'directory', metadata(st)])
     directory(current, current.lstat())
     while todo:
@@ -240,8 +315,9 @@ def startup_directory_trace(path):
             return {'resolved': None, 'chain': chain, 'missing': str(q)}
         if stat.S_ISLNK(st.st_mode):
             links += 1; raw = os.readlink(q)
-            c.require(links <= 24 and st.st_uid in (0, os.geteuid())
-                      and approved_brew_link(q, raw), 'unapproved startup alias')
+            c.require(links <= 24 and approved_brew_link(q, raw), 'unapproved startup alias')
+            if scope.protected(q):
+                c.require(st.st_uid in (0, os.geteuid()), 'untrusted protected startup alias owner')
             # A link to an absent target is not an approved absent optional root.
             try:
                 real = q.resolve(strict=True)
@@ -260,10 +336,30 @@ def startup_directory_trace(path):
     return {'resolved': str(current), 'chain': chain, 'missing': None}
 
 
-def verify_homebrew_startup(inputs, paths, pins):
+def startup_trace_identity(trace, scope):
+    """Retain raw metadata in the profile, compare installed path identity only."""
+    c.require(type(trace) is dict and set(trace) == {'resolved','chain','missing'}
+              and type(trace['chain']) is list, 'invalid startup trace')
+    chain = []
+    for row in trace['chain']:
+        c.require(type(row) is list and len(row) in (3,4)
+                  and row[1] in ('directory','link')
+                  and len(row) == (4 if row[1]=='link' else 3)
+                  and type(row[2]) is list and len(row[2]) == 5
+                  and all(type(x) is int and x >= 0 for x in row[2]),
+                  'invalid startup trace row')
+        q = Path(row[0])
+        c.require(str(q)==row[0] and q.is_absolute(), 'invalid startup trace path')
+        metadata = row[2] if scope.protected(q) else row[2][:2]
+        chain.append([row[0],row[1],metadata,*row[3:]])
+    return {'resolved':trace['resolved'],'missing':trace['missing'],'chain':chain}
+
+
+def verify_homebrew_startup(inputs, paths, pins, scope=None):
     """Exact reviewed profile only. Private qualification must separately establish
     necessary startup effects and source/cache provenance; not dynamic graph proof.
     """
+    scope = InstalledInputScope() if scope is None else scope
     profile = inputs['homebrew_startup']
     c.require(type(profile) is dict and set(profile) == {'design', 'kind', 'directories', 'contexts', 'sources', 'caches'}
               and profile['design'] == c.DESIGN and profile['kind'] == BREW_PROFILE,
@@ -294,7 +390,7 @@ def verify_homebrew_startup(inputs, paths, pins):
                   'privilege-changing startup executable')
     # The exceptional profile must affirmatively bind the wrapper itself,
     # not merely a separately pinned interpreter beside a non-script file.
-    c.require(hash_file(wrapper) == pins['pipenv']['sha256'], 'Pipenv wrapper bytes drift')
+    c.require(scope.read(wrapper) == pins['pipenv']['sha256'], 'Pipenv wrapper bytes drift')
     with wrapper.open('rb') as stream:
         first = stream.readline(4097)
     c.require(first == b'#!' + str(paths['pipenv_interpreter']).encode('utf-8') + b'\n',
@@ -306,8 +402,9 @@ def verify_homebrew_startup(inputs, paths, pins):
         name = str(q); needed_dirs.add(name)
         if name not in seen:
             c.require(name in traces, 'missing startup directory binding')
-            current = startup_directory_trace(q)
-            c.require(current == traces[name], 'startup directory/link identity drift')
+            current = startup_directory_trace(q, scope)
+            c.require(startup_trace_identity(current, scope) == startup_trace_identity(traces[name], scope),
+                      'startup directory/link identity drift')
             seen[name] = current
         resolved = seen[name]['resolved']
         return Path(resolved) if resolved is not None else None
@@ -355,7 +452,7 @@ def verify_homebrew_startup(inputs, paths, pins):
         c.require(bound(prefix) == prefix and bound(executable.parent) == executable.parent,
                   'selected venv directory redirected')
         cfg = prefix/'pyvenv.cfg'
-        c.require(paths.get(cfgrole) == cfg and hash_file(cfg,65536) == pins[cfgrole]['sha256'], 'selected venv cfg drift')
+        c.require(paths.get(cfgrole) == cfg and scope.read(cfg,65536) == pins[cfgrole]['sha256'], 'selected venv cfg drift')
         for q in {executable.parent/'pyvenv.cfg', real.parent/'pyvenv.cfg', real.parent.parent/'pyvenv.cfg', base/'pyvenv.cfg'} - {cfg}:
             c.require(not os.path.lexists(q), 'alternate interpreter cfg')
         values = {}
@@ -394,10 +491,11 @@ def verify_homebrew_startup(inputs, paths, pins):
         if identity in checked:
             c.require(checked[identity] == expected, 'aliased selector inventory disagrees')
         else:
-            verify_startup_directory(actual, expected); checked[identity] = expected
+            verify_startup_directory(actual, expected, scope.read); checked[identity] = expected
         for file, sha in expected.items():
             st = (actual/file).lstat()
-            c.require(st.st_uid in (0, os.geteuid()), 'untrusted startup selector owner')
+            if st.st_uid not in (0, os.geteuid()):
+                c.require(not scope.protected_file(actual/file, st), 'untrusted protected startup selector owner')
             if file in ('sitecustomize.py','usercustomize.py'):
                 c.require(file == 'sitecustomize.py' and sha == BREW_SELECTOR_HASHES[file]
                           and actual == expected_homebrew_site, 'unknown customization effect')
@@ -439,8 +537,10 @@ def verify_homebrew_startup(inputs, paths, pins):
         source = startup_path(pin['path'])
         if module == 'site':
             c.require(source == expected_homebrew_site/'site.py', 'unqualified base site source')
-        c.require(source_candidates(names,module) == {source} and source.lstat().st_uid in (0, os.geteuid())
-                  and hash_file(source,2*1024**2) == pin['sha256'],
+        c.require(source_candidates(names,module) == {source}, 'startup source missing, competing or changed at required stage')
+        st = source.lstat()
+        c.require((st.st_uid in (0, os.geteuid()) or not scope.protected_file(source, st))
+                  and scope.read(source,2*1024**2) == pin['sha256'],
                   'startup source missing, competing or changed at required stage')
         return source
 
@@ -582,8 +682,10 @@ def verify_homebrew_startup(inputs, paths, pins):
                 c.require(bound(cache_dir)==cache_dir, 'redirected startup cache directory')
                 for cache in cache_dir.glob(source.stem+'.*.pyc'):
                     name = str(cache); seen_caches.add(name)
-                    c.require(name in caches and c.is_digest(caches[name]) and cache.lstat().st_uid in (0, os.geteuid())
-                              and hash_file(cache,2*1024**2)==caches[name],
+                    st = cache.lstat()
+                    c.require(name in caches and c.is_digest(caches[name])
+                              and (st.st_uid in (0, os.geteuid()) or not scope.protected_file(cache, st))
+                              and scope.read(cache,2*1024**2)==caches[name],
                               'unqualified startup bytecode cache')
         for module, pin_role in ({'pytest':'service_pytest','httpx2':'httpx2','uvicorn':'uvicorn','mcp':'mcp'} if ctx=='service' else
                                  {'pytest':'service_pytest'} if ctx=='direct' else {'pytest':'s3_pytest'} if ctx=='s3' else {}).items():
@@ -594,17 +696,19 @@ def verify_homebrew_startup(inputs, paths, pins):
     c.require(set(startup) == needed_roots and set(traces) == needed_dirs, 'unexpected startup inventory')
 
 
-def verify_python_startup(inputs, paths, pins):
+def verify_python_startup(inputs, paths, pins, scope=None):
     """Check selected venv/Pipenv startup paths and conventional base roots.
 
     Actual versions and additional effective import roots (including reviewed
     .pth import effects) must be qualified in the exact input envelope. This
     is not a proof of the complete dynamically loaded dependency graph.
     """
+    scope = InstalledInputScope() if scope is None else scope
     if 'homebrew_startup' in inputs:
-        return verify_homebrew_startup(inputs, paths, pins)
+        return verify_homebrew_startup(inputs, paths, pins, scope)
     required=set()
     archives=set()
+    selected_prefixes=set()
     cfg_roles={'service_python':'service_pyvenv','s3_python':'s3_pyvenv',
                'pipenv_interpreter':'pipenv_pyvenv'}
     for role,cfg_role in cfg_roles.items():
@@ -630,6 +734,7 @@ def verify_python_startup(inputs, paths, pins):
             # This DEV controller supports only the already selected isolated
             # venv launch form; do not infer user-site exclusion from a pin.
             c.require(False, 'missing selected pyvenv.cfg; nonvenv startup not qualified')
+        selected_prefixes.update(prefixes)
         for prefix in prefixes:
             # Alternate base cfg must not silently change the selected prefix.
             other=prefix/'pyvenv.cfg'
@@ -658,7 +763,8 @@ def verify_python_startup(inputs, paths, pins):
         if expected is None:
             c.require(q.is_absolute() and not os.path.lexists(q),'new startup path')
         else:
-            verify_startup_directory(q,expected)
+            selected = site_dir in required or any(q.is_relative_to(p) for p in selected_prefixes)
+            verify_startup_directory(q, expected, scope.read if selected else hash_file)
     # Bind plain .pth path additions, including their current absence. Code
     # import lines require the separate reviewed source/effect qualification.
     for site_dir,expected in startup.items():
@@ -677,7 +783,8 @@ def verify_python_startup(inputs, paths, pins):
         if expected is None:
             c.require(not os.path.lexists(q),'new startup archive')
         else:
-            c.require(c.is_digest(expected) and hash_file(q)==expected,'startup archive drift')
+            reader = scope.read if name in archives else hash_file
+            c.require(c.is_digest(expected) and reader(q)==expected,'startup archive drift')
 
 
 def verify_go_ancestors(prepared):
@@ -689,7 +796,8 @@ def verify_go_ancestors(prepared):
                       for name in ('go.work','go.work.sum')), 'unexpected Go ancestor workspace')
 
 
-def verify_pins(inputs, prepared):
+def verify_pins(inputs, prepared, package_root=None, bundle_path=None):
+    scope = InstalledInputScope(prepared, package_root, bundle_path)
     pins=inputs['pins']
     c.require(type(pins) is dict and REQUIRED_ROLES<=set(pins), 'missing selected source roles')
     paths={}
@@ -698,7 +806,9 @@ def verify_pins(inputs, prepared):
         path=Path(pin['path']); resolved=Path(pin['resolved'])
         c.require(path.is_absolute() and path.parent.resolve(strict=True)==path.parent and path.resolve(strict=True)==resolved,
                   'selected path drift')
-        c.require(hash_file(resolved)==pin['sha256'], 'selected source bytes drift')
+        selected = role in REQUIRED_ROLES | {'pipenv_interpreter','pipenv_pyvenv'}
+        observed = scope.read(resolved, lexical=path) if selected else hash_file(resolved)
+        c.require(observed==pin['sha256'], 'selected source bytes drift')
         if role in TOOL_ROLES or role=='pipenv_interpreter':
             c.require(os.access(path,os.X_OK), 'selected tool not executable')
         else:
@@ -720,7 +830,7 @@ def verify_pins(inputs, prepared):
     for role, python_role in (('service_pytest','service_python'),('s3_pytest','s3_python'),
                               ('httpx2','service_python'),('uvicorn','service_python'),('mcp','service_python')):
         c.require(paths[role].is_relative_to(paths[python_role].parent.parent), 'runtime package outside selected venv')
-    verify_python_startup(inputs,paths,pins)
+    verify_python_startup(inputs,paths,pins,scope)
     verify_go_ancestors(prepared)
     for role, package in (('service_pytest','pytest'),('s3_pytest','pytest'),('httpx2','httpx2'),('uvicorn','uvicorn'),('mcp','mcp')):
         c.require(paths[role].name=='__init__.py' and paths[role].parent.name==package, 'wrong package entry')
@@ -753,7 +863,8 @@ def verify_pins(inputs, prepared):
         if expected is None:
             c.require(not os.path.lexists(p), 'new unqualified Git config')
         else:
-            c.require(c.is_digest(expected) and hash_file(p,2*1024**2)==expected, 'Git config drift')
+            reader = scope.read if name in defaults else hash_file
+            c.require(c.is_digest(expected) and reader(p,2*1024**2)==expected, 'Git config drift')
     c.require(not any(os.path.lexists(prepared/'source/.git'/name) for name in ('objects/info/alternates','commondir','gitdir')), 'redirected checkout Git metadata')
     return paths
 
@@ -1020,7 +1131,7 @@ def private_state_identity(path,tools_sha,*,fresh=False,allow_git=False):
 
 
 class LocalAdapter:
-    def __init__(self, prepared, coordinator, bundle, bundle_sha, package_root, package_sha):
+    def __init__(self, prepared, coordinator, bundle, bundle_sha, package_root, package_sha, bundle_path=None):
         # A must separately bind actual reviewed evidence and Owner session.
         # A local file/hash is not a signature or actual authority by itself.
         c.require(type(bundle) is dict and set(bundle)=={'session','inputs','owner','qualification','legacy'}
@@ -1045,6 +1156,7 @@ class LocalAdapter:
                   'legacy effects unresolved')
         c.require(self.session.get('design')==c.DESIGN, 'source/contract mismatch')
         self.bundle_sha=bundle_sha
+        self.bundle_path=bundle_path
         self.note=None; self.paths=None; self.control=None; self.package_check=None
 
     def check_immutable(self):
@@ -1061,7 +1173,7 @@ class LocalAdapter:
         c.require(legacy_inventory(self.prepared)==self.bundle['legacy']['inventory'], 'legacy metadata drift')
         source_hash=verify_source(self.prepared/'source')
         c.require(source_hash==self.inputs['source_manifest_sha256'], 'source manifest identity mismatch')
-        self.paths=verify_pins(self.inputs,self.prepared)
+        self.paths=verify_pins(self.inputs,self.prepared,self.package_root,self.bundle_path)
         c.require(hash_file(self.prepared/'private/mvp-exec-tools.json')==self.inputs['tools_sha256'], 'tool config drift')
         c.require(hash_file(self.prepared/'workspace/py-direct/expected-venv.json')==self.inputs['expected_venv_sha256'], 'venv expectation drift')
 

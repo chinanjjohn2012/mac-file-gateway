@@ -123,3 +123,52 @@ class TestRev17Permissions(unittest.TestCase):
             p.chmod(0o666)
             with self.assertRaises(ValueError):
                 NS['hash_file'](p)
+
+    def test_protected_hardlink_alias_not_relaxed(self):
+        with startup.fixture(integrated=True) as m:
+            helper = self.helper()
+            prepared = helper.prepare(m)
+            protected = m.write(prepared/'source/protected', b'INERT TOOL')
+            target = m.paths['go']
+            target.unlink()
+            os.link(protected, target)
+            target.chmod(0o777)
+            m.pins['go']['sha256'] = startup.sha(target)
+            with self.assertRaises(ValueError):
+                helper.verify(m, prepared)
+
+    def test_ordinary_installed_hardlink_not_exclusive_writer_gate(self):
+        with startup.fixture(integrated=True) as m:
+            helper = self.helper()
+            prepared = helper.prepare(m)
+            target = m.paths['go']
+            os.link(target, target.with_name('another-installed-name'))
+            target.chmod(0o777)
+            self.assertEqual(helper.verify(m, prepared), m.paths)
+
+    def test_legacy_selected_installed_role_writability(self):
+        import test_repeatable_local as legacy
+        h = legacy.LocalTests('test_exact_tool_venv_pins_and_no_relocation')
+        try:
+            h.setUp()
+            inputs, paths, home = h.pins()
+            for role, p in paths.items():
+                p.chmod(0o777 if role in NS['TOOL_ROLES'] else 0o666)
+            with patch.dict(os.environ, {'HOME':str(home), 'PATH':str(paths['git'].parent)}, clear=True):
+                self.assertEqual(NS['verify_pins'](inputs,h.p),paths)
+        finally:
+            h.doCleanups()
+
+    def test_external_package_and_bundle_protected(self):
+        with startup.fixture() as m:
+            package = m.top/'controller'
+            bundle = m.write(m.top/'bundle.json', b'inert')
+            control = m.write(package/'local.py', b'inert')
+            ordinary = m.write(m.top/'installed.py', b'inert')
+            scope = NS['InstalledInputScope'](None, package, bundle)
+            for path in (bundle, control, ordinary):
+                path.chmod(0o666)
+            self.assertEqual(scope.read(ordinary),startup.sha(ordinary))
+            for path in (bundle,control):
+                with self.assertRaises(ValueError):
+                    scope.read(path)

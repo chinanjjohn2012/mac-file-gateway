@@ -30,10 +30,22 @@ jobs:
           set -euo pipefail
           test "$(id -u)" != 0
           env -i HOME="$HOME" PATH=/usr/bin:/bin LANG=C LC_ALL=C /usr/bin/python3 -I -S -B "$RUNNER_TEMP/rc119-rev17/run_offline_t0.py" legacy
-      - name: New 76 full-module startup and binding regression tests
+      - name: New 80 full-module startup and binding regression tests
         if: always()
         shell: bash
         run: |
           set -euo pipefail
           test "$(id -u)" != 0
           env -i HOME="$HOME" PATH=/usr/bin:/bin LANG=C LC_ALL=C /usr/bin/python3 -I -S -B "$RUNNER_TEMP/rc119-rev17/run_offline_t0.py" new
+      - name: Read-only diagnostic syntax and wrong-host refusal
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n "$RUNNER_TEMP/rc119-rev17/diagnostics/rev17-homebrew-metadata.sh"
+          set +e
+          bash "$RUNNER_TEMP/rc119-rev17/diagnostics/rev17-homebrew-metadata.sh"
+          rc=$?
+          set -e
+          test "$rc" = 2
+          echo "DIAGNOSTIC_SYNTAX=PASS WRONG_HOST_REFUSAL=PASS NATIVE=NOT_RUN"

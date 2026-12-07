@@ -36,16 +36,16 @@ FORBIDDEN_PREFIX = ('PYTHON', 'PIPENV_', 'PIP_', 'GIT_', 'GO', 'DYLD_', 'LD_', '
 LEGACY_NAMES = ('EVENT_CONSUMED.txt', 'private/exec-state', 'mixed/private/exec-state', 'reports')
 
 
-def hash_file(path, limit=1024*1024*1024):
+def hash_file(path, limit=1024*1024*1024, *, capture=None):
     """Original strict reader for protected source, state, evidence and config."""
-    return _hash_file(path, limit, installed=False)
+    return _hash_file(path, limit, installed=False, capture=capture)
 
 
 def file_sample_identity(s):
     return (s.st_dev, s.st_ino, s.st_mode, s.st_size, s.st_mtime_ns, s.st_ctime_ns)
 
 
-def _hash_file(path, limit, *, installed, observed=None):
+def _hash_file(path, limit, *, installed, observed=None, capture=None):
     """Sample exact bytes and identity; only selected installed inputs may be writable."""
     c.require(path.is_absolute() and path.resolve(strict=True) == path, 'noncanonical input')
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
@@ -62,6 +62,8 @@ def _hash_file(path, limit, *, installed, observed=None):
             data = os.read(fd, min(remaining, 1024*1024))
             c.require(bool(data), 'input shortened')
             h.update(data)
+            if capture is not None:
+                capture.extend(data)
             remaining -= len(data)
         c.require(not os.read(fd, 1) and file_sample_identity(st) == file_sample_identity(os.fstat(fd)) == file_sample_identity(path.lstat()), 'input drift')
         return h.hexdigest()
@@ -82,12 +84,45 @@ class InstalledInputScope:
         self.package = package_root if package_root is not None else Path(__file__).resolve().parent
         self.bundle = bundle_path
 
+    @staticmethod
+    def _physical_id(path):
+        try:
+            st = path.stat()
+        except (FileNotFoundError, NotADirectoryError):
+            return None
+        return st.st_dev, st.st_ino
+
+    @classmethod
+    def _relation(cls, path, root):
+        """0 outside, 1 same object, 2 descendant, including physical aliases.
+
+        Compare existing objects and their actual ancestor identities, not
+        spelling or case-folded prefixes. Missing paths retain lexical
+        protection. No walk of the installed environment or HOME.
+        """
+        if root is None:
+            return 0
+        if path == root:
+            return 1
+        root_id = cls._physical_id(root)
+        if root_id is not None and cls._physical_id(path) == root_id:
+            return 1
+        if path.is_relative_to(root):
+            return 2
+        if root_id is not None:
+            for parent in path.parents:
+                if cls._physical_id(parent) == root_id:
+                    return 2
+        return 0
+
     def protected(self, path):
-        if path.is_relative_to(self.package) or (self.bundle is not None and path.is_relative_to(self.bundle)):
+        if self._relation(path, self.package) or self._relation(path, self.bundle):
             return True
-        if self.prepared is None or not path.is_relative_to(self.prepared):
-            return False
-        return path == self.s3 or not path.is_relative_to(self.s3)
+        prepared = self._relation(path, self.prepared)
+        s3 = self._relation(path, self.s3)
+        # Only installed descendants of the actual S3 root qualify, never
+        # that protected root itself (including an alternative spelling).
+        return prepared == 1 or s3 == 1 or (prepared == 2 and s3 != 2)
 
     def protected_alias(self, path, st):
         # Check actual dual-role hardlinks, not a blanket link-count/writer
@@ -112,7 +147,7 @@ class InstalledInputScope:
                 continue
             for parent, dirs, files in os.walk(root, followlinks=False, onerror=error):
                 p = Path(parent)
-                dirs[:] = [name for name in dirs if p/name != self.s3 and self.protected(p/name)]
+                dirs[:] = [name for name in dirs if self._relation(p/name, self.s3) != 1 and self.protected(p/name)]
                 for name in files:
                     q = p/name
                     if self.protected(q) and matches(q):
@@ -122,15 +157,15 @@ class InstalledInputScope:
     def protected_file(self, path, st):
         return self.protected(path) or self.protected_alias(path, st)
 
-    def read(self, path, limit=1024*1024*1024, *, lexical=None):
+    def read(self, path, limit=1024*1024*1024, *, lexical=None, capture=None):
         # Protected roles/paths always take the original strict reader. For
         # a multiply-linked writable installed file also check actual alias
         # identity against the bounded protected resource domain.
         st = path.lstat()
         if (not st.st_mode & 0o022 or self.protected_file(path, st)
                 or (lexical is not None and self.protected(lexical))):
-            return hash_file(path, limit)
-        return _hash_file(path, limit, installed=True, observed=file_sample_identity(st))
+            return hash_file(path, limit, capture=capture)
+        return _hash_file(path, limit, installed=True, observed=file_sample_identity(st), capture=capture)
 
 
 def host_identity():
@@ -761,23 +796,36 @@ def verify_python_startup(inputs, paths, pins, scope=None):
     required.update(str(paths[r].parent.parent) for r in ('service_pytest','s3_pytest'))
     startup=inputs['startup']
     c.require(type(startup) is dict and required<=set(startup),'missing startup inventory')
+    selected_sites=set()
     for site_dir,expected in startup.items():
         q=Path(site_dir)
         if expected is None:
             c.require(q.is_absolute() and not os.path.lexists(q),'new startup path')
         else:
             selected = site_dir in required or any(q.is_relative_to(p) for p in selected_prefixes)
+            if selected:
+                selected_sites.add(site_dir)
             verify_startup_directory(q, expected, scope.read if selected else hash_file)
     # Bind plain .pth path additions, including their current absence. Code
     # import lines require the separate reviewed source/effect qualification.
+    selected_archives=set(archives)
     for site_dir,expected in startup.items():
         if expected is None:continue
         for name in expected:
             if not name.endswith('.pth'):continue
-            for line in (Path(site_dir)/name).read_text().splitlines():
+            raw=bytearray()
+            reader=scope.read if site_dir in selected_sites else hash_file
+            c.require(reader(Path(site_dir)/name,2*1024**2,capture=raw)==expected[name],
+                      'startup selector drift')
+            for line in raw.decode('utf-8').splitlines():
                 if not line or line.startswith(('#','import ','import\t')):continue
                 target=(Path(site_dir)/line.rstrip()).resolve(strict=False)
                 c.require(str(target) in startup or str(target) in inputs.get('startup_archives',{}),'unbound .pth target')
+                # A digest-bound archive explicitly named by an already
+                # selected startup root is an installed input too. An extra
+                # archive inventory entry alone does not select it.
+                if site_dir in selected_sites and str(target) in inputs.get('startup_archives',{}):
+                    selected_archives.add(str(target))
     approved=inputs.get('startup_archives',{})
     c.require(type(approved) is dict and archives<=set(approved),'unbound Python zip startup input')
     for name,expected in approved.items():
@@ -786,7 +834,7 @@ def verify_python_startup(inputs, paths, pins, scope=None):
         if expected is None:
             c.require(not os.path.lexists(q),'new startup archive')
         else:
-            reader = scope.read if name in archives else hash_file
+            reader = scope.read if name in selected_archives else hash_file
             c.require(c.is_digest(expected) and reader(q)==expected,'startup archive drift')
 
 
@@ -797,6 +845,81 @@ def verify_go_ancestors(prepared):
     # Go to discover a changed input, and do not modify the ancestor file.
     c.require(not any(os.path.lexists(parent/name) for parent in (project,*project.parents)
                       for name in ('go.work','go.work.sum')), 'unexpected Go ancestor workspace')
+
+
+def selected_git_include_names(raw, config, home, configs):
+    """Classify explicit literal includes in the already qualified inventory.
+
+    Inspect only the digest-checked bytes of selected configuration. This
+    does not run Git, discover new files, or attest an includeIf condition.
+    The existing actual-input qualification is still required. Ambiguous
+    syntax cannot establish a new installed-role exception.
+    """
+    section = False
+    continued = False
+    for line in raw.decode('utf-8', errors='surrogateescape').split('\n'):
+        line = line.rstrip('\r')
+        tail = len(line) - len(line.rstrip('\\'))
+        if continued or tail % 2:
+            continued = bool(tail % 2)
+            section = False
+            continue
+        line = line.strip(' \t')
+        if not line or line.startswith(('#',';')):
+            continue
+        if line.startswith('['):
+            section = re.fullmatch(r'\[\s*include(?:if[ \t]+"(?:[^"\\]|\\.)*")?\s*\][ \t]*(?:[;#].*)?',
+                                   line, re.I) is not None
+            continue
+        if not section:
+            continue
+        match = re.fullmatch(r'path[ \t]*=[ \t]*(?:"([^"\\\x00]*)"|([^"\\#;\x00]+?))[ \t]*(?:[;#].*)?',
+                             line, re.I)
+        if match is None:
+            continue
+        value = match[1] if match[1] is not None else match[2].strip(' \t')
+        if not value or any(ch in value for ch in ('\n','\r','\x00')):
+            continue
+        if value.startswith('~/'):
+            target = home/value[2:]
+        elif value.startswith(('~','%(')):
+            # Do not resolve unqualified account/runtime-specific expansions.
+            continue
+        else:
+            target = config.parent/value
+        name = os.path.normpath(str(target))
+        if name in configs:
+            yield name
+
+
+def verify_selected_git_configs(configs, defaults, home, scope):
+    """Apply installed reader only to selected roots and their bound includes."""
+    checked = set()
+    pending = list(sorted(defaults))
+    while pending:
+        name = pending.pop()
+        if name in checked:
+            continue
+        checked.add(name)
+        p = Path(name)
+        expected = configs[name]
+        if expected is None:
+            c.require(not os.path.lexists(p), 'new unqualified Git config')
+            continue
+        raw = bytearray()
+        c.require(c.is_digest(expected) and scope.read(p,2*1024**2,capture=raw)==expected,
+                  'Git config drift')
+        pending.extend(n for n in selected_git_include_names(raw,p,home,configs) if n not in checked)
+    # Additional unselected inventory rows retain their original validation.
+    # The qualified input map alone must not manufacture an installed role.
+    for name, expected in configs.items():
+        if name in checked:
+            continue
+        p=Path(name)
+        if expected is None:
+            c.require(not os.path.lexists(p), 'new unqualified Git config')
+        else:
+            c.require(c.is_digest(expected) and hash_file(p,2*1024**2)==expected,'Git config drift')
 
 
 def verify_pins(inputs, prepared, package_root=None, bundle_path=None):
@@ -861,13 +984,7 @@ def verify_pins(inputs, prepared, package_root=None, bundle_path=None):
     defaults.update(systems.values())
     defaults.update(str(Path(pins[role]['resolved']).parent.parent/'etc/gitconfig') for role in ('git','product_git'))
     c.require(type(configs) is dict and defaults<=set(configs), 'missing Git config inventory')
-    for name, expected in configs.items():
-        p=Path(name)
-        if expected is None:
-            c.require(not os.path.lexists(p), 'new unqualified Git config')
-        else:
-            reader = scope.read if name in defaults else hash_file
-            c.require(c.is_digest(expected) and reader(p,2*1024**2)==expected, 'Git config drift')
+    verify_selected_git_configs(configs, defaults, home, scope)
     c.require(not any(os.path.lexists(prepared/'source/.git'/name) for name in ('objects/info/alternates','commondir','gitdir')), 'redirected checkout Git metadata')
     return paths
 

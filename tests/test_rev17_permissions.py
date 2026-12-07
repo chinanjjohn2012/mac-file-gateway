@@ -172,3 +172,20 @@ class TestRev17Permissions(unittest.TestCase):
             for path in (bundle,control):
                 with self.assertRaises(ValueError):
                     scope.read(path)
+
+    def test_installed_reader_binds_classification_to_open_sample(self):
+        # Deterministic synthetic replacement at the observation boundary.
+        # Both files are inert and within this private temporary fixture.
+        with startup.fixture() as m:
+            selected = m.write(m.top/'selected.py', b'inert')
+            replacement = m.write(m.top/'replacement.py', b'inert')
+            selected.chmod(0o666)
+            replacement.chmod(0o666)
+            scope = NS['InstalledInputScope']()
+            original = NS['_hash_file']
+            def replace_before_read(path, limit, **kwargs):
+                replacement.replace(path)
+                return original(path, limit, **kwargs)
+            with patch.dict(NS, {'_hash_file':replace_before_read}):
+                with self.assertRaisesRegex(ValueError, 'identity drift before open'):
+                    scope.read(selected)

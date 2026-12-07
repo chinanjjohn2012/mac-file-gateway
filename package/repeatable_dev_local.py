@@ -41,14 +41,19 @@ def hash_file(path, limit=1024*1024*1024):
     return _hash_file(path, limit, installed=False)
 
 
-def _hash_file(path, limit, *, installed):
+def file_sample_identity(s):
+    return (s.st_dev, s.st_ino, s.st_mode, s.st_size, s.st_mtime_ns, s.st_ctime_ns)
+
+
+def _hash_file(path, limit, *, installed, observed=None):
     """Sample exact bytes and identity; only selected installed inputs may be writable."""
     c.require(path.is_absolute() and path.resolve(strict=True) == path, 'noncanonical input')
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
     try:
         st = os.fstat(fd)
-        def ident(x):
-            return (x.st_dev, x.st_ino, x.st_mode, x.st_size, x.st_mtime_ns, x.st_ctime_ns)
+        if installed:
+            c.require(observed is not None and file_sample_identity(st) == observed,
+                      'installed input identity drift before open')
         c.require(stat.S_ISREG(st.st_mode) and 0 <= st.st_size <= limit and (installed or not st.st_mode & 0o022),
                   'unsafe bound input')
         h = hashlib.sha256()
@@ -58,7 +63,7 @@ def _hash_file(path, limit, *, installed):
             c.require(bool(data), 'input shortened')
             h.update(data)
             remaining -= len(data)
-        c.require(not os.read(fd, 1) and ident(st) == ident(os.fstat(fd)) == ident(path.lstat()), 'input drift')
+        c.require(not os.read(fd, 1) and file_sample_identity(st) == file_sample_identity(os.fstat(fd)) == file_sample_identity(path.lstat()), 'input drift')
         return h.hexdigest()
     finally:
         os.close(fd)
@@ -99,8 +104,6 @@ class InstalledInputScope:
             if not os.path.lexists(root):
                 continue
             root_info = root.lstat()
-            if root_info.st_dev != st.st_dev:
-                continue
             if stat.S_ISREG(root_info.st_mode):
                 if matches(root):
                     return True
@@ -127,7 +130,7 @@ class InstalledInputScope:
         if (not st.st_mode & 0o022 or self.protected_file(path, st)
                 or (lexical is not None and self.protected(lexical))):
             return hash_file(path, limit)
-        return _hash_file(path, limit, installed=True)
+        return _hash_file(path, limit, installed=True, observed=file_sample_identity(st))
 
 
 def host_identity():

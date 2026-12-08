@@ -162,3 +162,39 @@ class Rev17FixFindings(unittest.TestCase):
             for p in (root,target):inputs['git_configs'][str(p)]=startup.sha(p)
             with self.assertRaisesRegex(ValueError,'unsafe bound input'):
                 NS['verify_pins'](inputs,h.p)
+
+
+    def test_inactive_gitdir_include_retains_strict_reader(self):
+        with legacy_inputs() as (h,inputs,paths,home):
+            root=legacy.put(home/'.gitconfig',b'[includeIf "gitdir:/never-selected/"]\n path = extra.cfg\n',0o644)
+            extra=legacy.put(home/'extra.cfg',b'[core]\n',0o644)
+            for p in (root,extra):inputs['git_configs'][str(p)]=startup.sha(p)
+            self.assertEqual(NS['verify_pins'](inputs,h.p),paths)
+            extra.chmod(0o666)
+            with self.assertRaisesRegex(ValueError,'unsafe bound input'):
+                NS['verify_pins'](inputs,h.p)
+
+    def test_unsupported_git_include_condition_retains_strict_reader(self):
+        with legacy_inputs() as (h,inputs,paths,home):
+            root=legacy.put(home/'.gitconfig',b'[includeIf "unsupported:example"]\n path = extra.cfg\n',0o644)
+            extra=legacy.put(home/'extra.cfg',b'[core]\n',0o666)
+            for p in (root,extra):inputs['git_configs'][str(p)]=startup.sha(p)
+            with self.assertRaisesRegex(ValueError,'unsafe bound input'):
+                NS['verify_pins'](inputs,h.p)
+
+    def test_inactive_git_include_cannot_promote_nested_target(self):
+        with legacy_inputs() as (h,inputs,paths,home):
+            root=legacy.put(home/'.gitconfig',b'[includeIf "gitdir:/never-selected/"]\n path = parent.cfg\n',0o644)
+            parent=legacy.put(home/'parent.cfg',b'[include]\n path = nested.cfg\n',0o644)
+            nested=legacy.put(home/'nested.cfg',b'[core]\n',0o666)
+            for p in (root,parent,nested):inputs['git_configs'][str(p)]=startup.sha(p)
+            with self.assertRaisesRegex(ValueError,'unsafe bound input'):
+                NS['verify_pins'](inputs,h.p)
+
+    def test_unconditional_reachability_survives_unresolved_git_condition(self):
+        with legacy_inputs() as (h,inputs,paths,home):
+            root=legacy.put(home/'.gitconfig',b'[includeIf "gitdir:/never-selected/"]\n path = extra.cfg\n[include]\n path = extra.cfg\n',0o644)
+            extra=legacy.put(home/'extra.cfg',b'[include]\n path = nested.cfg\n',0o666)
+            nested=legacy.put(home/'nested.cfg',b'[core]\n',0o666)
+            for p in (root,extra,nested):inputs['git_configs'][str(p)]=startup.sha(p)
+            self.assertEqual(NS['verify_pins'](inputs,h.p),paths)

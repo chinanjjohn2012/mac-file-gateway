@@ -64,7 +64,7 @@ def main():
     print('PROCESS_NETWORK_AUDIT_TRAP=ACTIVE',flush=True)
     sys.path[:0]=[str(ROOT/'tests'),str(ROOT/'package')]
     label=sys.argv[1]
-    names, count=(LEGACY,78) if label=='legacy' else (NEW,64)
+    names, count=(LEGACY,78) if label=='legacy' else (NEW,70)
     suite=unittest.defaultTestLoader.loadTestsFromNames(names)
     actual=suite.countTestCases()
     print('EXPECTED_TEST_COUNT='+str(count)+' DISCOVERED='+str(actual),flush=True)

@@ -213,3 +213,68 @@ class ChildRoleHistoryTests(unittest.TestCase):
         h.reconcile()
         (root/'child-role-REST-S3.json').unlink()
         with self.assertRaises((ValueError,FileNotFoundError)):h.reconcile()
+
+
+class MixedPostObservationTests(unittest.TestCase):
+    """Actual MIXED client/controller and local fixture/config verifier; inert product."""
+    def setUp(self):
+        from test_repeatable_phase_history import HistoryTests
+        self.h=HistoryTests('test_two_actual_client_flows_with_real_history')
+        self.h.setUp(); self.addCleanup(self.h.doCleanups)
+        self.probe=ChildRoleEvidenceTests('test_exact_role_evidence_keeps_original_flow')
+        self.probe.actual=self.h.client; self.probe.b=self.h.b
+        original=self.probe.observe
+        self.during_observation=lambda:None
+        def observe(prompt):
+            response=original(prompt)
+            if self.probe.prompts[-1]=='mixed-native-s1.json':
+                self.during_observation()
+            return response
+        self.probe.observe=observe
+        self.probe.bind_observations(); self.addCleanup(self.probe.doCleanups)
+
+    def workspace(self):
+        return self.h.client.run_path()/'mixed/workspace'
+
+    def git_calls(self):
+        return [call for call in self.h.client.calls if call[0]=='git']
+
+    def assert_stopped_before_after_group(self):
+        self.assertEqual(self.h.b.execute(),'UNKNOWN')
+        self.assertEqual(self.git_calls(),[('git',0),('git',1)],
+                         'after-group Git invoked using stale admission')
+        self.assertEqual(self.probe.row('mixed-native-s1.json')['result']['exit_code'],0)
+        self.assertEqual(self.probe.prompts.count('mixed-native-s1.json'),1)
+        self.assertEqual((self.workspace()/'py-direct/safe.txt').read_bytes(),b'DURING\n')
+        self.assertFalse(list(self.h.client.run_path().glob('mixed-after-*.json')))
+        self.assertTrue(self.probe.row('mixed-terminal.json')['service_closed'])
+        self.assertEqual(c.read(self.h.client.run_path()/'terminal.json')['terminal'],'UNKNOWN')
+
+    def test_config_changed_during_role_prompt_denies_before_next_git(self):
+        self.during_observation=lambda:(self.workspace()/'.git/config').write_bytes(b'[core]\n# inert drift\n')
+        self.assert_stopped_before_after_group()
+        self.assertEqual(self.probe.evidence('mixed-native-s1.json')['status'],'OPERATOR_OBSERVED_MATCH')
+
+    def test_fixture_changed_during_role_prompt_denies_before_next_git(self):
+        self.during_observation=lambda:(self.workspace()/'py-direct/test_fixture.py').write_bytes(b'# inert fixture drift\n')
+        self.assert_stopped_before_after_group()
+        self.assertEqual(self.probe.evidence('mixed-native-s1.json')['status'],'OPERATOR_OBSERVED_MATCH')
+
+    def test_unchanged_input_allows_one_prompt_and_after_group(self):
+        self.assertEqual(self.h.b.execute(),'COMPLETED')
+        self.assertEqual(self.git_calls(),[('git',0),('git',1),('git',0)])
+        self.assertEqual(len(self.probe.prompts),7)
+        self.assertEqual(self.probe.prompts.count('mixed-native-s1.json'),1)
+        self.assertEqual((self.workspace()/'py-direct/safe.txt').read_bytes(),b'AFTER\n')
+
+    def test_unknown_observation_denies_after_group(self):
+        self.probe.bad='mixed-native-s1.json'; self.probe.mode='unknown'
+        self.assert_stopped_before_after_group()
+
+    def test_mismatched_observation_denies_after_group(self):
+        self.probe.bad='mixed-native-s1.json'; self.probe.mode='mismatch'
+        self.assert_stopped_before_after_group()
+
+    def test_budget_lost_during_observation_denies_after_group(self):
+        self.during_observation=lambda:setattr(self.h.a.control,'until',time.monotonic()+60)
+        self.assert_stopped_before_after_group()

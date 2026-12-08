@@ -256,7 +256,7 @@ def mixed_directory_identities(root):
 
 
 # Rev1.8 input schema. No old-profile fallback or internal loader simulation.
-TRUSTED_TOOLCHAIN_KIND = 'operator-trusted-installed-v1'
+TRUSTED_TOOLCHAIN_KIND = c.CHILD_ROLE_PROFILE
 TRUSTED_TOOLCHAIN_SCOPE = 'ordinary-startup-and-dependencies-of-bound-installations'
 
 
@@ -335,14 +335,45 @@ def verify_python_startup(inputs, paths, pins, scope=None):
 
 
 # Preserve the original run_module entrypoint and ordinary selected interpreter.
-# Check the one protected setup module's actual origin, not all installed imports.
-FIRST_INSTALL_PROGRAM = '''import importlib.util, runpy, sys
+# Check actual necessary protected setup imports in THIS process before effects.
+FIRST_INSTALL_PROGRAM = '''import importlib, importlib.util, runpy, sys
 from pathlib import Path
 source = Path(sys.argv.pop(1))
 sys.path.insert(0, str(source))
-spec = importlib.util.find_spec("tools.mvp_exec_first_install")
-if spec is None or not isinstance(spec.origin, str) or Path(spec.origin).resolve(strict=True) != source/"tools/mvp_exec_first_install.py":
+def exact_origin(origin, expected):
+    return isinstance(origin, str) and Path(origin).resolve(strict=True) == source/expected
+def refuse():
     raise SystemExit("protected first-install source shadow")
+required = {
+    "gateway": "gateway/__init__.py",
+    "gateway.private_fs": "gateway/private_fs.py",
+    "gateway.lbe_mvp_first_setup": "gateway/lbe_mvp_first_setup.py",
+    "tools.mvp_exec_first_install": "tools/mvp_exec_first_install.py",
+}
+def check_loaded():
+    for name, module in tuple(sys.modules.items()):
+        if name in required:
+            if not exact_origin(getattr(module, "__file__", None), required[name]):
+                refuse()
+            spec = getattr(module, "__spec__", None)
+            if spec is not None and not exact_origin(spec.origin, required[name]):
+                refuse()
+        elif name.startswith("gateway."):
+            origin = getattr(module, "__file__", None)
+            if not isinstance(origin, str) or not Path(origin).resolve(strict=True).is_relative_to(source/"gateway"):
+                refuse()
+check_loaded()
+def selected(name):
+    spec = importlib.util.find_spec(name)
+    if spec is None or not exact_origin(spec.origin, required[name]):
+        refuse()
+selected("tools.mvp_exec_first_install")
+for name in ("gateway", "gateway.private_fs", "gateway.lbe_mvp_first_setup"):
+    selected(name)
+    importlib.import_module(name)
+    check_loaded()
+selected("tools.mvp_exec_first_install")
+check_loaded()
 runpy.run_module("tools.mvp_exec_first_install", run_name="__main__")
 '''
 
@@ -611,6 +642,7 @@ def collect_run_proof(path,start,terminal,phase):
         six_names={'client-start.json','client-terminal.json'}|set(names[:count+1])
     c.require({q.name for q in path.iterdir() if q.name.startswith(('Direct-','REST-','MCP-'))}==set(six_names)-{'client-start.json','client-terminal.json'},'SIX receipt set drift')
     for name in six_names:wrapped(name)
+    files.update(c.qualified_phase_role_hashes(path,start,'SIX',historical=True))
     six_hashes={name:files[name] for name in six_names}
     def phase_chain(stage,expected):
         tag=stage.lower();factual('before-'+tag+'.json')
@@ -635,6 +667,7 @@ def collect_run_proof(path,start,terminal,phase):
             names=mixed_failure_names(mixed_end.get('phases'))
         c.require({q.name for q in path.iterdir()}&(c.MIXED_FILES|{'mixed-native-error.json','mixed-failure-effects.json'})==set(names),'MIXED receipt set drift')
         for name in names:wrapped(name)
+        files.update(c.qualified_phase_role_hashes(path,start,'MIXED',historical=True))
         evidence=c.digest({name:files[name] for name in names})
     else:evidence=c.digest(six_hashes)
     post=wrapped('post-effects.json')

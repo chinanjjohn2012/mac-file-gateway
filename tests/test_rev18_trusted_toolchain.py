@@ -155,16 +155,15 @@ class ActualRoleObservationTests(unittest.TestCase):
                     entry.observe_service_runtime(adapter)
 
     def test_exact_first_install_module_origin_guard(self):
+        # Adapt the retained top-level module-origin test to the same real
+        # inert dependency imports required by FIX-001. No actual initializer.
+        from test_rev18_fix001 import FirstInstallOrigins
+        for scenario in ('foreign-tools','exact'):
+            with self.subTest(scenario=scenario):
+                FirstInstallOrigins().exercise(scenario)
+
+    def test_previous_trusted_profile_kind_refused(self):
         with legacy_inputs() as (h,inputs,paths,home):
-            source=h.p/'source'
-            exact=old.put(source/'tools/mvp_exec_first_install.py',b'inert actual file')
-            wrong=old.put(h.root/'other/tools/mvp_exec_first_install.py',b'inert wrong file')
-            for candidate in (wrong,exact):
-                with self.subTest(candidate=candidate),patch.object(sys,'argv',['-c',str(source)]),patch.object(sys,'path',list(sys.path)),patch.object(entry.importlib.util,'find_spec',return_value=SimpleNamespace(origin=str(candidate))),patch.object(runpy,'run_module') as call:
-                    if candidate==wrong:
-                        with self.assertRaisesRegex(SystemExit,'source shadow'):
-                            exec(compile(local.FIRST_INSTALL_PROGRAM,'<synthetic first install>','exec'),{})
-                        call.assert_not_called()
-                    else:
-                        exec(compile(local.FIRST_INSTALL_PROGRAM,'<synthetic first install>','exec'),{})
-                        call.assert_called_once_with('tools.mvp_exec_first_install',run_name='__main__')
+            inputs['trusted_toolchain']['kind']='operator-trusted-installed-v1'
+            with self.assertRaisesRegex(ValueError,'explicit Rev1.8'):
+                local.verify_trusted_profile(inputs)

@@ -30,7 +30,7 @@ jobs:
           set -euo pipefail
           test "$(id -u)" != 0
           env -i HOME="$HOME" PATH=/usr/bin:/bin LANG=C LC_ALL=C /usr/bin/python3 -I -S -B "$RUNNER_TEMP/rc119-rev17/run_offline_t0.py" legacy
-      - name: Rev1.8 56 full-module trusted input and binding regression tests
+      - name: Rev1.8 64 full-module trusted input and binding regression tests
         if: always()
         shell: bash
         run: |

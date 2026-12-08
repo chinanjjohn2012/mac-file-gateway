@@ -71,6 +71,9 @@ class ChildRoleEvidenceTests(unittest.TestCase):
         self.actual=clients.ActualClients('test_exact_full_client_flow_and_second_run')
         self.actual.setUp(); self.addCleanup(self.actual.doCleanups)
         self.b=self.actual.b
+        self.bind_observations()
+
+    def bind_observations(self):
         self.inputs=self.b.inputs
         roles=('service_python','service_pytest','pipenv','pipenv_interpreter','pipenv_entry','s3_python','s3_pytest')
         pins={r:{'path':'/synthetic/'+r,'resolved':'/synthetic/'+r,'sha256':'a'*64} for r in roles}
@@ -94,6 +97,7 @@ class ChildRoleEvidenceTests(unittest.TestCase):
         if name==self.bad:
             if self.mode=='unknown': return 'UNKNOWN'
             if self.mode=='lookup': value['method']='parent-lookup'
+            if self.mode=='stale': value['observed_epoch']=0
             if self.mode=='mismatch':
                 r='s3_pytest' if name.endswith('-S3.json') else 'service_pytest'
                 values[r]['path']=values[r]['resolved']='/synthetic/other/'+r
@@ -115,7 +119,7 @@ class ChildRoleEvidenceTests(unittest.TestCase):
             self.assertFalse((self.actual.run_path()/'mixed-start.json').exists())
         else:
             self.assertFalse((self.actual.run_path()/'mixed-after-git.json').exists())
-        self.assertEqual(self.row('terminal.json')['terminal'] if False else c.read(self.actual.run_path()/'terminal.json')['terminal'],'UNKNOWN')
+        self.assertEqual(c.read(self.actual.run_path()/'terminal.json')['terminal'],'UNKNOWN')
 
     def test_exact_role_evidence_keeps_original_flow(self):
         self.assertEqual(self.execute(),'COMPLETED')
@@ -145,3 +149,67 @@ class ChildRoleEvidenceTests(unittest.TestCase):
 
     def test_mixed_wrong_role_no_after_group(self):
         self.bad='mixed-native-s1.json';self.mode='mismatch';self.check_blocked(self.bad)
+
+
+    def test_stale_observation_not_counted(self):
+        self.bad='Direct-S1.json';self.mode='stale';self.check_blocked(self.bad,0)
+
+    def test_missing_role_receipt_prevents_mixed(self):
+        original=self.b.before_phase
+        def before(control,phase):
+            original(control,phase)
+            if phase=='MIXED': (control.path/'child-role-Direct-S1.json').unlink()
+        self.b.before_phase=before
+        with self.assertRaises(FileNotFoundError): self.execute()
+        self.assertFalse((self.actual.run_path()/'mixed-start.json').exists())
+
+    def test_copied_role_receipt_prevents_mixed(self):
+        original=self.b.before_phase
+        def before(control,phase):
+            original(control,phase)
+            if phase=='MIXED':
+                (control.path/'child-role-REST-S1.json').write_bytes((control.path/'child-role-Direct-S1.json').read_bytes())
+        self.b.before_phase=before
+        with self.assertRaisesRegex(ValueError,'unqualified child role evidence'): self.execute()
+        self.assertFalse((self.actual.run_path()/'mixed-start.json').exists())
+
+    def test_mixed_missing_role_receipt_prevents_terminal(self):
+        original=self.b.after_phases
+        def after(control):
+            original(control)
+            (control.path/'child-role-mixed-native-s1.json').unlink()
+        self.b.after_phases=after
+        with self.assertRaises(FileNotFoundError): self.execute()
+        self.assertFalse((self.actual.run_path()/'terminal.json').exists())
+
+    def test_mixed_original_overlap_failure_preserves_cleanup(self):
+        self.actual.overlap=False
+        self.assertEqual(self.execute(),'UNKNOWN')
+        self.assertNotIn('mixed-native-s1.json',self.prompts)
+        self.assertTrue(self.row('mixed-terminal.json')['service_closed'])
+        self.assertFalse((self.actual.run_path()/'mixed-after-git.json').exists())
+
+    def test_ordinary_nonzero_preserves_qualified_predecessor(self):
+        self.actual.failure=('REST','S1',{'exit_code':1,'stdout':'1 failed in 0.1s'})
+        self.assertEqual(self.execute(),'FAILED')
+        self.assertEqual(self.prompts,['Direct-S1.json'])
+        self.assertEqual(self.row('client-terminal.json')['observed_success_count'],1)
+        self.assertFalse((self.actual.run_path()/'child-role-REST-S1.json').exists())
+
+
+class ChildRoleHistoryTests(unittest.TestCase):
+    def test_current_role_evidence_sealed_and_historical_loss_denies_reuse(self):
+        from test_repeatable_phase_history import HistoryTests
+        h=HistoryTests('test_two_actual_client_flows_with_real_history')
+        h.setUp();self.addCleanup(h.doCleanups)
+        probe=ChildRoleEvidenceTests('test_exact_role_evidence_keeps_original_flow')
+        probe.actual=h.client;probe.b=h.b;probe.bind_observations();self.addCleanup(probe.doCleanups)
+        self.assertEqual(h.b.execute(),'COMPLETED')
+        root=h.client.run_path()
+        proof=c.read(root/'run-proof.json')['raw']
+        for name in probe.prompts:
+            name='child-role-'+name
+            self.assertEqual(proof['files'][name],c.digest(c.read(root/name)))
+        h.reconcile()
+        (root/'child-role-REST-S3.json').unlink()
+        with self.assertRaises((ValueError,FileNotFoundError)):h.reconcile()

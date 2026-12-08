@@ -229,6 +229,7 @@ def worker(c,adapter,root,args,six,mixed):
     if phase=='SIX':
         six.run(control,adapter.prepared)
     else:
+        c.qualified_phase_role_hashes(run,start,'SIX')
         mixed.run(control,adapter.prepared,six=vars(six),six_path=root/'clients/observe_dev003_six_rev15.py')
     observe_service_runtime(adapter)
     control.reserve(0)

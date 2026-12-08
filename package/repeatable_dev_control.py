@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import sys
 import time
 from contextlib import contextmanager
 
@@ -31,6 +32,7 @@ MIXED_FILES = frozenset(["mixed-start.json", "mixed-terminal.json", "mixed-nativ
     for kind in ("git", "read-before", "write", "read-after")])
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
 HEX = re.compile(r"[0-9a-f]{64}\Z")
+CHILD_ROLE_PROFILE = "operator-trusted-installed-v2"
 
 
 def require(ok, why):
@@ -329,6 +331,126 @@ def diagnose(coordinator):
     return result
 
 
+def child_role_inputs(path, start, *, historical=False):
+    """Use the exact already authorized run input, not the current environment.
+
+    Legacy records keep their original evidence grade; actual new adapter
+    admission requires CHILD_ROLE_PROFILE. No fallback from a missing record.
+    """
+    value=read(path/'preflight.json')
+    require(set(value)=={'binding','raw'} and value['binding']==run_binding(start)
+            and type(value['raw']) is dict, 'child role preflight binding missing')
+    pre=value['raw']; inputs=pre['inputs']
+    require(digest(pre)==start['preflight_sha256'] and type(inputs) is dict
+            and digest(inputs)==start['inputs_sha256']
+            and pre['inputs_sha256']==start['inputs_sha256'], 'child role preflight drift')
+    if 'trusted_toolchain' not in inputs:
+        # Retained old history and inert generic controller T0 only. The real
+        # LocalAdapter never admits an input without its exact current profile.
+        return None
+    profile=inputs['trusted_toolchain']
+    require(type(profile) is dict, 'invalid trusted profile')
+    if historical and profile.get('kind')=='operator-trusted-installed-v1':
+        return None
+    require(profile.get('kind')==CHILD_ROLE_PROFILE, 'stale child role profile')
+    return inputs
+
+
+def child_roles(name):
+    if re.fullmatch(r'(Direct|REST|MCP)-S3\.json',name):
+        return ('pipenv','pipenv_interpreter','pipenv_entry','s3_python','s3_pytest')
+    if re.fullmatch(r'(Direct|REST|MCP)-S1\.json',name) or name=='mixed-native-s1.json':
+        return ('service_python','service_pytest')
+    return ()
+
+
+def expected_child_roles(inputs,name):
+    roles=child_roles(name)
+    require(bool(roles),'unknown child role receipt')
+    pins=inputs['pins']; installations=inputs['trusted_toolchain']['installations']
+    versions={'service_pytest':inputs['runtime'][2],'s3_pytest':inputs['runtime'][3],
+              'pipenv_entry':installations['pipenv']['version']}
+    return {role:{'path':pins[role]['resolved' if role=='pipenv' else 'path'],
+                  'resolved':pins[role]['resolved'],
+                  'version':versions[role] if role in versions else installations[role]['version']}
+            for role in roles}
+
+
+def observed_child_shape(value,start,recorded_epoch,roles):
+    def text(v,minimum=1,maximum=2000):
+        return type(v) is str and minimum<=len(v.strip())<=maximum and not any(ord(ch)<32 for ch in v)
+    return (type(value) is dict and set(value)=={'method','child_pid','observed_epoch','source','roles'}
+            and value['method']=='same-child-observed'
+            and type(value['child_pid']) is int and value['child_pid']>0
+            and type(value['observed_epoch']) is int
+            and start['started_epoch']<=value['observed_epoch']<=recorded_epoch<=start['expires_epoch']
+            and text(value['source'],20) and type(value['roles']) is dict
+            and set(value['roles'])==set(roles)
+            and all(type(row) is dict and set(row)=={'path','resolved','version'}
+                    and text(row['path']) and Path(row['path']).is_absolute()
+                    and text(row['resolved']) and Path(row['resolved']).is_absolute()
+                    and text(row['version'],maximum=200) for row in value['roles'].values()))
+
+
+def successful_child_receipt(name,raw):
+    if not child_roles(name):
+        return False
+    result=raw.get('result')
+    return (type(result) is dict and result.get('status')=='exited'
+            and result.get('executed') is True and type(result.get('exit_code')) is int
+            and result['exit_code']==0 and (name=='mixed-native-s1.json'
+                                           or raw.get('observed_success') is True))
+
+
+def qualified_child_role_hash(path,start,inputs,name):
+    binding=run_binding(start)
+    raw=read(path/name)
+    require(set(raw)=={'binding','raw'} and raw['binding']==binding and type(raw['raw']) is dict
+            and successful_child_receipt(name,raw['raw']),'missing original successful child receipt')
+    row=read(path/('child-role-'+name))
+    require(set(row)=={'binding','raw'} and row['binding']==binding and type(row['raw']) is dict,
+            'wrong child role run binding')
+    proof=row['raw']; expected=expected_child_roles(inputs,name)
+    require(set(proof)=={'receipt','receipt_sha256','inputs_sha256','recorded_epoch','status','observation'}
+            and proof['receipt']==name and proof['receipt_sha256']==digest(raw)
+            and proof['inputs_sha256']==start['inputs_sha256']
+            and type(proof['recorded_epoch']) is int and proof['status']=='OPERATOR_OBSERVED_MATCH'
+            and observed_child_shape(proof['observation'],start,proof['recorded_epoch'],expected)
+            and proof['observation']['roles']==expected, 'unqualified child role evidence: '+name)
+    return digest(row)
+
+
+def qualified_phase_role_hashes(path,start,phase,*,historical=False):
+    """Rebind every qualified affected success before advancing/sealing.
+
+    This does not promote raw exit zero or authenticate the human observer.
+    Unknown/failing runs are not repaired; old proof schemas are preserved.
+    """
+    inputs=child_role_inputs(path,start,historical=historical)
+    if inputs is None:return {}
+    require(phase in ('SIX','MIXED'),'unknown child role phase')
+    binding=run_binding(start)
+    def bound(name):
+        row=read(path/name)
+        require(set(row)=={'binding','raw'} and row['binding']==binding
+                and type(row['raw']) is dict,'wrong child role run binding')
+        return row
+    terminal=bound('client-terminal.json' if phase=='SIX' else 'mixed-terminal.json')['raw']
+    require(terminal.get('terminal') in ('COMPLETED','FAILED'),'phase lacks known terminal for child role qualification')
+    if phase=='SIX':
+        count=terminal.get('observed_success_count')
+        require(type(count) is int and (count==18 if terminal['terminal']=='COMPLETED' else 0<=count<18),
+                'invalid qualified SIX count')
+        names=[f'{route}-S{i}.json' for i in range(1,7) for route in ('Direct','REST','MCP')][:count]
+    else:
+        names=['mixed-native-s1.json'] if terminal['terminal']=='COMPLETED' else []
+    hashes={}
+    for name in names:
+        if not child_roles(name):continue
+        hashes['child-role-'+name]=qualified_child_role_hash(path,start,inputs,name)
+    return hashes
+
+
 class Run:
     def __init__(self, path, start, domain):
         self.path = path
@@ -366,12 +488,74 @@ class Run:
         require(not self.closed and time.time() + seconds <= self.start["expires_epoch"]
                 and now + seconds <= self.until
                 and now + seconds <= self.phase_begin + CAPS[self.phase], "budget/terminal gate")
+        # The unchanged MIXED client saves the child result even in its
+        # exceptional finally path. Never request evidence or raise for
+        # qualification from that raw save. Its next positive budget gate
+        # (after the original overlap oracle, before any after-group effect)
+        # must instead qualify the completed child. No prompt during cleanup
+        # or zero-second preservation checks.
+        if (seconds>0 and self.phase=="MIXED"
+                and os.path.lexists(self.path/'mixed-native-s1.json')
+                and not os.path.lexists(self.path/'mixed-terminal.json')):
+            name='mixed-native-s1.json'
+            row=read(self.path/name)
+            require(set(row)=={'binding','raw'} and row['binding']==self.binding()
+                    and type(row['raw']) is dict,'wrong mixed child receipt')
+            if successful_child_receipt(name,row['raw']):
+                inputs=child_role_inputs(self.path,self.start)
+                if inputs is not None:
+                    if not os.path.lexists(self.path/('child-role-'+name)):
+                        self.record_child_roles(name,row['raw'])
+                    qualified_child_role_hash(self.path,self.start,inputs,name)
+                    self.check_records()
+                    now=time.monotonic()
+                    require(time.time()+seconds<=self.start['expires_epoch']
+                            and now+seconds<=self.until
+                            and now+seconds<=self.phase_begin+CAPS[self.phase], 'budget/terminal gate')
+
+    def record_child_roles(self,name,raw):
+        if not successful_child_receipt(name,raw):
+            return
+        inputs=child_role_inputs(self.path,self.start)
+        if inputs is None:return
+        expected=expected_child_roles(inputs,name)
+        receipt=read(self.path/name)
+        require(receipt=={'binding':self.binding(),'raw':raw},'child receipt drift')
+        receipt_sha=digest(receipt)
+        self.reserve(0)
+        observation=None
+        try:
+            if sys.stdin.isatty():
+                # No expected path is offered as a prefilled "observation".
+                # Only actual same-command evidence; UNKNOWN is an honest stop.
+                text=input(f'Run {self.start["run_id"]} receipt={name} sha256={receipt_sha}. '
+                           'Actual same-child evidence only: JSON method=same-child-observed, '
+                           'child_pid (pytest process), observed_epoch, source (how this exact invocation '
+                           'and related wrapper were observed), roles with actual path/resolved/version for '
+                           +','.join(expected)+'. No secrets, no lookup/pin copy. UNKNOWN if not observed: ')
+                if len(text)<=16384:
+                    observation=json.loads(text) if text!='UNKNOWN' else None
+        except (ValueError,EOFError,KeyboardInterrupt):
+            observation=None
+        now=int(time.time())
+        valid=observed_child_shape(observation,self.start,now,expected)
+        status=('OPERATOR_OBSERVED_MATCH' if valid and observation['roles']==expected
+                else 'MISMATCH' if valid else 'UNKNOWN')
+        self.check_records()
+        require(digest(read(self.path/name))==receipt_sha
+                and child_role_inputs(self.path,self.start)==inputs,'child input/receipt drift')
+        save(self.path/('child-role-'+name),{'binding':self.binding(),'raw':{
+             'receipt':name,'receipt_sha256':receipt_sha,'inputs_sha256':self.start['inputs_sha256'],
+             'recorded_epoch':now,'status':status,'observation':observation if valid else None}})
+        require(status=='OPERATOR_OBSERVED_MATCH','child role evidence not qualified: '+name)
+        self.reserve(0)
 
     def record_six(self, name, raw):
         self.check_records()
         require(self.phase == "SIX" and name in SIX_FILES, "wrong SIX record")
         require(type(raw) is dict, "wrong receipt type")
         save(self.path / name, {"binding": self.binding(), "raw": raw})
+        self.record_child_roles(name,raw)
 
     def record_mixed(self, name, raw):
         self.check_records()
@@ -413,6 +597,7 @@ class Run:
                     type(terminal.get("observed_success_count")) is int and
                     terminal["observed_success_count"] == 18 and
                     terminal.get("listener_stopped") is True, "SIX terminal not eligible")
+            qualified_phase_role_hashes(self.path,self.start,"SIX")
         save(self.path / (phase.lower() + "-entry.json"), evidence)
         self.phase = phase
         self.phase_begin = time.monotonic()
@@ -438,6 +623,9 @@ class Run:
                     terminal_record.get("service_closed") is True and
                     terminal_record.get("overlap_witnessed") is True and
                     terminal_record.get("phases") == ["before", "during", "after"], "MIXED not eligible")
+        if terminal in ("COMPLETED","FAILED"):
+            qualified_phase_role_hashes(self.path,self.start,"SIX")
+            if self.phase=="MIXED":qualified_phase_role_hashes(self.path,self.start,"MIXED")
         record = dict(self.binding(), terminal=terminal, phase=self.phase, evidence_sha256=evidence_sha256)
         post = self.path / "post-effects.json"
         if os.path.lexists(post):

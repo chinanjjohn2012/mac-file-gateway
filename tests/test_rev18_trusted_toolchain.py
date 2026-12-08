@@ -1,10 +1,14 @@
 """Rev1.8 synthetic full-module input contract. No startup code is executed."""
 import os
+import sys
+import runpy
+from types import SimpleNamespace
 from pathlib import Path
 import unittest
 from unittest.mock import patch
 import repeatable_dev_control as c
 import repeatable_dev_local as local
+import repeatable_dev_entry as entry
 import test_repeatable_local as old
 from test_rev17_fix_findings import legacy_inputs
 
@@ -102,3 +106,65 @@ class TrustedToolchainTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'ambient selector'):local.check_environment('/usr/bin')
         with patch.dict(os.environ,{'PATH':'/usr/bin','HOME':'/safe','SETUPTOOLS_USE_DISTUTILS':'stdlib'},clear=True):
             with self.assertRaisesRegex(ValueError,'ambient selector'):local.check_environment('/usr/bin')
+
+
+class ActualRoleObservationTests(unittest.TestCase):
+    def setup_observation(self,h,inputs,paths,stack):
+        inputs['trusted_toolchain']['installations']['service_python']['version']=sys.version.split()[0]
+        inputs['runtime']=[sys.implementation.cache_tag,sys.implementation.cache_tag,'1.2.3','1.2.3']
+        adapter=SimpleNamespace(inputs=inputs,paths=paths,prepared=h.p)
+        entries={name:str(paths[role]) for name,role in entry.SERVICE_ENTRIES.items()}
+        stack.enter_context(patch.object(sys,'executable',str(paths['service_python'])))
+        stack.enter_context(patch.object(sys,'prefix',str(paths['service_python'].parent.parent)))
+        stack.enter_context(patch.object(sys,'base_prefix',str(h.root/'base')))
+        stack.enter_context(patch.dict(sys.modules,{name:SimpleNamespace(__file__=origin) for name,origin in entries.items()}))
+        stack.enter_context(patch.object(entry.importlib.metadata,'distribution',return_value=SimpleNamespace(version='1.2.3',locate_file=lambda name:paths['service_pytest'])))
+        return adapter,entries
+
+    def test_actual_loaded_roles_and_version_match(self):
+        from contextlib import ExitStack
+        with legacy_inputs() as (h,inputs,paths,home),ExitStack() as stack:
+            adapter,entries=self.setup_observation(h,inputs,paths,stack)
+            value=entry.observe_service_runtime(adapter)
+            self.assertEqual(value['entries'],entries)
+            self.assertEqual(set(value['loaded']),set(entries))
+            entry.verify_service_runtime_witness(adapter,value)
+            value['python_version']='wrong'
+            with self.assertRaisesRegex(ValueError,'runtime observation mismatch'):
+                entry.verify_service_runtime_witness(adapter,value)
+
+    def test_actual_lookup_and_loaded_role_contradiction(self):
+        from contextlib import ExitStack
+        with legacy_inputs() as (h,inputs,paths,home),ExitStack() as stack:
+            adapter,entries=self.setup_observation(h,inputs,paths,stack)
+            sys.modules.pop('httpx2')
+            with patch.object(entry.importlib.util,'find_spec',return_value=SimpleNamespace(origin=entries['httpx2'])):
+                self.assertNotIn('httpx2',entry.observe_service_runtime(adapter)['loaded'])
+            foreign=old.put(h.root/'other/httpx2/__init__.py',b'inert other')
+            sys.modules['httpx2']=SimpleNamespace(__file__=str(foreign))
+            with self.assertRaisesRegex(ValueError,'runtime observation mismatch'):
+                entry.observe_service_runtime(adapter)
+
+    def test_known_protected_source_shadow_refuses(self):
+        from contextlib import ExitStack
+        with legacy_inputs() as (h,inputs,paths,home),ExitStack() as stack:
+            adapter,_=self.setup_observation(h,inputs,paths,stack)
+            foreign=old.put(h.root/'other/gateway/__init__.py',b'inert shadow')
+            with patch.dict(sys.modules,{'gateway':SimpleNamespace(__file__=str(foreign))}):
+                with self.assertRaisesRegex(ValueError,'protected product source shadow'):
+                    entry.observe_service_runtime(adapter)
+
+    def test_exact_first_install_module_origin_guard(self):
+        with legacy_inputs() as (h,inputs,paths,home):
+            source=h.p/'source'
+            exact=old.put(source/'tools/mvp_exec_first_install.py',b'inert actual file')
+            wrong=old.put(h.root/'other/tools/mvp_exec_first_install.py',b'inert wrong file')
+            for candidate in (wrong,exact):
+                with self.subTest(candidate=candidate),patch.object(sys,'argv',['-c',str(source)]),patch.object(sys,'path',list(sys.path)),patch.object(entry.importlib.util,'find_spec',return_value=SimpleNamespace(origin=str(candidate))),patch.object(runpy,'run_module') as call:
+                    if candidate==wrong:
+                        with self.assertRaisesRegex(SystemExit,'source shadow'):
+                            exec(compile(local.FIRST_INSTALL_PROGRAM,'<synthetic first install>','exec'),{})
+                        call.assert_not_called()
+                    else:
+                        exec(compile(local.FIRST_INSTALL_PROGRAM,'<synthetic first install>','exec'),{})
+                        call.assert_called_once_with('tools.mvp_exec_first_install',run_name='__main__')

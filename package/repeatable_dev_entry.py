@@ -1,4 +1,4 @@
-"""Rev1.5 candidate entry. Run only in an explicitly qualified/authorized session.
+"""Rev1.8 candidate entry. Run only in an explicitly qualified/authorized session.
 
 Bootstrap is a trusted, already selected base Python -B -I -S child process.
 No sourcing, auto retry, installation or reset. Diagnostic never authorizes.
@@ -10,6 +10,8 @@ from __future__ import annotations
 import argparse
 import fcntl
 import hashlib
+import importlib.metadata
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -103,6 +105,66 @@ def bind_modules(root, package_sha):
     return c,local,workflow,six,mixed
 
 
+SERVICE_ENTRIES = {'pytest':'service_pytest','httpx2':'httpx2','uvicorn':'uvicorn','mcp':'mcp'}
+
+
+def expected_service_runtime(adapter):
+    """Only necessary roles, already bound by the approved input envelope."""
+    inputs=adapter.inputs
+    return {'executable':str(adapter.paths['service_python']),
+            'prefix':str(adapter.paths['service_python'].parent.parent),
+            'python_version':inputs['trusted_toolchain']['installations']['service_python']['version'],
+            'cache_tag':inputs['runtime'][0], 'pytest_version':inputs['runtime'][2],
+            'entries':{name:inputs['pins'][role]['resolved'] for name,role in SERVICE_ENTRIES.items()}}
+
+
+def verify_service_runtime_witness(adapter,value):
+    expected=expected_service_runtime(adapter)
+    need(type(value) is dict and set(value)==set(expected)|{'loaded'}
+         and all(value[k]==v for k,v in expected.items())
+         and type(value['loaded']) is list and all(type(x) is str for x in value['loaded'])
+         and len(value['loaded'])==len(set(value['loaded']))
+         and set(value['loaded'])<=set(SERVICE_ENTRIES),
+         'selected service runtime observation mismatch')
+
+
+def observe_service_runtime(adapter):
+    """Sample actual current interpreter and named module origins, never
+    emulate sys.path/site or import an arbitrary candidate to establish trust.
+    Called only inside the separately authorized ordinary phase process.
+    Lookups are not claims about the full loaded graph or a child process.
+    """
+    need(sys.prefix!=sys.base_prefix,'wrong selected service venv')
+    actual={'executable':sys.executable,'prefix':sys.prefix,
+            'python_version':sys.version.split()[0],'cache_tag':sys.implementation.cache_tag,
+            'entries':{},'loaded':[]}
+    for name in SERVICE_ENTRIES:
+        if name in sys.modules:
+            origin=getattr(sys.modules[name],'__file__',None)
+            actual['loaded'].append(name)
+        else:
+            spec=importlib.util.find_spec(name)
+            origin=None if spec is None else spec.origin
+        need(type(origin) is str and Path(origin).is_absolute(),'missing selected service package origin')
+        actual['entries'][name]=str(Path(origin).resolve(strict=True))
+    dist=importlib.metadata.distribution('pytest')
+    need(str(Path(dist.locate_file('pytest/__init__.py')).resolve(strict=True))==actual['entries']['pytest'],
+         'selected pytest distribution mismatch')
+    actual['pytest_version']=dist.version
+    verify_service_runtime_witness(adapter,actual)
+    # Product source may already be loaded by the original client on a later
+    # admission. A known foreign gateway module is never an installed-role
+    # exception. The source tree itself is checked by check_immutable.
+    source=adapter.prepared/'source/gateway'
+    for name,module in tuple(sys.modules.items()):
+        if name=='gateway' or name.startswith('gateway.'):
+            origin=getattr(module,'__file__',None)
+            need(type(origin) is str and Path(origin).is_absolute()
+                 and Path(origin).resolve(strict=True).is_relative_to(source),
+                 'observed protected product source shadow')
+    return actual
+
+
 def dispatch(control,adapter,root,package_sha,bundle_path,bundle_sha,phase):
     """One child, one phase. Parent retains lock; child inherits same lock FD."""
     c=__import__('repeatable_dev_control')
@@ -125,6 +187,7 @@ def dispatch(control,adapter,root,package_sha,bundle_path,bundle_sha,phase):
     witness=c.read(control.path/(phase.lower()+'-worker-start.json'))
     need(witness['binding']==control.binding() and witness['raw']['phase']==phase
          and type(witness['raw']['pid']) is int and witness['raw']['pid']>0,'phase worker evidence missing')
+    verify_service_runtime_witness(adapter,witness['raw'].get('runtime_observation'))
     control.reserve(0)
 
 
@@ -155,12 +218,20 @@ def worker(c,adapter,root,args,six,mixed):
     adapter.check_immutable(); adapter.verify_phase_inputs(control,phase); verify_package(root,args.package_sha256); control.reserve()
     need(Path(sys.executable)==adapter.paths['service_python'] and Path(sys.prefix)==adapter.paths['service_python'].parent.parent and sys.prefix!=sys.base_prefix,'wrong selected service interpreter')
     need(not os.path.lexists(run/'terminal.json'),'run already terminal')
-    c.save(run/(phase.lower()+'-worker-start.json'),{'binding':control.binding(),'raw':{'pid':os.getpid(),'phase':phase}})
-    control.admission_check=lambda fresh=False,mixed_stage=None: adapter.verify_active_inputs(control,phase,fresh=fresh,mixed_stage=mixed_stage)
+    observation=observe_service_runtime(adapter)
+    c.save(run/(phase.lower()+'-worker-start.json'),{'binding':control.binding(),
+           'raw':{'pid':os.getpid(),'phase':phase,'runtime_observation':observation}})
+    def admission(fresh=False,mixed_stage=None):
+        adapter.verify_active_inputs(control,phase,fresh=fresh,mixed_stage=mixed_stage)
+        observe_service_runtime(adapter)
+        control.reserve()
+    control.admission_check=admission
     if phase=='SIX':
         six.run(control,adapter.prepared)
     else:
         mixed.run(control,adapter.prepared,six=vars(six),six_path=root/'clients/observe_dev003_six_rev15.py')
+    observe_service_runtime(adapter)
+    control.reserve(0)
     # FD remains held until normal child process exit; no explicit unlock.
 
 
@@ -177,7 +248,7 @@ def main(argv=None):
     child=sub.add_parser('phase'); child.add_argument('--run-id',required=True); child.add_argument('--phase',choices=('SIX','MIXED'),required=True); child.add_argument('--lock-fd',type=int,required=True)
     args=p.parse_args(argv)
     need(sys.flags.isolated and sys.dont_write_bytecode and (args.mode=='phase' or sys.flags.no_site),'use the exact trusted child interpreter flags')
-    need(os.getuid()==os.geteuid()!=0,'nonroot required')
+    need(os.getuid()==os.geteuid()!=0 and os.getgid()==os.getegid(),'matching nonroot UID/GID required')
     os.umask(0o077)
     root=Path(__file__).resolve(strict=True).parent
     c,local,workflow,six,mixed=bind_modules(root,args.package_sha256)
@@ -196,7 +267,7 @@ def main(argv=None):
     if args.mode=='phase':
         worker(c,adapter,root,args,six,mixed); return 0
     adapter.check_immutable()
-    need(Path(sys.executable)==adapter.paths['base_python'],'wrong trusted base interpreter')
+    need(Path(sys.executable)==adapter.paths['base_python'] and sys.version.split()[0]==adapter.inputs['trusted_toolchain']['installations']['base_python']['version'],'wrong trusted base interpreter or version')
     if args.mode=='reconcile':
         need(c.ID.fullmatch(args.run_id) is not None,'bad reconciliation ID')
         result=local.reconcile_prior(adapter,args.run_id)

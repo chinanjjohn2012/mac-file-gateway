@@ -23,6 +23,12 @@ class PhaseTests(unittest.TestCase):
         self.adapter=types.SimpleNamespace(coordinator=self.b.coord,prepared=self.root,session=self.b.session,
             inputs=self.b.inputs,paths={'service_python':Path('/synthetic/venv/bin/python')},check_immutable=lambda:None,verify_phase_inputs=lambda *a:None)
         self.calls=[]
+        observed={'executable':'/synthetic/venv/bin/python','prefix':'/synthetic/venv',
+                  'python_version':'synthetic','cache_tag':'synthetic','pytest_version':'synthetic',
+                  'entries':{name:'/synthetic/'+name for name in e.SERVICE_ENTRIES}}
+        for name,value in [('expected_service_runtime',observed),
+                           ('observe_service_runtime',dict(observed,loaded=[]))]:
+            p=patch.object(e,name,return_value=value);p.start();self.addCleanup(p.stop)
 
     def new_run(self):
         return c.new_run(self.b.coord,self.b.session,'r1',{},self.b.session['inputs_sha256'],'f'*64)

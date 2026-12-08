@@ -334,6 +334,19 @@ def verify_python_startup(inputs, paths, pins, scope=None):
               and paths['pipenv_entry'].parent.name == 'pipenv', 'wrong Pipenv package entry')
 
 
+# Preserve the original run_module entrypoint and ordinary selected interpreter.
+# Check the one protected setup module's actual origin, not all installed imports.
+FIRST_INSTALL_PROGRAM = '''import importlib.util, runpy, sys
+from pathlib import Path
+source = Path(sys.argv.pop(1))
+sys.path.insert(0, str(source))
+spec = importlib.util.find_spec("tools.mvp_exec_first_install")
+if spec is None or not isinstance(spec.origin, str) or Path(spec.origin).resolve(strict=True) != source/"tools/mvp_exec_first_install.py":
+    raise SystemExit("protected first-install source shadow")
+runpy.run_module("tools.mvp_exec_first_install", run_name="__main__")
+'''
+
+
 def verify_go_ancestors(prepared):
     project=prepared/'workspace/go-project'
     c.require(project.resolve(strict=True)==project and project.is_dir(),'Go fixture root drift')
@@ -882,7 +895,7 @@ class LocalAdapter:
         label='first-install-'+str(path.relative_to(control.path)).replace('/','-')
         rc,raw,e=self.command(control,label,
             [self.paths['service_python'],'-B','-I','-c',
-             'import runpy,sys;sys.path.insert(0,sys.argv.pop(1));runpy.run_module("tools.mvp_exec_first_install",run_name="__main__")',
+             FIRST_INSTALL_PROGRAM,
              str(self.prepared/'source'),'--config-dir',path,'--confirm-first-install','--confirm-gateway-stopped'],self.prepared/'source')
         expected={'status':'first_install_provisioned','state':'exec-state','owner_lock':'owner.lock','exec_enabled':False,'native_command_executed':False}
         ok=rc==0 and json.loads(raw)==expected

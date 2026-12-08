@@ -29,6 +29,12 @@ def put(path,raw,mode=0o600):
     return path
 
 
+def trusted_profile():
+    return {'design':c.DESIGN,'kind':l.TRUSTED_TOOLCHAIN_KIND,'scope':l.TRUSTED_TOOLCHAIN_SCOPE,
+            'installations':{role:{'version':'synthetic-1','provenance':'inert test installation'} for role in l.TOOL_ROLES},
+            'note':'Synthetic declared trust in the exact inert installations.'}
+
+
 class LocalTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory(prefix='rev15-local-')
@@ -90,13 +96,19 @@ class LocalTests(unittest.TestCase):
             'service_python':executable(service/'bin/python'), 'pipenv':executable(self.root/'tools/pipenv'),
             'go':executable(self.root/'tools/go'),'git':executable(self.root/'tools/git'),
             's3_python':executable(s3/'bin/python')}
+        s3.chmod(0o700)
         paths['product_git']=paths['git']
+        paths['pipenv_interpreter']=executable(self.root/'pipenv-env/bin/python')
+        put(paths['pipenv'], ('#!'+str(paths['pipenv_interpreter'])+'\n').encode(),0o700)
+        paths['pipenv_entry']=put(self.root/'pipenv-env/lib/python3.13/site-packages/pipenv/__init__.py',b'inert pipenv\n')
+        paths['pipenv_pyvenv']=put(self.root/'pipenv-env/pyvenv.cfg',('home = '+str(paths['base_python'].parent)+'\ninclude-system-site-packages = true\n').encode())
         (self.p/'workspace/go-project').mkdir(mode=0o700)
         real_which=l.shutil.which
         lookup=patch.object(l.shutil,'which',side_effect=lambda name,path=None: str(paths['product_git']) if path is not None else real_which(name))
         lookup.start();self.addCleanup(lookup.stop)
-        paths['service_pyvenv']=put(service/'pyvenv.cfg',b'include-system-site-packages = false\n')
-        paths['s3_pyvenv']=put(s3/'pyvenv.cfg',b'include-system-site-packages = false\n')
+        cfg=('home = '+str(paths['base_python'].parent)+'\ninclude-system-site-packages = false\n').encode()
+        paths['service_pyvenv']=put(service/'pyvenv.cfg',cfg)
+        paths['s3_pyvenv']=put(s3/'pyvenv.cfg',cfg)
         for role,env,name in (('service_pytest',service,'pytest'),('s3_pytest',s3,'pytest'),('httpx2',service,'httpx2'),('uvicorn',service,'uvicorn'),('mcp',service,'mcp')):
             paths[role]=put(env/'lib/python3.13/site-packages'/name/'__init__.py',b'synthetic\n')
         tool=put(self.p/'private/mvp-exec-tools.json',json.dumps({'executables':{'python':str(paths['service_python']),'pipenv':str(paths['pipenv']),'go':str(paths['go'])}}).encode())
@@ -108,7 +120,7 @@ class LocalTests(unittest.TestCase):
                 cfgs[p]=l.hash_file(Path(p))
         system=str(paths['git'].parent.parent/'etc/gitconfig');cfgs[system]=None
         inputs={'pins':{k:{'path':str(v),'resolved':str(v),'sha256':sha(v.read_bytes())} for k,v in paths.items()},
-            'startup':{str(d):{} for k in ('service_pytest','s3_pytest') for d in (paths[k].parent.parent,paths[k].parent.parent.parent)},
+            'trusted_toolchain':trusted_profile(),
             'git_configs':cfgs,'git_system_configs':{'git':system,'product_git':system},'tools_sha256':sha(tool.read_bytes()),'expected_venv_sha256':sha(expect.read_bytes())}
         return inputs,paths,home
 
@@ -120,11 +132,11 @@ class LocalTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'source bytes drift'):
                 l.verify_pins(inputs,self.p)
 
-    def test_new_startup_hook_refuses(self):
+    def test_trusted_installed_startup_hook_allowed(self):
         inputs,paths,home=self.pins()
-        put(paths['service_pytest'].parent.parent/'unexpected.pth',b'not executed\n')
-        with patch.dict(os.environ,{'HOME':str(home),'PATH':str(paths['git'].parent)},clear=True),self.assertRaisesRegex(ValueError,'startup selector drift'):
-            l.verify_pins(inputs,self.p)
+        put(paths['service_pytest'].parent.parent/'ordinary.pth',b'import inert_never_executed\n')
+        with patch.dict(os.environ,{'HOME':str(home),'PATH':str(paths['git'].parent)},clear=True):
+            self.assertEqual(l.verify_pins(inputs,self.p),paths)
 
     def test_venv_system_site_refuses_even_with_updated_pin(self):
         inputs,paths,home=self.pins(); p=paths['s3_pyvenv'];raw=b'include-system-site-packages = true\n';put(p,raw);inputs['pins']['s3_pyvenv']['sha256']=sha(raw)
@@ -138,17 +150,13 @@ class LocalTests(unittest.TestCase):
 
     def test_pipenv_script_interpreter_bound(self):
         inputs,paths,home=self.pins()
-        interpreter=put(self.root/'pipenv-env/bin/python',b'synthetic interpreter',0o700)
-        raw=('#!'+str(interpreter)+'\n').encode();put(paths['pipenv'],raw,0o700)
-        inputs['pins']['pipenv']['sha256']=sha(raw)
         with patch.dict(os.environ,{'HOME':str(home),'PATH':str(paths['git'].parent)},clear=True):
+            self.assertEqual(l.verify_pins(inputs,self.p),paths)
+            raw=b'#!/usr/bin/env python\n'
+            put(paths['pipenv'],raw,0o700)
+            inputs['pins']['pipenv']['sha256']=sha(raw)
             with self.assertRaisesRegex(ValueError,'unbound Pipenv interpreter'):
                 l.verify_pins(inputs,self.p)
-            inputs['pins']['pipenv_interpreter']={'path':str(interpreter),'resolved':str(interpreter),'sha256':sha(interpreter.read_bytes())}
-            inputs['startup'][str(paths['pipenv'].parent)]={}
-            cfg=put(interpreter.parent.parent/'pyvenv.cfg',b'include-system-site-packages = false\n')
-            inputs['pins']['pipenv_pyvenv']={'path':str(cfg),'resolved':str(cfg),'sha256':sha(cfg.read_bytes())}
-            self.assertEqual(l.verify_pins(inputs,self.p)['pipenv_interpreter'],interpreter)
 
     def test_environment_selectors(self):
         with patch.dict(os.environ,{'PATH':'/usr/bin:/bin','HOME':'/safe'},clear=True):

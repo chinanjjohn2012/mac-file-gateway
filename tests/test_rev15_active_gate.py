@@ -60,7 +60,7 @@ class ActiveMixedTests(unittest.TestCase):
 
 class PipenvContextTests(unittest.TestCase):
     def test_nonvenv_shebang_with_unbound_user_site_refuses(self):
-        b=inputs.SelectedInputTests('test_known_pinned_startup')
+        b=inputs.SelectedInputTests('test_trusted_installed_startup_not_enumerated')
         b.setUp()
         try:
             interpreter=old.put(b.b.root/'ordinary-python/bin/python',b'synthetic interpreter',0o700)
@@ -68,7 +68,6 @@ class PipenvContextTests(unittest.TestCase):
             old.put(b.paths['pipenv'],raw,0o700)
             b.inputs['pins']['pipenv']['sha256']=old.sha(raw)
             b.inputs['pins']['pipenv_interpreter']={'path':str(interpreter),'resolved':str(interpreter),'sha256':old.sha(interpreter.read_bytes())}
-            b.inputs['startup'][str(b.paths['pipenv'].parent)]={}
             for relative in ('Library/Python/3.13/lib/python/site-packages',' .local/lib/python3.13/site-packages'.strip()):
                 old.put(b.home/relative/'unlisted.pth',b'# synthetic user-site hook\n')
             with self.assertRaises(ValueError):b.verify()

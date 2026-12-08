@@ -6,10 +6,22 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 import zipfile
-import test_fix004_startup as startup
 import test_repeatable_local as legacy
+import repeatable_dev_local as local
+import tempfile
+from types import SimpleNamespace
 
-NS = startup.NS
+NS = vars(local)
+
+class startup:
+    @staticmethod
+    def sha(p): return legacy.sha(p.read_bytes())
+
+    @staticmethod
+    @contextmanager
+    def fixture():
+        with tempfile.TemporaryDirectory() as d:
+            yield SimpleNamespace(top=Path(d).resolve(),write=legacy.put)
 
 @contextmanager
 def case_lookup(aliases):
@@ -69,29 +81,12 @@ class Rev17FixFindings(unittest.TestCase):
             prepared=m.top/'Prepared'
             private=prepared/'private'
             s3=prepared/'workspace/py-pipenv/.venv'
-            for p in (private,s3):
-                p.mkdir(parents=True)
-                p.chmod(0o775)
+            for p in (private,s3): p.mkdir(parents=True)
             scope=NS['InstalledInputScope'](prepared)
             alias=m.top/'prepared'
             with case_lookup([(alias,prepared)]):
                 for p in (private,s3):
-                    with self.subTest(path=p.name):
-                        with self.assertRaisesRegex(ValueError,'unsafe protected startup directory'):
-                            NS['startup_directory_trace'](alias/p.relative_to(prepared),scope)
-
-    def test_protected_trace_metadata_kept_under_case_alias(self):
-        with startup.fixture() as m:
-            prepared=m.top/'Prepared'
-            private=prepared/'private';private.mkdir(parents=True)
-            scope=NS['InstalledInputScope'](prepared)
-            alias=m.top/'prepared'
-            with case_lookup([(alias,prepared)]):
-                current=NS['startup_directory_trace'](alias/'private',scope)
-                previous=copy.deepcopy(current)
-                previous['chain'][-1][2][2] += 10000
-                self.assertNotEqual(NS['startup_trace_identity'](current,scope),
-                                    NS['startup_trace_identity'](previous,scope))
+                    self.assertTrue(scope.protected(alias/p.relative_to(prepared)))
 
     def test_distinct_case_and_aliased_installed_descendant_positive(self):
         with startup.fixture() as m:
@@ -108,26 +103,16 @@ class Rev17FixFindings(unittest.TestCase):
             with case_lookup([(alt,prepared)]):
                 alias=alt/pkg.relative_to(prepared)
                 self.assertEqual(scope.read(alias),startup.sha(pkg))
-                NS['startup_directory_trace'](alias.parent,scope)
 
-    def test_selected_pth_archive_writability_and_real_drift(self):
+    def test_trusted_installed_pth_archive_without_inventory(self):
         with legacy_inputs() as (h,inputs,paths,home):
             site=paths['service_pytest'].parent.parent
-            archive=site/'known-installed.zip'
+            archive=site/'ordinary-installed.zip'
             with zipfile.ZipFile(archive,'w',compression=zipfile.ZIP_STORED) as z:
                 z.writestr('inert.txt','not executable')
-            selector=legacy.put(site/'known-archive.pth',b'known-installed.zip\n',0o644)
-            inputs['startup'][str(site)][selector.name]=startup.sha(selector)
-            inputs['startup_archives']={str(archive):startup.sha(archive)}
-            archive.chmod(0o644)
+            legacy.put(site/'ordinary.pth',b'ordinary-installed.zip\n',0o666)
+            archive.chmod(0o666)
             self.assertEqual(NS['verify_pins'](inputs,h.p),paths)
-            for mode in (0o664,0o666):
-                archive.chmod(mode)
-                with self.subTest(mode=oct(mode)):
-                    self.assertEqual(NS['verify_pins'](inputs,h.p),paths)
-            archive.write_bytes(b'changed')
-            with self.assertRaisesRegex(ValueError,'startup archive drift'):
-                NS['verify_pins'](inputs,h.p)
 
     def test_selected_git_include_writability_and_real_drift(self):
         with legacy_inputs() as (h,inputs,paths,home):
@@ -143,13 +128,8 @@ class Rev17FixFindings(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'Git config drift'):
                 NS['verify_pins'](inputs,h.p)
 
-    def test_unselected_extra_archive_and_config_remain_strict(self):
+    def test_unselected_extra_git_config_remains_strict(self):
         with legacy_inputs() as (h,inputs,paths,home):
-            archive=legacy.put(h.root/'not-selected.zip',b'inert archive',0o666)
-            inputs['startup_archives']={str(archive):startup.sha(archive)}
-            with self.assertRaisesRegex(ValueError,'unsafe bound input'):
-                NS['verify_pins'](inputs,h.p)
-            archive.chmod(0o644)
             config=legacy.put(home/'not-selected.cfg',b'[core]\n',0o666)
             inputs['git_configs'][str(config)]=startup.sha(config)
             with self.assertRaisesRegex(ValueError,'unsafe bound input'):

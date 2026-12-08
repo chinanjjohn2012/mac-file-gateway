@@ -29,14 +29,14 @@ class SelectedInputTests(unittest.TestCase):
     def verify(self):
         return l.verify_pins(self.inputs,self.b.p)
 
-    def test_service_s3_customization_package_and_bytecode(self):
+    def test_service_s3_trusted_installed_customization_forms(self):
         for role in ('service_pytest','s3_pytest'):
             site=self.paths[role].parent.parent
             for rel in ('sitecustomize/__init__.py','sitecustomize.pyc','usercustomize/__init__.py','usercustomize.pyc'):
                 with self.subTest(role=role,rel=rel):
                     p=old.put(site/rel,b'inert fixture\n')
                     try:
-                        with self.assertRaises(ValueError): self.verify()
+                        self.verify()
                     finally:
                         p.unlink()
                         if p.parent!=site:p.parent.rmdir()
@@ -49,13 +49,12 @@ class SelectedInputTests(unittest.TestCase):
                     with self.assertRaises(ValueError): self.verify()
                 finally:p.unlink()
 
-    def test_known_pinned_startup(self):
+    def test_trusted_installed_startup_not_enumerated(self):
         site=self.paths['service_pytest'].parent.parent
-        p=old.put(site/'sitecustomize.py',b'# reviewed inert customization\n')
-        self.inputs['startup'][str(site)][p.name]=old.sha(p.read_bytes())
+        p=old.put(site/'sitecustomize.py',b'# trusted inert customization\n')
         self.verify()
-        p.write_bytes(b'# changed\n')
-        with self.assertRaises(ValueError):self.verify()
+        p.write_bytes(b'# ordinary internal change, not a selected role pin\n')
+        self.verify()
 
     def test_restricted_ambient_selectors(self):
         for name in ('SSH_AUTH_SOCK','WORKON_HOME','HTTPS_PROXY','http_proxy','ALL_PROXY','ACTIONS_ID_TOKEN_REQUEST_URL','ACTIONS_ID_TOKEN_REQUEST_TOKEN'):

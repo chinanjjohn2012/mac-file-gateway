@@ -1,4 +1,4 @@
-"""Rev1.5 local adapter candidate; NO current native grant.
+"""Rev1.8 trusted-toolchain DEV adapter; NO current native grant.
 
 Trusted operator/approved same-UID model, not a sandbox. A must bind actual
 private evidence and separately qualified package/session before use. All
@@ -25,14 +25,14 @@ from repeatable_dev_workflow import raw_record, mixed_failure_names
 MANIFEST_BLOB = '83fd4ec0a2189e037c8143121d9c445de95d80c4'
 REQUIRED_ROLES = {'base_python', 'service_python', 'pipenv', 'go', 'git', 's3_python',
                   'product_git', 'service_pyvenv', 's3_pyvenv', 'service_pytest', 's3_pytest',
-                  'httpx2', 'uvicorn', 'mcp'}
-TOOL_ROLES = {'base_python', 'service_python', 'pipenv', 'go', 'git', 'product_git', 's3_python'}
+                  'httpx2', 'uvicorn', 'mcp', 'pipenv_interpreter', 'pipenv_pyvenv', 'pipenv_entry'}
+TOOL_ROLES = {'base_python', 'service_python', 'pipenv', 'go', 'git', 'product_git', 's3_python', 'pipenv_interpreter'}
 PRODUCT_GIT_PATH = '/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin'
 FORBIDDEN_PREFIX = ('PYTHON', 'PIPENV_', 'PIP_', 'GIT_', 'GO', 'DYLD_', 'LD_', 'VIRTUAL_ENV',
                     'CONDA', 'UV_', 'PYTEST_', 'BASH_ENV', 'ENV', 'MCP_', 'XDG_CONFIG_HOME',
                     'XDG_CACHE_HOME', 'PYENV', 'ASDF', 'MISE', '__PYVENV_LAUNCHER__',
                     'WORKON_HOME', 'SSH_AUTH_SOCK', 'SSH_AGENT_PID', 'HTTP_PROXY', 'HTTPS_PROXY',
-                    'ALL_PROXY', 'NO_PROXY', 'ACTIONS_ID_TOKEN_')
+                    'ALL_PROXY', 'NO_PROXY', 'ACTIONS_ID_TOKEN_', 'SETUPTOOLS_USE_DISTUTILS')
 LEGACY_NAMES = ('EVENT_CONSUMED.txt', 'private/exec-state', 'mixed/private/exec-state', 'reports')
 
 
@@ -251,591 +251,87 @@ def legacy_inventory(root):
     return result
 
 
-def verify_startup_directory(path, expected, reader=None):
-    """Bound, non-executing check of startup selectors in a selected import root.
-
-    Known reviewed .pth and source customization files are allowed by exact
-    digest. Other importable forms (packages, bytecode, native extensions,
-    links) are not part of this narrow qualified startup model.
-    """
-    c.require(type(expected) is dict and path.is_absolute() and path.resolve(strict=True)==path
-              and path.is_dir(), 'bad selected startup directory')
-    reader = hash_file if reader is None else reader
-    actual={}
-    for q in path.iterdir():
-        name=q.name
-        if any(name==module or name.startswith(module+'.') for module in ('sitecustomize','usercustomize')):
-            c.require(name in ('sitecustomize.py','usercustomize.py'), 'unqualified customization form')
-        elif not name.endswith('.pth'):
-            continue
-        c.require(name in expected, 'startup selector drift')
-        actual[name]=reader(q,2*1024**2)
-    c.require(actual==expected, 'startup selector drift')
-
-
 def mixed_directory_identities(root):
     return {name:c.dir_identity(root/name) for name in ('','.git','py-direct','py-direct/src')}
 
 
-# Rev1.6: narrow, offline-verifiable Homebrew startup profile. No launch here.
-BREW_ROOT = Path('/opt/homebrew')
-MAC_LIBRARY_SITE = Path('/Library/Python/3.14/site-packages')
-BREW_PROFILE = 'homebrew-python3.14.7-pipenv2026.7.1'
-BREW_SELECTOR_HASHES = {
-    'sitecustomize.py': 'cbf9d8d0f07943b63ed5e5983e2b33d91fadc54251e66df7eb7c31f1b816b5d6',
-    'distutils-precedence.pth': '2638ce9e2500e572a5e0de7faed6661eb569d1b696fcba07b0dd223da5f5d224',
-    'homebrew_deps.pth': 'bc44ac0adf4ae1932ff005ab5cb4ccc98d61796441b10f0566c01d9da58d723e',
-}
+# Rev1.8 input schema. No old-profile fallback or internal loader simulation.
+TRUSTED_TOOLCHAIN_KIND = 'operator-trusted-installed-v1'
+TRUSTED_TOOLCHAIN_SCOPE = 'ordinary-startup-and-dependencies-of-bound-installations'
 
 
-def brew_layout():
-    cellar = BREW_ROOT/'Cellar/python@3.14/3.14.7'
-    framework = cellar/'Frameworks/Python.framework/Versions/3.14'
-    pipenv = BREW_ROOT/'Cellar/pipenv/2026.7.1/libexec'
-    return cellar, framework, pipenv
-
-
-def startup_path(value):
-    c.require(type(value) is str and value.startswith('/') and str(Path(value)) == value
-              and '..' not in Path(value).parts and value != '/', 'noncanonical startup spelling')
-    return Path(value)
-
-
-def approved_brew_link(path, raw):
-    """Only the named layout aliases; exact observed raw hops are separately pinned."""
-    cellar, framework, pipenv = brew_layout()
-    target = Path(os.path.normpath(str(path.parent/raw)))
-    framework_site = framework/'lib/python3.14/site-packages'
-    cellar_site = cellar/'lib/python3.14/site-packages'
-    global_site = BREW_ROOT/'lib/python3.14/site-packages'
-    fixed = {pipenv/'lib64': pipenv/'lib', framework_site: cellar_site,
-             BREW_ROOT/'opt/python@3.14': cellar, cellar_site: global_site,
-             global_site: cellar_site}
-    if path in fixed:
-        return target == fixed[path]
-    for formula in ('certifi', 'python-tk@3.14', 'python-gdbm@3.14'):
-        root = BREW_ROOT/'Cellar'/formula
-        if path == BREW_ROOT/'opt'/formula:
-            return target.parent == root and bool(re.fullmatch(r'[0-9][A-Za-z0-9._-]*', target.name))
-    return False
-
-
-def startup_directory_trace(path, scope=None):
-    """Pin physical directory identities and every raw hop, including absent tails.
-
-    Called only for bounded, separately approved startup inputs. This is not a
-    race-free sandbox. No selector code or interpreter is executed.
-    """
-    scope = InstalledInputScope() if scope is None else scope
-    path = startup_path(str(path))
-    todo = list(path.parts[1:]); current = Path('/'); chain = []; links = 0
-    def metadata(st):
-        return [st.st_dev, st.st_ino, st.st_uid, st.st_gid, stat.S_IMODE(st.st_mode)]
-    def directory(p, st):
-        c.require(stat.S_ISDIR(st.st_mode), 'unsafe startup directory')
-        if scope.protected(p):
-            c.require(st.st_uid in (0, os.geteuid()) and not st.st_mode & 0o022,
-                      'unsafe protected startup directory')
-        chain.append([str(p), 'directory', metadata(st)])
-    directory(current, current.lstat())
-    while todo:
-        c.require(len(chain) < 256, 'startup link chain too long')
-        part = todo.pop(0)
-        if part == '.': continue
-        if part == '..':
-            c.require(current != Path('/'), 'startup alias escapes root')
-            current = current.parent; continue
-        q = current/part
-        try:
-            st = q.lstat()
-        except FileNotFoundError:
-            c.require(not os.path.lexists(path), 'startup presence drift')
-            return {'resolved': None, 'chain': chain, 'missing': str(q)}
-        if stat.S_ISLNK(st.st_mode):
-            links += 1; raw = os.readlink(q)
-            c.require(links <= 24 and approved_brew_link(q, raw), 'unapproved startup alias')
-            if scope.protected(q):
-                c.require(st.st_uid in (0, os.geteuid()), 'untrusted protected startup alias owner')
-            # A link to an absent target is not an approved absent optional root.
-            try:
-                real = q.resolve(strict=True)
-            except (OSError, RuntimeError) as e:
-                raise ValueError('dangling or looped startup alias') from e
-            c.require(real.is_dir() and real.is_relative_to(BREW_ROOT), 'startup alias escapes Homebrew')
-            chain.append([str(q), 'link', metadata(st), raw])
-            target = Path(raw)
-            if target.is_absolute():
-                current = Path('/'); todo = list(target.parts[1:]) + todo
-            else:
-                todo = list(target.parts) + todo
-        else:
-            directory(q, st); current = q
-    c.require(path.resolve(strict=True) == current, 'startup path changed while checking')
-    return {'resolved': str(current), 'chain': chain, 'missing': None}
-
-
-def startup_trace_identity(trace, scope):
-    """Retain raw metadata in the profile, compare installed path identity only."""
-    c.require(type(trace) is dict and set(trace) == {'resolved','chain','missing'}
-              and type(trace['chain']) is list, 'invalid startup trace')
-    chain = []
-    for row in trace['chain']:
-        c.require(type(row) is list and len(row) in (3,4)
-                  and row[1] in ('directory','link')
-                  and len(row) == (4 if row[1]=='link' else 3)
-                  and type(row[2]) is list and len(row[2]) == 5
-                  and all(type(x) is int and x >= 0 for x in row[2]),
-                  'invalid startup trace row')
-        q = Path(row[0])
-        c.require(str(q)==row[0] and q.is_absolute(), 'invalid startup trace path')
-        metadata = row[2] if scope.protected(q) else row[2][:2]
-        chain.append([row[0],row[1],metadata,*row[3:]])
-    return {'resolved':trace['resolved'],'missing':trace['missing'],'chain':chain}
-
-
-def verify_homebrew_startup(inputs, paths, pins, scope=None):
-    """Exact reviewed profile only. Private qualification must separately establish
-    necessary startup effects and source/cache provenance; not dynamic graph proof.
-    """
-    scope = InstalledInputScope() if scope is None else scope
-    profile = inputs['homebrew_startup']
-    c.require(type(profile) is dict and set(profile) == {'design', 'kind', 'directories', 'contexts', 'sources', 'caches'}
-              and profile['design'] == c.DESIGN and profile['kind'] == BREW_PROFILE,
-              'unsupported Homebrew startup profile')
-    for key in ('directories','contexts','sources','caches'):
-        c.require(type(profile[key]) is dict, 'invalid startup profile field')
-    c.require('SETUPTOOLS_USE_DISTUTILS' not in os.environ, 'unqualified startup environment selector')
-    # CPython site.check_enableusersite() also requires matching real and
-    # effective process credentials. Do not infer user-site reachability
-    # from the venv cfg alone. This exact Homebrew profile supports only
-    # ordinary nonroot, matching-ID launches; legacy profiles stay unchanged.
-    c.require(os.getuid() == os.geteuid() != 0 and os.getgid() == os.getegid(),
-              'Homebrew user-site eligibility requires matching nonroot UID/GID')
-    cellar, base, pipenv = brew_layout()
-    base_exe = base/'bin/python3.14'; wrapper = pipenv/'bin/pipenv'
-    c.require(paths.get('base_python') == base_exe and pins['base_python']['resolved'] == str(base_exe)
-              and paths.get('pipenv_interpreter') == pipenv/'bin/python'
-              and pins['pipenv']['resolved'] == str(wrapper), 'unqualified Homebrew executable layout')
-    c.require(all(pins[r]['sha256'] == pins['base_python']['sha256'] for r in
-                  ('service_python','s3_python','pipenv_interpreter')), 'unexpected Python executable bytes')
-    c.require(pins['pipenv_interpreter']['resolved'] == str(base_exe), 'unexpected Pipenv interpreter')
-    # Byte hashes do not bind permission bits. The exact launch chain must
-    # not change the credentials that were just checked. Recheck resolved
-    # file modes on every existing startup admission, with no execution.
-    for role in ('base_python','service_python','s3_python','pipenv_interpreter','pipenv'):
-        mode = Path(pins[role]['resolved']).lstat().st_mode
-        c.require(stat.S_ISREG(mode) and not mode & (stat.S_ISUID | stat.S_ISGID),
-                  'privilege-changing startup executable')
-    # The exceptional profile must affirmatively bind the wrapper itself,
-    # not merely a separately pinned interpreter beside a non-script file.
-    c.require(scope.read(wrapper) == pins['pipenv']['sha256'], 'Pipenv wrapper bytes drift')
-    with wrapper.open('rb') as stream:
-        first = stream.readline(4097)
-    c.require(first == b'#!' + str(paths['pipenv_interpreter']).encode('utf-8') + b'\n',
-              'Homebrew wrapper requires exact absolute Python shebang')
-    startup = inputs['startup']; archive_pins = inputs.get('startup_archives', {})
-    c.require(type(startup) is dict and type(archive_pins) is dict, 'missing startup inventory')
-    traces = profile['directories']; seen = {}; needed_dirs = set(); needed_roots = set(); needed_archives = set()
-    def bound(q):
-        name = str(q); needed_dirs.add(name)
-        if name not in seen:
-            c.require(name in traces, 'missing startup directory binding')
-            current = startup_directory_trace(q, scope)
-            c.require(startup_trace_identity(current, scope) == startup_trace_identity(traces[name], scope),
-                      'startup directory/link identity drift')
-            seen[name] = current
-        resolved = seen[name]['resolved']
-        return Path(resolved) if resolved is not None else None
-    def root(q):
-        name = str(q); needed_roots.add(name); real = bound(q)
-        c.require(name in startup, 'missing startup selector inventory')
-        c.require((real is None) == (startup[name] is None), 'startup root presence mismatch')
-        return name
-    def lib_roots(prefix):
-        roots = []
-        for libname in ('lib','lib64'):
-            lib = prefix/libname; bound(lib)
-            for suffix in ('python3.14','python3.14/site-packages','python3.14/lib-dynload'):
-                roots.append(root(lib/suffix))
-            archive = lib/'python314.zip'; needed_archives.add(str(archive))
-            # This narrow profile does not qualify a selectable Python zip.
-            c.require(str(archive) in archive_pins and archive_pins[str(archive)] is None
-                      and not os.path.lexists(archive), 'unqualified startup archive')
-        return roots
-    base_roots = lib_roots(base)
-    # opt prefix rewrites in the observed sitecustomize source.
-    opt = BREW_ROOT/'opt/python@3.14'; bound(opt)
-    opt_base = opt/'Frameworks/Python.framework/Versions/3.14'
-    c.require(bound(opt) == cellar and bound(opt_base) == base, 'Homebrew opt selection drift')
-    base_roots += lib_roots(opt_base)
-    base_site = root(cellar/'lib/python3.14/site-packages')
-    global_site = root(BREW_ROOT/'lib/python3.14/site-packages')
-    lib_site = root(MAC_LIBRARY_SITE)
-    home = Path(os.environ['HOME'])
-    user_site = root(home/'Library/Python/3.14/lib/python/site-packages')
-    local_site = root(home/'.local/lib/python3.14/site-packages')
-    certifi = root(BREW_ROOT/'opt/certifi/lib/python3.14/site-packages')
-    splits = [root(BREW_ROOT/'opt'/name/'libexec') for name in ('python-tk@3.14','python-gdbm@3.14')]
-    wrapper_dir = root(wrapper.parent)
-    # The exact observed aliases must still select their known physical endpoints.
-    c.require(bound(pipenv/'lib64') == bound(pipenv/'lib') and bound(pipenv/'lib') is not None
-              and bound(base/'lib/python3.14/site-packages') == bound(cellar/'lib/python3.14/site-packages')
-              and bound(cellar/'lib/python3.14/site-packages') is not None, 'Homebrew alias endpoint mismatch')
-    role_roots = {}; system_site = {}
-    c.require(paths['service_python'].parent.parent != paths['s3_python'].parent.parent
-              and all(not paths[r].parent.parent.is_relative_to(BREW_ROOT) for r in ('service_python','s3_python')),
-              'service and S3 must remain separate real venvs')
-    for role, cfgrole in (('service_python','service_pyvenv'),('s3_python','s3_pyvenv'),('pipenv_interpreter','pipenv_pyvenv')):
-        executable = paths[role]; real = Path(pins[role]['resolved']); prefix = executable.parent.parent
-        c.require(bound(prefix) == prefix and bound(executable.parent) == executable.parent,
-                  'selected venv directory redirected')
-        cfg = prefix/'pyvenv.cfg'
-        c.require(paths.get(cfgrole) == cfg and scope.read(cfg,65536) == pins[cfgrole]['sha256'], 'selected venv cfg drift')
-        for q in {executable.parent/'pyvenv.cfg', real.parent/'pyvenv.cfg', real.parent.parent/'pyvenv.cfg', base/'pyvenv.cfg'} - {cfg}:
-            c.require(not os.path.lexists(q), 'alternate interpreter cfg')
-        values = {}
-        for line in cfg.read_text().splitlines():
-            key, sep, value = line.partition('=')
-            if sep: values.setdefault(key.strip().lower(), []).append(value.strip())
-        keys = values.get('include-system-site-packages', [])
-        c.require(keys in (['false'], ['true']) and (keys == ['false'] or role == 'pipenv_interpreter'),
-                  'venv isolation required outside Pipenv wrapper')
-        system_site[role] = keys == ['true']
-        homes = values.get('home', [])
-        c.require(len(homes) == 1, 'unqualified venv home')
-        home_bin = startup_path(homes[0].strip())
-        c.require(home_bin in (base/'bin', opt/'bin') and bound(home_bin) is not None,
-                  'unqualified Homebrew venv home')
-        c.require(not os.path.lexists(home_bin/'pyvenv.cfg'), 'alternate home cfg')
-        if home_bin == opt/'bin':
-            # Homebrew formula bin is versioned; its actual directory is bound.
-            c.require(bound(home_bin).is_relative_to(cellar), 'Homebrew home escaped selected version')
-        role_roots[role] = lib_roots(prefix)
-    # Rev1.6: inventory does not imply that .pth files execute. Only the
-    # explicitly supported site-processing stages below apply their effects.
-    checked = {}; inventoried = set(); expected_homebrew_site = bound(base/'lib/python3.14')
-    c.require(expected_homebrew_site is not None and startup[str(base/'lib/python3.14')].get('sitecustomize.py') == BREW_SELECTOR_HASHES['sitecustomize.py'],
-              'missing reviewed Homebrew sitecustomize')
-    c.require(startup[str(pipenv/'lib/python3.14/site-packages')].get('homebrew_deps.pth') == BREW_SELECTOR_HASHES['homebrew_deps.pth']
-              and startup[str(pipenv/'lib/python3.14/site-packages')].get('distutils-precedence.pth') == BREW_SELECTOR_HASHES['distutils-precedence.pth'],
-              'missing reviewed Pipenv startup selectors')
-    def inventory(name):
-        q = startup_path(name); root(q); actual = bound(q); expected = startup[name]
-        if name in inventoried: return actual
-        inventoried.add(name)
-        if actual is None: return None
-        c.require(type(expected) is dict, 'bad startup selector inventory')
-        identity = tuple(seen[name]['chain'][-1][2][:2])
-        if identity in checked:
-            c.require(checked[identity] == expected, 'aliased selector inventory disagrees')
-        else:
-            verify_startup_directory(actual, expected, scope.read); checked[identity] = expected
-        for file, sha in expected.items():
-            st = (actual/file).lstat()
-            if st.st_uid not in (0, os.geteuid()):
-                c.require(not scope.protected_file(actual/file, st), 'untrusted protected startup selector owner')
-            if file in ('sitecustomize.py','usercustomize.py'):
-                c.require(file == 'sitecustomize.py' and sha == BREW_SELECTOR_HASHES[file]
-                          and actual == expected_homebrew_site, 'unknown customization effect')
-        return actual
-    for name in sorted(needed_roots): inventory(name)
-    c.require(set(archive_pins) == needed_archives, 'unexpected startup archive inventory')
-    # The known customization rewrites Cellar site-packages to the global
-    # spelling. Require the same physical endpoint; never assume a prefix
-    # rewrite preserves selection when the actual directories differ.
-    c.require(bound(Path(global_site)) == bound(Path(base_site)), 'Homebrew global site rewrite changes physical root')
-
-    contexts = profile['contexts']; sources = profile['sources']; caches = profile['caches']; seen_caches = set()
-    stdlib = [n for n in base_roots if not n.endswith('/site-packages')]
-    common = stdlib + splits
-    wanted = {'service': ('service_python', {'pytest','httpx2','uvicorn','mcp'}),
-              'direct': ('service_python', {'pytest'}), 's3': ('s3_python', {'pytest'}),
-              'pipenv': ('pipenv_interpreter', {'pipenv'})}
-    c.require(set(contexts) == set(sources) == set(wanted), 'missing invocation-specific startup binding')
-    def source_candidates(names, module):
-        found = set()
-        for name in names:
-            actual = bound(Path(name))
-            if actual is None: continue
-            for q in actual.glob(module + '.*'):
-                c.require(q.name == module+'.py', 'unqualified alternative startup source')
-                found.add(q)
-            pkg = actual/module
-            if pkg.is_dir() or pkg.is_symlink():
-                c.require(bound(pkg)==pkg, 'redirected startup package')
-                init = pkg/'__init__.py'
-                c.require(init.is_file(), 'unqualified namespace/startup package')
-                c.require(not any(p.name!='__init__.py' for p in pkg.glob('__init__.*')), 'unqualified alternative package source')
-                found.add(init)
-        return found
-    def source_at(ctx, module, names):
-        c.require(type(sources[ctx]) is dict and module in sources[ctx], 'missing necessary startup source selections')
-        pin = sources[ctx][module]
-        c.require(type(pin) is dict and set(pin)=={'path','sha256'} and c.is_digest(pin['sha256']), 'invalid startup source pin')
-        source = startup_path(pin['path'])
-        if module == 'site':
-            c.require(source == expected_homebrew_site/'site.py', 'unqualified base site source')
-        c.require(source_candidates(names,module) == {source}, 'startup source missing, competing or changed at required stage')
-        st = source.lstat()
-        c.require((st.st_uid in (0, os.geteuid()) or not scope.protected_file(source, st))
-                  and scope.read(source,2*1024**2) == pin['sha256'],
-                  'startup source missing, competing or changed at required stage')
-        return source
-
-    def actions(name):
-        # CPython 3.14.7 site.addpackage decodes utf-8-sig before recognizing
-        # import prefixes. Reject undecodable text rather than guessing locale.
-        actual = inventory(name)
-        if actual is None: return []
-        result = []
-        for file, sha in sorted(startup[name].items()):
-            if file in ('sitecustomize.py','usercustomize.py'): continue
-            selector = actual/file
-            c.require(not file.startswith('.') and not getattr(selector.lstat(), 'st_flags', 0) & getattr(stat, 'UF_HIDDEN', 0),
-                      'hidden .pth processing is not qualified')
-            raw = selector.read_bytes()
-            c.require(hashlib.sha256(raw).hexdigest() == sha, 'startup selector bytes drift')
-            try:
-                lines = raw.decode('utf-8-sig', errors='strict').splitlines()
-            except UnicodeDecodeError as exc:
-                raise ValueError('unsupported .pth encoding') from exc
-            for line in lines:
-                if not line.strip() or line.startswith('#'): continue
-                if line.startswith(('import ','import\t')):
-                    c.require(file in ('distutils-precedence.pth','homebrew_deps.pth')
-                              and sha == BREW_SELECTOR_HASHES[file], 'unqualified executable .pth effect')
-                    if file == 'distutils-precedence.pth': result.append(('import','_distutils_hack'))
-                    else:
-                        c.require(actual == bound(pipenv/'lib/python3.14/site-packages') and inventory(certifi) is not None,
-                                  'unqualified Homebrew dependency effect')
-                        result.append(('addsitedir',certifi))
-                    continue
-                target = str(Path(os.path.normpath(str(Path(name)/line.rstrip()))))
-                c.require(target in startup, 'unbound .pth target')
-                inventory(target)
-                result.append(('append',target))
-        return result
-
-    # The actual selected stdlib is the canonical framework path. Other
-    # possible lexical roots can guard against competitors, but cannot
-    # establish that a required source is reachable earlier in startup.
-    initial_std = [str(base/'lib/python3.14'), str(base/'lib/python3.14/lib-dynload')]
-    for name in stdlib:
-        physical = bound(Path(name))
-        c.require(physical is None or physical in {bound(Path(n)) for n in initial_std},
-                  'ambiguous alternate stdlib root')
-    base_sites = [n for n in base_roots if n.endswith('/site-packages')] + [base_site,global_site]
-
-    for ctx, (role, modules) in wanted.items():
-        initial = list(common) + list(role_roots[role])
-        if role == 'pipenv_interpreter': initial += [wrapper_dir]
-        if system_site[role]: initial += base_sites + [lib_site,user_site,local_site]
-        required = set(initial)
-        active = {n for n in initial_std if bound(Path(n)) is not None}
-        executed_imports = set(); processing = set()
-        prefix = paths[role].parent.parent
-        venv_sites = [n for n in role_roots[role] if n.endswith('/site-packages')]
-        primary_site = str(prefix/'lib/python3.14/site-packages')
-        c.require(bound(Path(primary_site)) is not None, 'missing selected venv site')
-
-        def append_target(target):
-            physical = inventory(target)
-            # System/user-site permission belongs only to the wrapper. A
-            # plain .pth cannot quietly make the other venvs non-isolated.
-            if not system_site[role]:
-                local = Path(target).is_relative_to(prefix) and (physical is None or physical.is_relative_to(prefix))
-                std = target in stdlib and (physical is None or physical in {bound(Path(n)) for n in initial_std})
-                c.require(local or std, 'isolated venv .pth escapes selected roots')
-            required.add(target)
-            if physical is not None: active.add(target)
-            # IMPORTANT: a plain path append does not process its .pth files.
-
-        def addsite(group):
-            present = [n for n in dict.fromkeys(group) if inventory(n) is not None]
-            if not present: return
-            physical = inventory(present[0])
-            c.require(all(inventory(n) == physical for n in present), 'ambiguous alternate site directory')
-            c.require(physical not in processing, 'recursive startup addsitedir effect')
-            processing.add(physical)
-            try:
-                # Alias-equivalent lexical site roots must have equivalent
-                # ordered effects (including the physical relative target).
-                sequences = [actions(n) for n in present]
-                def effects(seq):
-                    return [(kind, inventory(value) if kind in ('append','addsitedir') else value) for kind,value in seq]
-                c.require(all(effects(seq)==effects(sequences[0]) for seq in sequences), 'ambiguous aliased .pth effect')
-                required.update(group); active.update(present)
-                for i, (kind, value) in enumerate(sequences[0]):
-                    if kind == 'append':
-                        for seq in sequences: append_target(seq[i][1])
-                    elif kind == 'addsitedir':
-                        c.require(role == 'pipenv_interpreter', 'isolated venv unexpected dependency addsitedir')
-                        addsite([value])
-                    else:
-                        # The known distutils hook executes at this exact
-                        # ordered stage, before later certifi/user/global roots.
-                        source_at(ctx,value,active)
-                        executed_imports.add(value)
-            finally:
-                processing.remove(physical)
-
-        # site.venv adds the selected venv site first; the subsequent main
-        # pass adds usersite (only in the wrapper), then venv/base sites.
-        # Treat the alternate macOS user/global candidates conservatively;
-        # they cannot satisfy required earlier imports merely by being pinned.
-        addsite(venv_sites)
-        if system_site[role]: addsite([user_site])
-        addsite(venv_sites)
-        if system_site[role]:
-            # /Library and .local are optional candidate roots, not assumed
-            # to be active in this framework Python. Unknown effects there
-            # are refused until separately supported by an exact profile.
-            for optional in (lib_site,local_site):
-                c.require(not startup[optional] or not any(n.endswith('.pth') for n in startup[optional]),
-                          'ambiguous optional site processing')
-            addsite([n for n in base_sites if n != global_site])
-        # The reviewed sitecustomize source must be reachable before its
-        # own path rewrite/addsitedir and split-module append effects.
-        source_at(ctx,'sitecustomize',active)
-        if system_site[role]: addsite([global_site])
-        for name in splits:
-            if inventory(name) is not None: active.add(name)
-        if role == 'pipenv_interpreter' and inventory(wrapper_dir) is not None: active.add(wrapper_dir)
-        names = contexts[ctx]
-        c.require(type(names) is list and all(type(n) is str for n in names)
-                  and len(names) == len(set(names)) and set(names) == required,
-                  'incomplete or unexpected invocation root inventory')
-        modules = modules | executed_imports | {'site','sitecustomize'}
-        if ctx == 'pipenv' and certifi in required: modules.add('certifi')
-        c.require(type(sources[ctx]) is dict and set(sources[ctx]) == modules,
-                  'missing necessary startup source selections')
-        for module in sorted(modules):
-            # Both the reachable roots at this stage and the conservative
-            # candidate set must select the same known source. Ambiguity is
-            # rejected rather than using an arbitrary profile-supplied order.
-            source = source_at(ctx,module,active)
-            c.require(source_candidates(names,module) == {source}, 'competing startup source')
-            cache_dir = source.parent/'__pycache__'
-            if bound(cache_dir) is not None:
-                c.require(bound(cache_dir)==cache_dir, 'redirected startup cache directory')
-                for cache in cache_dir.glob(source.stem+'.*.pyc'):
-                    name = str(cache); seen_caches.add(name)
-                    st = cache.lstat()
-                    c.require(name in caches and c.is_digest(caches[name])
-                              and (st.st_uid in (0, os.geteuid()) or not scope.protected_file(cache, st))
-                              and scope.read(cache,2*1024**2)==caches[name],
-                              'unqualified startup bytecode cache')
-        for module, pin_role in ({'pytest':'service_pytest','httpx2':'httpx2','uvicorn':'uvicorn','mcp':'mcp'} if ctx=='service' else
-                                 {'pytest':'service_pytest'} if ctx=='direct' else {'pytest':'s3_pytest'} if ctx=='s3' else {}).items():
-            c.require(sources[ctx][module]['path'] == str(paths[pin_role]) and sources[ctx][module]['sha256'] == pins[pin_role]['sha256'],
-                      'selected package entry mismatch')
-    c.require(set(startup) == inventoried, 'unrelated startup root')
-    c.require(set(caches) == seen_caches, 'startup cache inventory drift')
-    c.require(set(startup) == needed_roots and set(traces) == needed_dirs, 'unexpected startup inventory')
+def verify_trusted_profile(inputs):
+    c.require(type(inputs) is dict and not {'startup','startup_archives','homebrew_startup'} & set(inputs),
+              'stale or mixed startup profile')
+    profile = inputs.get('trusted_toolchain')
+    c.require(type(profile) is dict and set(profile) == {'design','kind','scope','installations','note'}
+              and profile['design'] == c.DESIGN and profile['kind'] == TRUSTED_TOOLCHAIN_KIND
+              and profile['scope'] == TRUSTED_TOOLCHAIN_SCOPE,
+              'explicit Rev1.8 trusted toolchain profile required')
+    def factual(value, minimum=1):
+        return type(value) is str and minimum <= len(value.strip()) <= 2000 and not any(ord(ch)<32 for ch in value)
+    c.require(factual(profile['note'],20), 'missing operator trust context')
+    installations = profile['installations']
+    c.require(type(installations) is dict and set(installations) == TOOL_ROLES,
+              'missing selected installation provenance')
+    for role, record in installations.items():
+        c.require(type(record) is dict and set(record) == {'version','provenance'}
+                  and factual(record['version']) and factual(record['provenance'],4),
+                  'missing selected tool version or provenance')
+    return profile
 
 
 def verify_python_startup(inputs, paths, pins, scope=None):
-    """Check selected venv/Pipenv startup paths and conventional base roots.
+    """Bind necessary launch/venv roles, not the installed import graph.
 
-    Actual versions and additional effective import roots (including reviewed
-    .pth import effects) must be qualified in the exact input envelope. This
-    is not a proof of the complete dynamically loaded dependency graph.
+    Trusted ordinary installed startup code and dependency roots are opaque
+    here. Product/private source and fixture checks are independent.
+    No interpreter or selector is executed by this check.
     """
+    verify_trusted_profile(inputs)
     scope = InstalledInputScope() if scope is None else scope
-    if 'homebrew_startup' in inputs:
-        return verify_homebrew_startup(inputs, paths, pins, scope)
-    required=set()
-    archives=set()
-    selected_prefixes=set()
-    cfg_roles={'service_python':'service_pyvenv','s3_python':'s3_pyvenv',
-               'pipenv_interpreter':'pipenv_pyvenv'}
-    for role,cfg_role in cfg_roles.items():
-        if role not in paths:
-            continue
-        path=paths[role]; real=Path(pins[role]['resolved'])
-        prefixes={path.parent.parent,real.parent.parent}
-        for executable in (path,real):
-            c.require(not os.path.lexists(executable.parent/'pyvenv.cfg'), 'executable-directory pyvenv.cfg not qualified')
-        cfg_path=path.parent.parent/'pyvenv.cfg'
-        if os.path.lexists(cfg_path):
-            c.require(paths.get(cfg_role)==cfg_path, 'unbound interpreter pyvenv.cfg')
-            cfg=cfg_path.read_text()
-            c.require(len(cfg.encode('utf-8'))<=65536 and re.findall(r'(?im)^include-system-site-packages\s*=\s*(\S+)\s*$',cfg)==['false'], 'venv system site packages not disabled')
-            homes=re.findall(r'(?im)^home\s*=\s*([^\r\n]+)',cfg)
-            c.require(len(homes)<=1,'ambiguous venv home')
-            if homes:
-                home=Path(homes[0].strip())
-                c.require(home.is_absolute() and home.is_dir(), 'unqualified venv home')
-                prefixes.add(home.resolve(strict=True).parent)
-        else:
-            # A base interpreter can enable the actual user's site directory.
-            # This DEV controller supports only the already selected isolated
-            # venv launch form; do not infer user-site exclusion from a pin.
-            c.require(False, 'missing selected pyvenv.cfg; nonvenv startup not qualified')
-        selected_prefixes.update(prefixes)
-        for prefix in prefixes:
-            # Alternate base cfg must not silently change the selected prefix.
-            other=prefix/'pyvenv.cfg'
-            if other!=cfg_path:
-                c.require(not os.path.lexists(other), 'unbound base pyvenv.cfg')
-            for lib in (prefix/'lib',prefix/'lib64'):
-                if not os.path.lexists(lib):
-                    continue
-                c.require(lib.resolve(strict=True)==lib and lib.is_dir(),'redirected Python lib root')
-                for q in lib.iterdir():
-                    if re.fullmatch(r'python[0-9]+\.zip',q.name):
-                        archives.add(str(q))
-                    elif re.fullmatch(r'python[0-9]+\.[0-9]+',q.name):
-                        required.add(str(q))
-                        for child in ('site-packages','lib-dynload'):
-                            if os.path.lexists(q/child):required.add(str(q/child))
-    # A shebang script's directory may be sys.path[0]. Fixed fixture cwd
-    # contents are checked separately before the positive requests.
-    if 'pipenv_interpreter' in paths:
-        required.add(str(Path(pins['pipenv']['resolved']).parent))
-    required.update(str(paths[r].parent.parent) for r in ('service_pytest','s3_pytest'))
-    startup=inputs['startup']
-    c.require(type(startup) is dict and required<=set(startup),'missing startup inventory')
-    selected_sites=set()
-    for site_dir,expected in startup.items():
-        q=Path(site_dir)
-        if expected is None:
-            c.require(q.is_absolute() and not os.path.lexists(q),'new startup path')
-        else:
-            selected = site_dir in required or any(q.is_relative_to(p) for p in selected_prefixes)
-            if selected:
-                selected_sites.add(site_dir)
-            verify_startup_directory(q, expected, scope.read if selected else hash_file)
-    # Bind plain .pth path additions, including their current absence. Code
-    # import lines require the separate reviewed source/effect qualification.
-    selected_archives=set(archives)
-    for site_dir,expected in startup.items():
-        if expected is None:continue
-        for name in expected:
-            if not name.endswith('.pth'):continue
-            raw=bytearray()
-            reader=scope.read if site_dir in selected_sites else hash_file
-            c.require(reader(Path(site_dir)/name,2*1024**2,capture=raw)==expected[name],
-                      'startup selector drift')
-            for line in raw.decode('utf-8').splitlines():
-                if not line or line.startswith(('#','import ','import\t')):continue
-                target=(Path(site_dir)/line.rstrip()).resolve(strict=False)
-                c.require(str(target) in startup or str(target) in inputs.get('startup_archives',{}),'unbound .pth target')
-                # A digest-bound archive explicitly named by an already
-                # selected startup root is an installed input too. An extra
-                # archive inventory entry alone does not select it.
-                if site_dir in selected_sites and str(target) in inputs.get('startup_archives',{}):
-                    selected_archives.add(str(target))
-    approved=inputs.get('startup_archives',{})
-    c.require(type(approved) is dict and archives<=set(approved),'unbound Python zip startup input')
-    for name,expected in approved.items():
-        q=Path(name)
-        c.require(q.is_absolute(),'noncanonical startup archive')
-        if expected is None:
-            c.require(not os.path.lexists(q),'new startup archive')
-        else:
-            reader = scope.read if name in selected_archives else hash_file
-            c.require(c.is_digest(expected) and reader(q)==expected,'startup archive drift')
+    c.require(os.getuid() == os.geteuid() != 0 and os.getgid() == os.getegid(),
+              'matching nonroot UID/GID required')
+    for role in TOOL_ROLES:
+        mode = Path(pins[role]['resolved']).lstat().st_mode
+        c.require(stat.S_ISREG(mode) and not mode & (stat.S_ISUID | stat.S_ISGID),
+                  'privilege-changing selected executable')
+    for role, cfg_role in (('service_python','service_pyvenv'), ('s3_python','s3_pyvenv'),
+                           ('pipenv_interpreter','pipenv_pyvenv')):
+        path = paths[role]; real = Path(pins[role]['resolved'])
+        prefix = path.parent.parent
+        cfg_path = prefix/'pyvenv.cfg'
+        c.require(paths[cfg_role] == cfg_path and prefix.is_dir(), 'unbound interpreter pyvenv.cfg')
+        if role != 'pipenv_interpreter':
+            c.require(prefix.resolve(strict=True) == prefix and path.parent.resolve(strict=True) == path.parent,
+                      'redirected selected project venv')
+        for executable in (path, real):
+            c.require(not os.path.lexists(executable.parent/'pyvenv.cfg'),
+                      'executable-directory pyvenv.cfg not qualified')
+        alternate = real.parent.parent/'pyvenv.cfg'
+        c.require(alternate.resolve(strict=False) == cfg_path.resolve(strict=True)
+                  or not os.path.lexists(alternate), 'unbound base pyvenv.cfg')
+        raw = bytearray()
+        c.require(scope.read(Path(pins[cfg_role]['resolved']),65536,lexical=cfg_path,capture=raw)
+                  == pins[cfg_role]['sha256'], 'selected venv cfg drift')
+        values = {}
+        for line in bytes(raw).decode('utf-8').splitlines():
+            if not line.strip() or line.lstrip().startswith('#'):
+                continue
+            key, sep, value = line.partition('=')
+            c.require(bool(sep) and bool(key.strip()), 'invalid selected venv cfg')
+            key = key.strip().lower()
+            if key in ('home','include-system-site-packages'):
+                c.require(key not in values, 'ambiguous venv cfg')
+                values[key] = value.strip()
+        c.require(values.get('include-system-site-packages') in
+                  (('true','false') if role == 'pipenv_interpreter' else ('false',)),
+                  'venv system site packages not qualified')
+        home = Path(values.get('home',''))
+        c.require(home.is_absolute() and home.is_dir() and not scope.protected(home)
+                  and not scope.protected(home.resolve(strict=True)), 'unqualified venv home')
+    c.require(paths['pipenv_entry'].name == '__init__.py'
+              and paths['pipenv_entry'].parent.name == 'pipenv', 'wrong Pipenv package entry')
 
 
 def verify_go_ancestors(prepared):
@@ -927,33 +423,37 @@ def verify_selected_git_configs(configs, defaults, home, scope):
 
 def verify_pins(inputs, prepared, package_root=None, bundle_path=None):
     scope = InstalledInputScope(prepared, package_root, bundle_path)
+    verify_trusted_profile(inputs)
     pins=inputs['pins']
-    c.require(type(pins) is dict and REQUIRED_ROLES<=set(pins), 'missing selected source roles')
+    c.require(type(pins) is dict and set(pins)==REQUIRED_ROLES, 'missing or unexpected selected source roles')
     paths={}
+    wrapper=bytearray()
     for role, pin in pins.items():
         c.require(type(pin) is dict and set(pin)=={'path','resolved','sha256'} and c.is_digest(pin['sha256']), 'invalid source pin')
         path=Path(pin['path']); resolved=Path(pin['resolved'])
-        c.require(path.is_absolute() and path.parent.resolve(strict=True)==path.parent and path.resolve(strict=True)==resolved,
-                  'selected path drift')
-        selected = role in REQUIRED_ROLES | {'pipenv_interpreter','pipenv_pyvenv'}
-        observed = scope.read(resolved, lexical=path) if selected else hash_file(resolved)
-        c.require(observed==pin['sha256'], 'selected source bytes drift')
-        if role in TOOL_ROLES or role=='pipenv_interpreter':
+        c.require(path.is_absolute() and resolved.is_absolute()
+                  and str(path)==pin['path'] and str(resolved)==pin['resolved']
+                  and '..' not in path.parts and path.resolve(strict=True)==resolved
+                  and resolved.resolve(strict=True)==resolved, 'selected path drift')
+        c.require(not scope.protected(path) and not scope.protected(resolved), 'selected installed role overlaps protected path')
+        if role in TOOL_ROLES:
             c.require(os.access(path,os.X_OK), 'selected tool not executable')
         else:
-            c.require(path==resolved, 'redirected non-tool input')
+            c.require(path==resolved or role=='pipenv_pyvenv', 'redirected non-tool input')
+        observed = (scope.read(resolved,2*1024**2,lexical=path,capture=wrapper)
+                    if role=='pipenv' else scope.read(resolved,lexical=path))
+        c.require(observed==pin['sha256'], 'selected source bytes drift')
         paths[role]=path
-    # Pin the actual interpreter of a selected Pipenv script, not only its wrapper.
-    pipenv_resolved=Path(pins['pipenv']['resolved'])
-    with pipenv_resolved.open('rb') as stream:
-        first=stream.readline(4097)
-    if first.startswith(b'#!'):
-        c.require(len(first)<=4096 and first.endswith(b'\n'), 'invalid Pipenv shebang')
-        interpreter=first[2:].strip().decode('utf-8')
-        c.require(interpreter.startswith('/') and not any(x.isspace() for x in interpreter)
-                  and Path(interpreter).name!='env' and paths.get('pipenv_interpreter')==Path(interpreter),
-                  'unbound Pipenv interpreter')
+    # Use the same digest-checked wrapper bytes, never a second unbound read.
+    first = bytes(wrapper).splitlines(keepends=True)[0] if wrapper else b''
+    c.require(first.startswith(b'#!') and len(first)<=4096 and first.endswith(b'\n'),
+              'invalid Pipenv shebang')
+    interpreter=first[2:].strip().decode('utf-8')
+    c.require(interpreter.startswith('/') and not any(x.isspace() for x in interpreter)
+              and Path(interpreter).name!='env' and paths['pipenv_interpreter']==Path(interpreter),
+              'unbound Pipenv interpreter')
     c.require(paths['s3_python']==prepared/'workspace/py-pipenv/.venv/bin/python', 'S3 moved')
+    c.dir_identity(prepared/'workspace/py-pipenv/.venv')
     c.require(paths['s3_pyvenv']==paths['s3_python'].parent.parent/'pyvenv.cfg', 'S3 cfg mismatch')
     c.require(paths['service_pyvenv']==paths['service_python'].parent.parent/'pyvenv.cfg', 'service cfg mismatch')
     for role, python_role in (('service_pytest','service_python'),('s3_pytest','s3_python'),
@@ -1278,6 +778,8 @@ class LocalAdapter:
                   and type(legacy.get('evidence_refs')) is list and bool(legacy['evidence_refs']) and type(legacy.get('initial_outputs')) is dict,
                   'legacy effects unresolved')
         c.require(self.session.get('design')==c.DESIGN, 'source/contract mismatch')
+        profile=verify_trusted_profile(self.inputs)
+        c.require(owner.get('trusted_toolchain_sha256')==c.digest(profile), 'actual trusted toolchain consent missing')
         self.bundle_sha=bundle_sha
         self.bundle_path=bundle_path
         self.note=None; self.paths=None; self.control=None; self.package_check=None

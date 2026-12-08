@@ -18,7 +18,7 @@ import stat
 import time
 from contextlib import contextmanager
 
-DESIGN = "31e70613fc5411aa7278d4df21e4be60ef0c9cf3"
+DESIGN = "48fb9e2c4b9a092be780c2f0f829c7c821c3340e"
 HEAD = "033827f02aa63ea39bac962bab80d17d58760caa"
 TREE = "102cdd23d1fdaf2889761fd146cde67c9f851965"
 CAPS = {"SETUP": 900, "SIX": 2700, "MIXED": 1200}

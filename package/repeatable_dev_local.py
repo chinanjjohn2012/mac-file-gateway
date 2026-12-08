@@ -850,10 +850,13 @@ def verify_go_ancestors(prepared):
 def selected_git_include_names(raw, config, home, configs):
     """Classify explicit literal includes in the already qualified inventory.
 
-    Inspect only the digest-checked bytes of selected configuration. This
-    does not run Git, discover new files, or attest an includeIf condition.
-    The existing actual-input qualification is still required. Ambiguous
-    syntax cannot establish a new installed-role exception.
+    Inspect only digest-checked bytes of selected configuration. Follow
+    unconditional [include] edges only: a literal includeIf reference does
+    not prove that its condition is active in the qualified Git context.
+    Conditional-only targets (and their descendants) remain strict unless
+    independently reachable from a selected root by unconditional edges.
+    Actual-input qualification is still required. No Git execution, new
+    file discovery, condition evaluation, or ambiguous syntax inference.
     """
     section = False
     continued = False
@@ -868,7 +871,7 @@ def selected_git_include_names(raw, config, home, configs):
         if not line or line.startswith(('#',';')):
             continue
         if line.startswith('['):
-            section = re.fullmatch(r'\[\s*include(?:if[ \t]+"(?:[^"\\]|\\.)*")?\s*\][ \t]*(?:[;#].*)?',
+            section = re.fullmatch(r'\[\s*include\s*\][ \t]*(?:[;#].*)?',
                                    line, re.I) is not None
             continue
         if not section:

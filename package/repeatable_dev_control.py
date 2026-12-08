@@ -482,7 +482,7 @@ class Run:
         save(self.path/'effect-intent.json',value)
         append_journal(self.path.parent.parent,self.domain,self.start['run_id'],'EFFECTS',digest(value),self.path_id)
 
-    def reserve(self, seconds=300):
+    def reserve(self, seconds=300, *, after_child_observation=None):
         self.check_records()
         now = time.monotonic()
         require(not self.closed and time.time() + seconds <= self.start["expires_epoch"]
@@ -506,6 +506,11 @@ class Run:
                 if inputs is not None:
                     if not os.path.lexists(self.path/('child-role-'+name)):
                         self.record_child_roles(name,row['raw'])
+                        # A live admission supplies its existing input verifier.
+                        # The operator prompt can outlast the initial sample;
+                        # recheck actual protected inputs before returning.
+                        if after_child_observation is not None:
+                            after_child_observation()
                     qualified_child_role_hash(self.path,self.start,inputs,name)
                     self.check_records()
                     now=time.monotonic()

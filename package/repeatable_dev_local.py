@@ -1019,15 +1019,24 @@ class LocalAdapter:
             self.verify_mixed_inputs(control,'INITIAL')
 
     def verify_active_inputs(self,control,phase,*,fresh=False,mixed_stage=None):
-        self.check_immutable()
-        self.verify_private_state(control,phase,fresh=fresh)
-        if phase=='SIX':
-            c.require(mixed_stage is None,'MIXED stage on SIX admission')
-            f.inspect_workspace(self.prepared/'workspace',self.inputs['expected_venv_sha256'],tuple(self.inputs['runtime']))
+        def verify_current():
+            self.check_immutable()
+            self.verify_private_state(control,phase,fresh=fresh)
+            if phase=='SIX':
+                c.require(mixed_stage is None,'MIXED stage on SIX admission')
+                f.inspect_workspace(self.prepared/'workspace',self.inputs['expected_venv_sha256'],tuple(self.inputs['runtime']))
+            else:
+                c.require(not fresh or mixed_stage=='INITIAL','wrong initial MIXED stage')
+                self.verify_mixed_inputs(control,mixed_stage)
+        verify_current()
+        if phase=='MIXED':
+            # If reserve collects a new human role observation, repeat the
+            # same complete live checks once after the prompt. No new prompt
+            # or effect is admitted on stale input; reserve then checks proof,
+            # records and remaining time again.
+            control.reserve(after_child_observation=verify_current)
         else:
-            c.require(not fresh or mixed_stage=='INITIAL','wrong initial MIXED stage')
-            self.verify_mixed_inputs(control,mixed_stage)
-        control.reserve()
+            control.reserve()
 
     def before_phase(self,control,phase):
         self.check_immutable(); self.verify_phase_inputs(control,phase); control.reserve()

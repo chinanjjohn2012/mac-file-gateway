@@ -117,6 +117,8 @@ class ActualClients(unittest.TestCase):
                 assert workspace == 'a' and timeout_seconds == 120 and dry_run is False
                 case = next(case for case in six.CASES if case[1] == cwd and list(case[2]) == argv)
                 t.calls.append(('exec', 'MIXED' if self.mixed else t.route, case[0]))
+                if hasattr(t,'o1_launch'):
+                    t.o1_launch(self,case)
                 result = t.b.result(case)
                 result['planned_pipfile_sha256'] = six.S3_PIPFILE_SHA256 if case[0] == 'S3' else None
                 if case[0] == 'S6':
@@ -140,10 +142,14 @@ class ActualClients(unittest.TestCase):
                         self.active = 0
                 if t.failure and t.failure[:2] == ('MIXED' if self.mixed else t.route, case[0]):
                     result.update(t.failure[2])
+                if hasattr(t,'o1_result'):
+                    t.o1_result(self,case,result)
                 return result
             def invoke_git(self, workspace, command, cwd, timeout_seconds, dry_run):
                 assert self.mixed and workspace == 'a' and command == 'status' and cwd == '.' and timeout_seconds == 10 and dry_run is False
                 t.calls.append(('git', self.active))
+                if hasattr(t,'o1_git'):
+                    t.o1_git(self)
                 return dict(workspace='a', command='status', cwd='.', dry_run=False, execute_started=True,
                             repository_checked=True, remote_checked=False, exit_code=0, timed_out=False,
                             output_truncated=False, cleanup_status='complete')

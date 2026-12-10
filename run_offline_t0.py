@@ -35,19 +35,23 @@ def verify_index():
             raise AssertionError('package mismatch: '+rel)
         expected.add(rel)
     actual = {str(p.relative_to(ROOT/'package')) for p in (ROOT/'package').rglob('*') if p.is_file()}
-    if actual != expected | {'PACKAGE.sha256'} or len(expected) != 7:
+    if actual != expected | {'PACKAGE.sha256'} or len(expected) != 8:
         raise AssertionError('runtime package set mismatch')
     actual_tests = {str(p.relative_to(ROOT)) for p in (ROOT/'tests').rglob('*') if p.is_file()}
     if actual_tests != {p for p in seen if p.startswith('tests/')}:
         raise AssertionError('test file set mismatch')
+    overlays={'overlays/py-direct/conftest.py','overlays/py-pipenv/conftest.py'}
+    actual_overlays={str(p.relative_to(ROOT)) for p in (ROOT/'overlays').rglob('*') if p.is_file()}
+    if actual_overlays!=overlays or not overlays<=seen or len({(ROOT/p).read_bytes() for p in overlays})!=1:
+        raise AssertionError('O1 overlay identity drift')
     print('INDEX_SHA256='+hashlib.sha256(raw).hexdigest(), flush=True)
     print('INDEX_CONTENT_PASS='+str(len(seen)), flush=True)
     print('PACKAGE_MANIFEST_SHA256='+hashlib.sha256(manifest).hexdigest(), flush=True)
-    print('RUNTIME_SOURCE_PASS=7/7', flush=True)
+    print('RUNTIME_SOURCE_PASS=8/8', flush=True)
 
 
 def main():
-    if len(sys.argv) != 2 or sys.argv[1] not in ('legacy','new'):
+    if len(sys.argv) != 2 or sys.argv[1] not in ('legacy','new','o1'):
         raise SystemExit('select legacy or new T0 suite')
     if sys.platform != 'linux' or os.getuid() != os.geteuid() or os.geteuid() == 0 or not (sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode):
         raise SystemExit('nonroot isolated Linux Python -I -S -B required')
@@ -64,7 +68,7 @@ def main():
     print('PROCESS_NETWORK_AUDIT_TRAP=ACTIVE',flush=True)
     sys.path[:0]=[str(ROOT/'tests'),str(ROOT/'package')]
     label=sys.argv[1]
-    names, count=(LEGACY,78) if label=='legacy' else (NEW,70)
+    names, count=(LEGACY,78) if label=='legacy' else ((NEW,70) if label=='new' else (('test_rev18_o1.O1Tests',),14))
     suite=unittest.defaultTestLoader.loadTestsFromNames(names)
     actual=suite.countTestCases()
     print('EXPECTED_TEST_COUNT='+str(count)+' DISCOVERED='+str(actual),flush=True)

@@ -12,8 +12,8 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
-DESIGN = '48fb9e2c4b9a092be780c2f0f829c7c821c3340e'
-OLD_DESIGN = '31e70613fc5411aa7278d4df21e4be60ef0c9cf3'
+DESIGN = '3007790d147e0550bb1b8e93e2ddd9a9d4c585c3'
+OLD_DESIGN = '48fb9e2c4b9a092be780c2f0f829c7c821c3340e'
 HEAD = '033827f02aa63ea39bac962bab80d17d58760caa'
 TREE = '102cdd23d1fdaf2889761fd146cde67c9f851965'
 CONSTRUCTOR_PATCH = "        c.require(self.session.get('design')==c.DESIGN, 'source/contract mismatch')\n        self.bundle_sha=bundle_sha\n"

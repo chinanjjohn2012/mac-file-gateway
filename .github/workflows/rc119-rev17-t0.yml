@@ -1,4 +1,4 @@
-name: RC119 external Rev1.8 synthetic T0 only
+name: RC119 external Rev1.8-O1 synthetic T0 only
 on:
   push:
     branches:
@@ -37,6 +37,13 @@ jobs:
           set -euo pipefail
           test "$(id -u)" != 0
           env -i HOME="$HOME" PATH=/usr/bin:/bin LANG=C LC_ALL=C /usr/bin/python3 -I -S -B "$RUNNER_TEMP/rc119-rev17/run_offline_t0.py" new
+      - name: O1 automatic same-invocation and MIXED stage offline regression
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(id -u)" != 0
+          env -i HOME="$HOME" PATH=/usr/bin:/bin LANG=C LC_ALL=C /usr/bin/python3 -I -S -B "$RUNNER_TEMP/rc119-rev17/run_offline_t0.py" o1
       - name: Read-only diagnostic syntax and wrong-host refusal
         if: always()
         shell: bash

@@ -74,6 +74,9 @@ class ChildRoleEvidenceTests(unittest.TestCase):
         self.bind_observations()
 
     def bind_observations(self):
+        # Retain original manual-proof cases as isolated legacy regression.
+        # Actual LocalAdapter accepts only O1, never this patched old selector.
+        p=patch.object(c,'CHILD_ROLE_PROFILE',c.LEGACY_CHILD_ROLE_PROFILE);p.start();self.addCleanup(p.stop)
         self.inputs=self.b.inputs
         roles=('service_python','service_pytest','pipenv','pipenv_interpreter','pipenv_entry','s3_python','s3_pytest')
         pins={r:{'path':'/synthetic/'+r,'resolved':'/synthetic/'+r,'sha256':'a'*64} for r in roles}

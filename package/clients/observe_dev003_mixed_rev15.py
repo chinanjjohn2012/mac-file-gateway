@@ -19,7 +19,7 @@ import time
 
 HEAD = "033827f02aa63ea39bac962bab80d17d58760caa"
 TREE = "102cdd23d1fdaf2889761fd146cde67c9f851965"
-SIX_SHA256 = "f24b174c2cec976a27d28f29b4d3834da20d57c7d6de90e465f0fd91a7635e68"
+SIX_SHA256 = "2dd57cf684eb1e70dee8e4bb62ebf15f3f047a2719851b63b8b844d460e42e81"
 ROUTES = ("Direct", "REST", "MCP")
 S1 = ("S1", "py-direct", ("python", "-m", "pytest", "-q"))
 SAFE = "py-direct/safe.txt"
@@ -215,6 +215,8 @@ def run(control, prepared_root: Path, *, six: dict, six_path: Path):
         if hasattr(control,"admission_check"):
             control.admission_check(mixed_stage=stage)
         control.reserve()
+        if stage in ("OVERLAP_BEFORE","OVERLAP_DURING"):
+            control.require_during_observation()
         need(time.monotonic() + 300 <= deadline and time.time() + 300 <= expires_epoch,
              "MIXED budget reserve insufficient")
     check_budget("INITIAL")
@@ -253,6 +255,7 @@ def run(control, prepared_root: Path, *, six: dict, six_path: Path):
         phases.append("before")
         six["operator_admission"]("MIXED-native", S1)
         check_budget("BEFORE")
+        control.begin_child_observation("mixed-native-s1.json")
         def native():
             try:
                 outcome["value"] = service.invoke_exec("a", "py-direct", list(S1[2]),
@@ -260,7 +263,10 @@ def run(control, prepared_root: Path, *, six: dict, six_path: Path):
             except BaseException as exc:
                 outcome["error_class"] = type(exc).__name__
             finally:
-                done.set()
+                try:
+                    control.finish_child_observation("mixed-native-s1.json")
+                finally:
+                    done.set()
         thread = threading.Thread(target=native, daemon=False, name="DEV003-MIXED-S1")
         thread.start()
         from repeatable_dev_workflow import ordinary_nonzero
@@ -328,6 +334,7 @@ def run(control, prepared_root: Path, *, six: dict, six_path: Path):
         if "value" in outcome and not os.path.lexists(reports / "mixed-native-s1.json"):
             save(reports / "mixed-native-s1.json", {"request": six["arguments"](S1),
                                                     "result": outcome["value"]})
+        control.discard_child_observation()
         if "error_class" in outcome:
             save(reports / "mixed-native-error.json", {"error_class": outcome["error_class"]})
         if service is not None and (thread is None or not thread.is_alive()):

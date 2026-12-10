@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from repeatable_dev_control import digest, is_digest, new_run, read, require, save
 from repeatable_dev_fixtures import fresh_layout, inspect_workspace, preserve_outputs
+from repeatable_dev_observation import is_o1
 
 
 def bound_preflight(value, session, expected):
@@ -204,7 +205,7 @@ def execute(coordinator, session, run_id, prepared_root, expected_venv_sha,
     def check_preflight():
         value = adapter.preflight()
         evidence_hash = bound_preflight(value, session, expected)
-        require(inspect_workspace(prepared_root / "workspace", expected_venv_sha, runtime)
+        require(inspect_workspace(prepared_root / "workspace", expected_venv_sha, runtime,o1=is_o1(value['inputs']))
                 == value["prior_outputs"], "unexpected generated outputs")
         return value, evidence_hash
 
@@ -221,14 +222,14 @@ def execute(coordinator, session, run_id, prepared_root, expected_venv_sha,
             current = live
             if hasattr(adapter, "bind_run"):
                 adapter.bind_run(control, current)
-            require(inspect_workspace(prepared_root / "workspace", expected_venv_sha, runtime)
+            require(inspect_workspace(prepared_root / "workspace", expected_venv_sha, runtime,o1=is_o1(current['inputs']))
                     == current["prior_outputs"], "unexpected generated outputs")
             control.reserve()
             control.begin_effects()
             preserve_outputs(control, prepared_root / "workspace", expected_venv_sha,
-                             runtime, current["prior_outputs"])
+                             runtime, current["prior_outputs"],o1=is_o1(current["inputs"]))
             control.reserve()
-            fresh_layout(control, prepared_root, expected_venv_sha, tools_sha)
+            fresh_layout(control, prepared_root, expected_venv_sha, tools_sha,o1=is_o1(current['inputs']))
             control.reserve()
             g05 = setup_receipt(control, "setup-g05.json", adapter.g05(control))
             control.reserve()

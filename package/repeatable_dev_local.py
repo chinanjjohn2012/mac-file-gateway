@@ -555,7 +555,7 @@ def original_preflight(path,start):
 
 def archived_outputs(path,pre):
     root=path/'prior-generated';c.dir_identity(root)
-    expected=pre['prior_outputs'];limits=f.generated_paths(*pre['inputs']['runtime'])
+    expected=pre['prior_outputs'];limits=f.generated_paths(*pre['inputs']['runtime'],o1=c.observation.is_o1(pre['inputs']))
     c.require(set(expected)<=set(limits),'unknown preserved output')
     found={}
     allowed_dirs={str(parent) for name in expected for parent in Path(name).parents if str(parent)!='.'}
@@ -757,7 +757,7 @@ def reconcile_prior(adapter,run_id):
             proof,post=verified_seal(path,start,entry);outputs=post['outputs'];kind='ORIGINAL_SEALED_KNOWN_OUTCOME';proof_sha=c.digest(proof)
         def check_outputs():
             adapter.check_immutable()
-            current=f.inspect_workspace(adapter.prepared/'workspace',adapter.inputs['expected_venv_sha256'],tuple(adapter.inputs['runtime']))
+            current=f.inspect_workspace(adapter.prepared/'workspace',adapter.inputs['expected_venv_sha256'],tuple(adapter.inputs['runtime']),o1=c.observation.is_o1(adapter.inputs))
             c.require(current==outputs and c.ledger_inventory(coordinator)==entries,'current effects/ledger drift')
         check_outputs()
         factual=note('Record actual positive original reconciliation facts and current absence of interference (or stop): ')
@@ -958,7 +958,7 @@ class LocalAdapter:
         c.require(mixed_directory_identities(root)==bound['directories'], 'MIXED directory identity drift')
         c.require(hash_file(git/'config',65536)==bound['config_sha256']
                   and not any(os.path.lexists(git/n) for n in ('hooks','objects/info/alternates','commondir','gitdir')), 'MIXED Git drift')
-        fixed={name:digest for name,digest in f.FIXED.items() if name.startswith('py-direct/')}
+        fixed={name:digest for name,digest in f.fixed_paths(o1=c.observation.is_o1(self.inputs)).items() if name.startswith('py-direct/')}
         fixed['py-direct/expected-venv.json']=self.inputs['expected_venv_sha256']
         fixed['py-direct/test_native_overlap.py']=f.OVERLAP
         fixed['py-direct/safe.txt']=hashlib.sha256(safe).hexdigest()
@@ -968,7 +968,7 @@ class LocalAdapter:
         generated={}
         if allow_generated:
             runtime=tuple(self.inputs['runtime'])
-            generated={name:limit for name,limit in f.generated_paths(*runtime).items() if name.startswith('py-direct/')}
+            generated={name:limit for name,limit in f.generated_paths(*runtime,o1=c.observation.is_o1(self.inputs)).items() if name.startswith('py-direct/')}
             tag,_,version,_=runtime
             for name in (f'py-direct/__pycache__/test_native_overlap.{tag}-pytest-{version}.pyc',
                          f'py-direct/__pycache__/test_native_overlap.{tag}.pyc'):
@@ -989,8 +989,10 @@ class LocalAdapter:
             for name in files:
                 q=p/name;rel=str(q.relative_to(root))
                 if rel in fixed:
-                    _,data,_=f.file_identity(q,2*1024**2)
+                    _,data,identity=f.file_identity(q,2*1024**2)
                     c.require(data['sha256']==fixed[rel],'MIXED fixture drift')
+                    if c.observation.is_o1(self.inputs) and rel=='py-direct/conftest.py':
+                        c.require(stat.S_IMODE(identity[2])==0o600,'MIXED overlay mode drift')
                     actual.add(rel)
                 elif rel==saw_name and saw is None:
                     # Only while the original child is running: this exact
@@ -1012,7 +1014,7 @@ class LocalAdapter:
     def verify_phase_inputs(self,control,phase):
         # Each phase uses only its own physically provisioned state.
         self.verify_private_state(control,phase,fresh=True)
-        outputs=f.inspect_workspace(self.prepared/'workspace',self.inputs['expected_venv_sha256'],tuple(self.inputs['runtime']))
+        outputs=f.inspect_workspace(self.prepared/'workspace',self.inputs['expected_venv_sha256'],tuple(self.inputs['runtime']),o1=c.observation.is_o1(self.inputs))
         if phase=='SIX':
             c.require(outputs=={}, 'unexpected generated output before SIX')
         else:
@@ -1024,7 +1026,7 @@ class LocalAdapter:
             self.verify_private_state(control,phase,fresh=fresh)
             if phase=='SIX':
                 c.require(mixed_stage is None,'MIXED stage on SIX admission')
-                f.inspect_workspace(self.prepared/'workspace',self.inputs['expected_venv_sha256'],tuple(self.inputs['runtime']))
+                f.inspect_workspace(self.prepared/'workspace',self.inputs['expected_venv_sha256'],tuple(self.inputs['runtime']),o1=c.observation.is_o1(self.inputs))
             else:
                 c.require(not fresh or mixed_stage=='INITIAL','wrong initial MIXED stage')
                 self.verify_mixed_inputs(control,mixed_stage)
@@ -1045,7 +1047,7 @@ class LocalAdapter:
 
     def post_effects(self,control,terminal):
         self.check_immutable(); control.reserve(0)
-        outputs=f.inspect_workspace(self.prepared/'workspace',self.inputs['expected_venv_sha256'],tuple(self.inputs['runtime']))
+        outputs=f.inspect_workspace(self.prepared/'workspace',self.inputs['expected_venv_sha256'],tuple(self.inputs['runtime']),o1=c.observation.is_o1(self.inputs))
         value={'terminal':terminal,'outputs':outputs,'operator_note':note('Record observed terminal and compatible current effects (not descendant cleanup proof): ')}
         control.reserve(0)
         c.save(control.path/'post-effects.json',{'binding':control.binding(),'raw':value})

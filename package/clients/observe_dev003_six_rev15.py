@@ -334,19 +334,25 @@ def run(control, prepared_root: Path) -> None:
                     for case in CASES:
                         admit_next("Direct", case)
                         args = arguments(case)
+                        control.begin_child_observation(f'Direct-{case[0]}.json')
                         # Same ordinary service, actual native worker, not fake.
                         value = service.invoke_exec("a", args["cwd"], args["argv"],
                             timeout_seconds=120, dry_run=False)
+                        control.finish_child_observation(f"Direct-{case[0]}.json")
                         record("Direct", case, value)
                         admit_next("REST", case)
+                        control.begin_child_observation(f"REST-{case[0]}.json")
                         response = await http.post("/run", json=args)
+                        control.finish_child_observation(f"REST-{case[0]}.json")
                         if response.status_code != 200:
                             save(reports / f"REST-{case[0]}.json", {"request": args,
                                 "http_status": response.status_code, "body": response.text})
                             raise RuntimeError("REST refused or failed; stop")
                         record("REST", case, response.json())
                         admit_next("MCP", case)
+                        control.begin_child_observation(f"MCP-{case[0]}.json")
                         reply = await session.call_tool("run_command", args)
+                        control.finish_child_observation(f"MCP-{case[0]}.json")
                         if reply.is_error is True or type(reply.structured_content) is not dict:
                             save(reports / f"MCP-{case[0]}.json", {"request": args,
                                 "reply": reply.model_dump(mode="json")})
@@ -387,6 +393,7 @@ def run(control, prepared_root: Path) -> None:
         if terminal != "FAILED":
             terminal = "UNKNOWN"
     finally:
+        control.discard_child_observation()
         # Ordinary graceful service/listener shutdown, not process-tree cleanup.
         # Never kill or force close a running original child.
         if server is not None:

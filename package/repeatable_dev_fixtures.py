@@ -28,6 +28,11 @@ FIXED = {
 }
 OVERLAP = '2af3a5732c412333e08b539535554bb5ddff42f384c136844c73edfd67a96139'
 INITIAL = b'INITIAL\n'
+O1_OVERLAY_SHA = 'b576b6edafe1f1924fad908294e07ab77846df909b8626562697fcbc9991d099'
+
+
+def fixed_paths(*,o1=False):
+    return dict(FIXED,**({'py-direct/conftest.py':O1_OVERLAY_SHA,'py-pipenv/conftest.py':O1_OVERLAY_SHA} if o1 else {}))
 
 
 def file_identity(path, limit):
@@ -50,7 +55,7 @@ def file_identity(path, limit):
         os.close(fd)
 
 
-def generated_paths(direct_tag, s3_tag, direct_pytest, s3_pytest):
+def generated_paths(direct_tag, s3_tag, direct_pytest, s3_pytest, *, o1=False):
     for tag in (direct_tag, s3_tag):
         require(type(tag) is str and re.fullmatch(r'cpython-[0-9]{2,3}', tag), 'unknown cache tag')
     for ver in (direct_pytest, s3_pytest):
@@ -61,12 +66,15 @@ def generated_paths(direct_tag, s3_tag, direct_pytest, s3_pytest):
             names[f'{project}/.pytest_cache/{leaf}'] = 2 * 1024 * 1024
         names[f'{project}/__pycache__/test_fixture.{tag}-pytest-{version}.pyc'] = 2 * 1024 * 1024
         names[f'{project}/__pycache__/test_fixture.{tag}.pyc'] = 2 * 1024 * 1024
+        if o1:
+            names[f'{project}/__pycache__/conftest.{tag}-pytest-{version}.pyc'] = 2 * 1024 * 1024
+            names[f'{project}/__pycache__/conftest.{tag}.pyc'] = 2 * 1024 * 1024
     for leaf in ('__init__', 'example'):
         names[f'py-direct/src/__pycache__/{leaf}.{direct_tag}.pyc'] = 2 * 1024 * 1024
     return names
 
 
-def inspect_workspace(workspace, expected_venv_sha, runtime):
+def inspect_workspace(workspace, expected_venv_sha, runtime, *, o1=False):
     """Read only explicitly named fixture/output paths. .venv remains opaque.
 
     The selected installed interpreter/package and cache provenance require
@@ -74,9 +82,9 @@ def inspect_workspace(workspace, expected_venv_sha, runtime):
     """
     dir_identity(workspace)
     require(type(runtime) is tuple and len(runtime) == 4, 'unbound runtime tags')
-    generated = generated_paths(*runtime)
+    generated = generated_paths(*runtime,o1=o1)
     require(is_digest(expected_venv_sha), 'missing expected venv identity')
-    fixed = dict(FIXED, **{'py-direct/expected-venv.json': expected_venv_sha})
+    fixed = dict(fixed_paths(o1=o1), **{'py-direct/expected-venv.json': expected_venv_sha})
     dirs = {'', 'py-pipenv/.venv', 'go-project/bin'}
     for name in set(fixed) | set(generated) | {'py-pipenv/.venv', 'go-project/bin'}:
         p = Path(name).parent
@@ -99,8 +107,10 @@ def inspect_workspace(workspace, expected_venv_sha, runtime):
             if name in dirs:
                 dir_identity(entry)
     for name, expected in fixed.items():
-        _, actual, _ = file_identity(workspace / name, 2 * 1024 * 1024)
+        _, actual, identity = file_identity(workspace / name, 2 * 1024 * 1024)
         require(actual['sha256'] == expected, 'fixed fixture drift: ' + name)
+        if o1 and name.endswith('/conftest.py'):
+            require(stat.S_IMODE(identity[2])==0o600,'O1 overlay mode drift')
     for name, limit in generated.items():
         path = workspace / name
         if os.path.lexists(path):
@@ -109,7 +119,7 @@ def inspect_workspace(workspace, expected_venv_sha, runtime):
     return found
 
 
-def preserve_outputs(control, workspace, expected_venv_sha, runtime, prior_outputs):
+def preserve_outputs(control, workspace, expected_venv_sha, runtime, prior_outputs, *, o1=False):
     """Non-destructive move of exact positively reconciled synthetic files.
 
     Prevalidate the whole workspace and prior output inventory before any
@@ -119,8 +129,8 @@ def preserve_outputs(control, workspace, expected_venv_sha, runtime, prior_outpu
     """
     require(control.phase == 'SETUP', 'wrong preservation phase')
     control.reserve(0)
-    actual = inspect_workspace(workspace, expected_venv_sha, runtime)
-    generated = generated_paths(*runtime)
+    actual = inspect_workspace(workspace, expected_venv_sha, runtime,o1=o1)
+    generated = generated_paths(*runtime,o1=o1)
     require(type(prior_outputs) is dict and actual == prior_outputs, 'unreconciled generated outputs')
     archive = control.path / 'prior-generated'
     archive.mkdir(mode=0o700)
@@ -148,7 +158,7 @@ def preserve_outputs(control, workspace, expected_venv_sha, runtime, prior_outpu
         fsync_dir(src.parent)
         _, copied, _ = file_identity(dst, generated[name])
         require(copied == expected, 'preserved output mismatch')
-    require(inspect_workspace(workspace, expected_venv_sha, runtime) == {}, 'generated outputs remain')
+    require(inspect_workspace(workspace, expected_venv_sha, runtime,o1=o1) == {}, 'generated outputs remain')
     return actual
 
 
@@ -168,7 +178,7 @@ def write_new(path, raw):
     fsync_dir(path.parent)
 
 
-def fresh_layout(control, prepared_root, expected_venv_sha, tools_sha):
+def fresh_layout(control, prepared_root, expected_venv_sha, tools_sha, *, o1=False):
     """Create only fresh per-run config/fixture roots, no Git or Exec initialization.
 
     Static MIXED inputs are copied by pin; safe.txt is newly INITIAL. Do not
@@ -187,7 +197,7 @@ def fresh_layout(control, prepared_root, expected_venv_sha, tools_sha):
     for phase in ('private', 'mixed/private'):
         copy_fixed(prepared_root / 'private/mvp-exec-tools.json', root / phase / 'mvp-exec-tools.json', tools_sha)
     target = root / 'mixed/workspace'
-    for rel, sha in FIXED.items():
+    for rel, sha in fixed_paths(o1=o1).items():
         if rel.startswith('py-direct/'):
             copy_fixed(prepared_root / 'workspace' / rel, target / rel, sha)
     copy_fixed(prepared_root / 'workspace/py-direct/expected-venv.json', target / 'py-direct/expected-venv.json', expected_venv_sha)

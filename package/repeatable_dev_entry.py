@@ -22,7 +22,7 @@ import sys
 import time
 import types
 
-PACKAGE_FILES = frozenset({'repeatable_dev_entry.py','repeatable_dev_local.py',
+PACKAGE_FILES = frozenset({'repeatable_dev_entry.py','repeatable_dev_local.py','repeatable_dev_observation.py',
     'repeatable_dev_control.py','repeatable_dev_fixtures.py','repeatable_dev_workflow.py',
     'clients/observe_dev003_six_rev15.py','clients/observe_dev003_mixed_rev15.py'})
 
@@ -95,6 +95,7 @@ def bind_modules(root, package_sha):
         sys.modules[name]=module
         exec(compile(raw,module.__file__,'exec'),module.__dict__)
         return module
+    load('repeatable_dev_observation','repeatable_dev_observation.py')
     c=load('repeatable_dev_control','repeatable_dev_control.py')
     load('repeatable_dev_fixtures','repeatable_dev_fixtures.py')
     workflow=load('repeatable_dev_workflow','repeatable_dev_workflow.py')
@@ -278,7 +279,7 @@ def main(argv=None):
         live=adapter.preflight()
         workflow.bound_preflight(live,adapter.session,{'prepared_root':str(prepared),'six_path':str(root/'clients/observe_dev003_six_rev15.py')})
         import repeatable_dev_fixtures as fixtures
-        need(fixtures.inspect_workspace(prepared/'workspace',adapter.inputs['expected_venv_sha256'],tuple(adapter.inputs['runtime']))==live['prior_outputs'],'unreconciled fixture output')
+        need(fixtures.inspect_workspace(prepared/'workspace',adapter.inputs['expected_venv_sha256'],tuple(adapter.inputs['runtime']),o1=c.observation.is_o1(adapter.inputs))==live['prior_outputs'],'unreconciled fixture output')
         print('PREFLIGHT_CANDIDATE_ONLY; NATIVE=NOT_RUN; NO_RUN_RECORD_CREATED')
         return 0
     need(sys.stdin.isatty(),'personal initiation required')

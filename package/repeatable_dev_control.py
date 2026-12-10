@@ -18,8 +18,9 @@ import stat
 import sys
 import time
 from contextlib import contextmanager
+import repeatable_dev_observation as observation
 
-DESIGN = "48fb9e2c4b9a092be780c2f0f829c7c821c3340e"
+DESIGN = observation.DESIGN
 HEAD = "033827f02aa63ea39bac962bab80d17d58760caa"
 TREE = "102cdd23d1fdaf2889761fd146cde67c9f851965"
 CAPS = {"SETUP": 900, "SIX": 2700, "MIXED": 1200}
@@ -32,7 +33,8 @@ MIXED_FILES = frozenset(["mixed-start.json", "mixed-terminal.json", "mixed-nativ
     for kind in ("git", "read-before", "write", "read-after")])
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
 HEX = re.compile(r"[0-9a-f]{64}\Z")
-CHILD_ROLE_PROFILE = "operator-trusted-installed-v2"
+CHILD_ROLE_PROFILE = observation.PROFILE
+LEGACY_CHILD_ROLE_PROFILE = "operator-trusted-installed-v2"
 
 
 def require(ok, why):
@@ -352,7 +354,11 @@ def child_role_inputs(path, start, *, historical=False):
     require(type(profile) is dict, 'invalid trusted profile')
     if historical and profile.get('kind')=='operator-trusted-installed-v1':
         return None
+    if historical and profile.get('kind')==LEGACY_CHILD_ROLE_PROFILE:
+        return inputs
     require(profile.get('kind')==CHILD_ROLE_PROFILE, 'stale child role profile')
+    if profile.get('kind')==observation.PROFILE:
+        require(observation.is_o1(inputs),'wrong O1 design binding')
     return inputs
 
 
@@ -410,7 +416,16 @@ def qualified_child_role_hash(path,start,inputs,name):
     row=read(path/('child-role-'+name))
     require(set(row)=={'binding','raw'} and row['binding']==binding and type(row['raw']) is dict,
             'wrong child role run binding')
-    proof=row['raw']; expected=expected_child_roles(inputs,name)
+    proof=row['raw']
+    if observation.is_o1(inputs):
+        require(set(proof)=={'receipt','receipt_sha256','inputs_sha256','recorded_epoch','status','observation'}
+                and proof['receipt']==name and proof['receipt_sha256']==digest(raw)
+                and proof['inputs_sha256']==start['inputs_sha256'] and proof['status']=='AUTOMATIC_OBSERVED_MATCH'
+                and type(proof['observation']) is dict,'unqualified O1 proof')
+        actual=observation.qualify(inputs,start,name,path,binding,raw['raw'],proof['observation']['window'],proof['recorded_epoch'])
+        require(proof['observation']==actual,'O1 observation/receipt drift')
+        return digest(row)
+    expected=expected_child_roles(inputs,name)
     require(set(proof)=={'receipt','receipt_sha256','inputs_sha256','recorded_epoch','status','observation'}
             and proof['receipt']==name and proof['receipt_sha256']==digest(raw)
             and proof['inputs_sha256']==start['inputs_sha256']
@@ -518,11 +533,63 @@ class Run:
                             and now+seconds<=self.until
                             and now+seconds<=self.phase_begin+CAPS[self.phase], 'budget/terminal gate')
 
+    def begin_child_observation(self,name):
+        if not child_roles(name):
+            return
+        inputs=child_role_inputs(self.path,self.start)
+        if not observation.is_o1(inputs):
+            return
+        self.check_records()
+        require((self.phase=='MIXED')==(name=='mixed-native-s1.json'),'wrong O1 phase')
+        require(self.phase in ('SIX','MIXED') and not os.path.lexists(self.path/name),'O1 request replay')
+        if not hasattr(self,'o1_observer'):
+            self.o1_observer=observation.LaunchObserver()
+        self.o1_observer.begin(inputs,name,self.path,self.binding(),self.start['inputs_sha256'])
+
+    def finish_child_observation(self,name):
+        if child_roles(name) and hasattr(self,'o1_observer'):
+            self.o1_observer.finish(name)
+
+    def discard_child_observation(self):
+        if hasattr(self,'o1_observer'):
+            self.o1_observer.discard()
+
+    def require_during_observation(self):
+        inputs=child_role_inputs(self.path,self.start)
+        if observation.is_o1(inputs):
+            require(self.phase=='MIXED' and hasattr(self,'o1_observer'),'MIXED observation unavailable')
+            self.o1_observer.during('mixed-native-s1.json')
+
+    def record_o1_roles(self,name,raw,inputs):
+        receipt=read(self.path/name)
+        require(receipt=={'binding':self.binding(),'raw':raw},'O1 raw receipt drift')
+        self.reserve(0)
+        window=self.o1_observer.take(name) if hasattr(self,'o1_observer') else None
+        now=int(time.time())
+        value=None
+        try:
+            value=observation.qualify(inputs,self.start,name,self.path,self.binding(),raw,window,now)
+        except (ValueError,TypeError,KeyError,AttributeError,OverflowError):
+            pass
+        self.check_records()
+        require(read(self.path/name)==receipt and child_role_inputs(self.path,self.start)==inputs,'O1 receipt/input drift')
+        save(self.path/('child-role-'+name),{'binding':self.binding(),'raw':{
+             'receipt':name,'receipt_sha256':digest(receipt),'inputs_sha256':self.start['inputs_sha256'],
+             'recorded_epoch':now,'status':'AUTOMATIC_OBSERVED_MATCH' if value is not None else 'UNKNOWN',
+             'observation':value if value is not None else {'window':window}}})
+        require(value is not None,'O1 role evidence not qualified: '+name)
+        self.reserve(0)
+
     def record_child_roles(self,name,raw):
         if not successful_child_receipt(name,raw):
             return
         inputs=child_role_inputs(self.path,self.start)
         if inputs is None:return
+        if observation.is_o1(inputs):
+            self.record_o1_roles(name,raw,inputs)
+            return
+        # Retained v2 acquisition is unreachable under the live O1 adapter;
+        # legacy synthetic regression selects the old profile explicitly.
         expected=expected_child_roles(inputs,name)
         receipt=read(self.path/name)
         require(receipt=={'binding':self.binding(),'raw':raw},'child receipt drift')

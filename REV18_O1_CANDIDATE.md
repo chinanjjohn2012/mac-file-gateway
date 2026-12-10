@@ -5,3 +5,20 @@ Scope: pinned conftest overlays; passive phase-local process-wide event hook; or
 CI: original 78+70 adjacent tests and 21 O1 tests required. Observer finish failure preserves the already returned original receipt and refuses qualification. Actual results are separate original CI, not claimed by this record. Actual inert pytest formatting and registration evidence separately required. No freeze until all necessary verification.
 
 O1 FIX candidate (P2-B-O1-001-FAILED-OBSERVATION-BINDING and P2-B-O1-002-PROTECTED-OVERLAY-CACHE-ORIGIN): bind the exact launch window to an original ordinary nonzero receipt separately from successful child-role evidence; fail closed before a known failure is sealed or reused. Retain raw failures and cleanup. Preserve older non-O1 schemas and read-only archived output identity. O1 live admission refuses executable overlay bytecode caches, with no environment change or deletion. Product source and original grants unchanged; isolated offline synthetic T0 only. No Native, host session or release authorization.
+
+## Actual O1 observation follow-up — MIXED writer backup compatibility
+
+Product Head and original SIX client are unchanged. The observed initial MIXED
+Git status, read and write succeeded; the following fixture inventory rejected
+the expected product writer backup output. The exact product backup receipt
+and fixed write-storage format define the permitted generated outputs. The
+repair verifies the bounded stage-specific receipt-bound backup pairs and
+private empty lock, exact prior synthetic bytes and metadata, complete entry
+set and identities before proceeding, and includes physical backup proof in
+new seals. No general hidden directory allowance or relaxation of overlay,
+source, ownership, native observation, or history checks. Older seals retain
+their existing evidence grade and proof shape where no backup was recorded
+or present. The actual effectful UNKNOWN remains unresolved; neither this
+repair nor a successful T0 result may reconcile, replay, clear or rewrite it.
+No new actual session, state initialization, native run or formal acceptance
+is authorized by this development candidate.

@@ -573,7 +573,82 @@ def archived_outputs(path,pre):
     return found
 
 
-def mixed_physical_effects(path,terminal,phase,binding):
+# Exact product write_storage.py backup format for the fixed synthetic SAFE file.
+# These are generated evidence, never executable fixture inputs or a general
+# allowlist for arbitrary backup trees.
+MIXED_BACKUP_WRITES = (
+    ('before', b'INITIAL\n', b'BEFORE\n'),
+    ('during', b'BEFORE\n', b'DURING\n'),
+    ('after', b'DURING\n', b'AFTER\n'),
+)
+MIXED_BACKUP_NAME = re.compile(r'\.gateway-backups/([0-9]{8}T[0-9]{6}Z-[0-9a-f]{32}\.bak)\Z')
+
+
+def mixed_backup_inventory(path, binding, count, *, historical=False):
+    """Read only the exact product-created backup pairs for completed writes.
+
+    Each stage comes from the fixed client order, not from live file contents.
+    Verify original same-run receipts, previous synthetic bytes, metadata,
+    private file types/modes, and the complete bounded directory inventory.
+    No repair, deletion, arbitrary path following, or relaxed live reader.
+    """
+    c.require(type(count) is int and 0 <= count <= len(MIXED_BACKUP_WRITES), 'unbound MIXED backup stage')
+    root = path/'mixed/workspace'
+    c.dir_identity(root)
+    directory = root/'.gateway-backups'
+    for stage, _, _ in MIXED_BACKUP_WRITES[count:]:
+        c.require(not os.path.lexists(path/('mixed-'+stage+'-write.json')), 'unexpected later MIXED write receipt')
+    if count == 0:
+        c.require(not os.path.lexists(directory), 'unexpected pre-write MIXED backup directory')
+        return {}
+    writes = [history_record(path, 'mixed-'+stage+'-write.json', binding)
+              for stage, _, _ in MIXED_BACKUP_WRITES[:count]]
+    # Preserve the original grade and proof shape of older sealed evidence
+    # whose writer receipts did not record any backup and had no such directory.
+    # This is historical verification only; current admission and original
+    # sealing always require the actual backup evidence.
+    if historical and all('backup_path' not in row for row in writes):
+        c.require(not os.path.lexists(directory), 'unbound historical backup directory')
+        return None
+    directory_identity = c.dir_identity(directory)
+    expected = {'.lock': b''}
+    for row, (stage, old, new) in zip(writes, MIXED_BACKUP_WRITES[:count]):
+        old_sha = hashlib.sha256(old).hexdigest()
+        new_sha = hashlib.sha256(new).hexdigest()
+        c.require(row.get('workspace') == 'a' and row.get('path') == 'py-direct/safe.txt'
+                  and row.get('operation') == 'write' and row.get('dry_run') is False
+                  and row.get('applied') is True and row.get('changed') is True
+                  and row.get('old_sha256') == old_sha and row.get('new_sha256') == new_sha
+                  and type(row.get('size_bytes')) is int and row['size_bytes'] == len(new),
+                  'MIXED backup write receipt mismatch: '+stage)
+        rel = row.get('backup_path')
+        match = MIXED_BACKUP_NAME.fullmatch(rel) if type(rel) is str else None
+        c.require(match is not None, 'unbound MIXED backup path')
+        name = match[1]
+        meta = name[:-4]+'.json'
+        c.require(name not in expected and meta not in expected, 'duplicate MIXED backup path')
+        expected[name] = old
+        expected[meta] = json.dumps({'path': 'py-direct/safe.txt', 'sha256': old_sha,
+                                     'bytes': len(old), 'backup': name}, ensure_ascii=True).encode()
+    def check_names():
+        seen = set()
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                c.require(entry.name in expected and entry.name not in seen, 'unexpected MIXED backup entry')
+                seen.add(entry.name)
+        c.require(seen == set(expected), 'incomplete MIXED backup inventory')
+    check_names()
+    found = {}
+    for name, value in expected.items():
+        raw, data, identity = f.file_identity(directory/name, len(value))
+        c.require(stat.S_IMODE(identity[2]) == 0o600 and raw == value, 'MIXED backup bytes or mode mismatch')
+        found[name] = {'bytes': data, 'identity': list(identity[:2])}
+    check_names()
+    c.require(c.dir_identity(directory) == directory_identity, 'MIXED backup directory identity drift')
+    return {'directory': directory_identity, 'files': found}
+
+
+def mixed_physical_effects(path,terminal,phase,binding,*,historical=False):
     if phase!='MIXED':return None
     root=path/'mixed/workspace'
     actual={}
@@ -586,10 +661,15 @@ def mixed_physical_effects(path,terminal,phase,binding):
         c.require(actual=={'safe':'AFTER\n','started':'STARTED\n','saw':'SAW_DURING\n'},'MIXED final effects drift')
     else:
         c.require(actual==history_record(path,'mixed-failure-effects.json',binding),'MIXED failure effects drift')
+    phases=history_record(path,'mixed-terminal.json',binding).get('phases')
+    c.require(phases in (['before'],['before','during'],['before','during','after']), 'invalid MIXED backup terminal stages')
+    backups=mixed_backup_inventory(path,binding,len(phases),historical=historical)
+    if backups is not None:
+        actual['backup_effects']=backups
     return actual
 
 
-def collect_run_proof(path,start,terminal,phase):
+def collect_run_proof(path,start,terminal,phase,*,historical=False):
     """Verify the necessary original proof chain, not the surviving file count.
 
     All inputs are immutable actual receipts, not generated replacement logs.
@@ -674,14 +754,14 @@ def collect_run_proof(path,start,terminal,phase):
     c.require(post.get('terminal')==terminal and type(post.get('outputs')) is dict
               and type(post.get('operator_note')) is str and 20<=len(post['operator_note'])<=2000,'historical effects missing')
     return {'terminal':terminal,'phase':phase,'files':files,'prior_generated':archived_outputs(path,pre),
-            'mixed_physical_effects':mixed_physical_effects(path,terminal,phase,binding),
+            'mixed_physical_effects':mixed_physical_effects(path,terminal,phase,binding,historical=historical),
             'evidence_sha256':evidence,'post_effects_sha256':c.digest(post)}
 
 
 def verified_seal(path,start,entry,end=None):
     c.require('EFFECTS' in entry and 'SEALED' in entry,'missing retained original run proof')
     proof=c.read(path/'run-proof.json');raw=proof['raw'];binding=c.run_binding(start)
-    c.require(proof=={'binding':binding,'raw':collect_run_proof(path,start,raw['terminal'],raw['phase'])},'historical sealed proof drift')
+    c.require(proof=={'binding':binding,'raw':collect_run_proof(path,start,raw['terminal'],raw['phase'],historical=True)},'historical sealed proof drift')
     if end is not None:
         c.require(end.get('proof_sha256')==c.digest(proof) and end.get('effects_sha256')==raw['post_effects_sha256']
                   and end.get('evidence_sha256')==raw['evidence_sha256'] and end.get('terminal')==raw['terminal']
@@ -954,6 +1034,9 @@ class LocalAdapter:
         c.require(stage in stages,'unbound MIXED stage')
         safe,started,saw,allow_generated=stages[stage]
         root=control.path/'mixed/workspace'; git=root/'.git'
+        backup_count={'INITIAL':0,'BEFORE':1,'OVERLAP_BEFORE':1,
+                      'OVERLAP_DURING':2,'DURING_COMPLETE':2,'AFTER':3}[stage]
+        backups=mixed_backup_inventory(control.path,control.binding(),backup_count)
         bound=raw_record(control,'mixed-git-input.json')
         c.require(mixed_directory_identities(root)==bound['directories'], 'MIXED directory identity drift')
         c.require(hash_file(git/'config',65536)==bound['config_sha256']
@@ -983,6 +1066,11 @@ class LocalAdapter:
         for parent,names,files in os.walk(root,followlinks=False,onerror=walk_error):
             p=Path(parent)
             if p==root and '.git' in names:names.remove('.git')
+            # Only the independently verified bounded backup output tree is
+            # excluded from the executable fixture walk. All other extras deny.
+            if p==root and '.gateway-backups' in names:
+                c.require(backup_count>0,'unexpected MIXED backup directory')
+                names.remove('.gateway-backups')
             for name in names:
                 q=p/name;c.dir_identity(q)
                 c.require(str(q.relative_to(root)) in dirs,'unexpected MIXED directory')
@@ -1010,6 +1098,8 @@ class LocalAdapter:
                 else:
                     c.require(False,'MIXED fixture drift: unexpected entry')
         c.require(actual==set(fixed),'MIXED fixture incomplete')
+        c.require(mixed_backup_inventory(control.path,control.binding(),backup_count)==backups,
+                  'MIXED backup inventory changed during admission')
 
     def verify_phase_inputs(self,control,phase):
         # Each phase uses only its own physically provisioned state.

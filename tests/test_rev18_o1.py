@@ -395,3 +395,57 @@ class O1Tests(unittest.TestCase):
         self.assert_unknown('Direct-S1.json',0)
         self.assertEqual(c.read(self.client.run_path()/'Direct-S1.json')['raw']['result']['exit_code'],1)
         self.assertFalse((self.client.run_path()/'post-effects.json').exists())
+
+    def test_product_shaped_backups_complete_and_seal(self):
+        self.assertEqual(self.b.execute(), 'COMPLETED')
+        path = self.client.run_path()
+        root = path/'mixed/workspace'
+        for phase, old in (('before', b'INITIAL\n'), ('during', b'BEFORE\n'), ('after', b'DURING\n')):
+            result = c.read(path/('mixed-'+phase+'-write.json'))['raw']
+            self.assertEqual((root/result['backup_path']).read_bytes(), old)
+        self.assertEqual(len(list((root/'.gateway-backups').iterdir())), 7)
+        self.h.reconcile()
+
+    def backup_refused(self, mutate):
+        self.client.backup_effect = mutate
+        self.assertEqual(self.b.execute(), 'UNKNOWN')
+        path = self.client.run_path()
+        self.assertTrue((path/'mixed-before-write.json').is_file())
+        self.assertFalse((path/'mixed-before-read-after.json').exists())
+        self.assertNotIn(('exec','MIXED','S1'), self.client.calls)
+        self.assertEqual(c.read(path/'terminal.json')['terminal'], 'UNKNOWN')
+        with self.assertRaisesRegex(ValueError, 'unknown historical run'):
+            self.h.reconcile()
+
+    def test_backup_extra_file_refused(self):
+        self.backup_refused(lambda service, result, payload, meta:
+                            f.write_new(payload.parent/'unexpected.py', b'inert'))
+
+    def test_backup_wrong_payload_refused(self):
+        self.backup_refused(lambda service, result, payload, meta:
+                            payload.write_bytes(b'WRONG!!\n'))
+
+    def test_backup_missing_metadata_refused(self):
+        self.backup_refused(lambda service, result, payload, meta: meta.unlink())
+
+    def test_backup_symlink_refused(self):
+        def mutate(service, result, payload, meta):
+            held = service.root.parent/'held-synthetic-backup'
+            payload.rename(held)
+            payload.symlink_to(held)
+        self.backup_refused(mutate)
+
+    def test_backup_wrong_receipt_path_refused(self):
+        def mutate(service, result, payload, meta):
+            result['backup_path'] = '.gateway-backups/../py-direct/safe.txt'
+        self.backup_refused(mutate)
+
+    def test_backup_sealed_history_tamper_refused(self):
+        self.assertEqual(self.b.execute(), 'COMPLETED')
+        self.h.reconcile()
+        path = self.client.run_path()
+        result = c.read(path/'mixed-before-write.json')['raw']
+        (path/'mixed/workspace'/result['backup_path']).write_bytes(b'changed\n')
+        with self.assertRaises(ValueError):
+            self.h.reconcile()
+

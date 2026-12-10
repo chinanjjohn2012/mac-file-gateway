@@ -3,6 +3,7 @@ No product imports, real TCP, native subprocess, Git process or Mac execution.
 """
 from contextlib import asynccontextmanager
 import hashlib
+import json
 import os
 from pathlib import Path
 import sys
@@ -105,6 +106,7 @@ class ActualClients(unittest.TestCase):
                 self.config_dir = config_dir
                 self.mixed = config['server'].get('git', {}).get('enabled', False)
                 self.active = 0
+                self.backup_count = 0
                 self.closed = False
                 self._lbe_owner = NS(snapshot=lambda: dict(unavailable=False, closing=False,
                     running_direct_children=self.active, reserved_slots=self.active))
@@ -161,9 +163,28 @@ class ActualClients(unittest.TestCase):
                     return dict(workspace='a', path=path, file_sha256=sha(old), truncated=False)
                 assert command == 'write_file' and args[1] == sha(old) and kwargs == {'dry_run': False}
                 new = args[0].encode()
+                # Model the actual fixed product writer's bounded private backup
+                # side effect, not only its target write. No product invocation.
+                directory = self.root / '.gateway-backups'
+                directory.mkdir(mode=0o700, exist_ok=True)
+                if self.backup_count == 0:
+                    f.write_new(directory / '.lock', b'')
+                self.backup_count += 1
+                name = f'20261210T130000Z-{self.backup_count:032x}.bak'
+                payload = directory / name
+                metadata = payload.with_suffix('.json')
+                f.write_new(payload, old)
+                f.write_new(metadata, json.dumps(dict(path=path, sha256=sha(old),
+                                                       bytes=len(old), backup=name),
+                                                  ensure_ascii=True).encode())
                 target.write_bytes(new)
-                return dict(workspace='a', path=path, dry_run=False, applied=True, changed=True,
-                            old_sha256=sha(old), new_sha256=sha(new))
+                result = dict(workspace='a', path=path, operation='write', dry_run=False,
+                              applied=True, changed=True, old_sha256=sha(old),
+                              new_sha256=sha(new), size_bytes=len(new),
+                              backup_path='.gateway-backups/' + name)
+                if hasattr(t, 'backup_effect'):
+                    t.backup_effect(self, result, payload, metadata)
+                return result
             def close(self):
                 if t.close_failure or (self.mixed and t.mixed_close_failure):
                     raise RuntimeError('synthetic close failure')

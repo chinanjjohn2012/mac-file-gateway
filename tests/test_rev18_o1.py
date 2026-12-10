@@ -42,6 +42,7 @@ class O1Tests(unittest.TestCase):
         if name==self.bad and self.mode=='missing':return
         exe,argv,cwd=expected['executable'],expected['argv'],expected['cwd']
         if name==self.bad and self.mode=='wrong-cwd':cwd='/wrong'
+        if name==self.bad and self.mode=='wrong-argv':argv=argv+['unexpected']
         def emit():obs.audit('subprocess.Popen',(exe,argv,cwd,{'DO_NOT_RETAIN':'synthetic'}))
         if self.client.route in ('REST','MCP') and not service.mixed:
             t=threading.Thread(target=emit);t.start();t.join()
@@ -65,7 +66,12 @@ class O1Tests(unittest.TestCase):
         encoded=o.PREFIX+json.dumps(child,sort_keys=True,ensure_ascii=True,separators=(',',':'))
         self.last_child=child
         if name==self.bad and self.mode=='two-records':encoded+='\n'+encoded
+        if name==self.bad and self.mode=='malformed':encoded=o.PREFIX+'{malformed'
         result['stdout']=encoded+'\n'+result['stdout']
+        if name==self.bad:
+            if self.mode=='truncated':result['stdout_truncated']=True;result['stdout']=result['stdout'][:200]
+            if self.mode=='skipped':result['stdout']=encoded+'\n2 passed, 1 skipped in 0.1s'
+            if self.mode=='contradictory':result['stderr']='1 failed in 0.1s'
 
     def git(self,service):
         control=self.h.a.control
@@ -150,3 +156,37 @@ class O1Tests(unittest.TestCase):
         with patch.object(o,'qualify',side_effect=qualify):
             self.assert_unknown('mixed-native-s1.json')
         self.assertEqual([x for x in self.client.calls if x[0]=='git'],[('git',0),('git',1)])
+
+    def test_wrong_argv(self):
+        self.bad='Direct-S1.json';self.mode='wrong-argv';self.assert_unknown(self.bad,0)
+
+    def test_malformed_record(self):
+        self.bad='Direct-S1.json';self.mode='malformed';self.assert_unknown(self.bad,0)
+        self.assertTrue((self.client.run_path()/self.bad).is_file())
+
+    def test_truncated_output(self):
+        self.bad='Direct-S1.json';self.mode='truncated';self.assert_unknown(self.bad,0)
+        self.assertTrue(c.read(self.client.run_path()/self.bad)['raw']['result']['stdout_truncated'])
+
+    def test_skipped_summary(self):
+        self.bad='Direct-S1.json';self.mode='skipped';self.assert_unknown(self.bad,0)
+
+    def test_contradictory_summary(self):
+        self.bad='Direct-S1.json';self.mode='contradictory';self.assert_unknown(self.bad,0)
+
+    def test_nonzero_keeps_original_failure(self):
+        self.client.failure=('Direct','S1',{'exit_code':1,'stdout':'1 failed in 0.1s'})
+        self.assertEqual(self.b.execute(),'FAILED')
+        self.assertEqual(c.read(self.client.run_path()/'Direct-S1.json')['raw']['result']['exit_code'],1)
+        self.assertFalse((self.client.run_path()/'child-role-Direct-S1.json').exists())
+        self.assertFalse((self.client.run_path()/'mixed-start.json').exists())
+
+    def test_finish_failure_preserves_original_receipt(self):
+        original=o.LaunchObserver.finish
+        def finish(observer,name):
+            with patch.object(o.time,'time_ns',side_effect=OSError('inert clock failure')):
+                original(observer,name)
+        with patch.object(o.LaunchObserver,'finish',finish):
+            self.assert_unknown('Direct-S1.json',0)
+        self.assertEqual(c.read(self.client.run_path()/'Direct-S1.json')['raw']['result']['exit_code'],0)
+        self.assertEqual(self.proof('Direct-S1.json')['status'],'UNKNOWN')

@@ -98,14 +98,19 @@ class LaunchObserver:
                                opened_ns=time.time_ns(),closed_ns=None,event=None,invalid=False)
 
     def finish(self, name):
-        with self.lock:
-            if self.active is None:
-                return
-            row = self.active
-            row['closed_ns'] = time.time_ns()
-            row['invalid'] = bool(row['invalid'] or self.bad or row['receipt'] != name)
-            self.active = self.expected = self.git = None
-            self.last = row
+        # Observation failure cannot hide an already returned product receipt.
+        # The caller saves the result and the absent/invalid window is UNKNOWN.
+        try:
+            with self.lock:
+                if self.active is None:
+                    return
+                row = self.active
+                row['closed_ns'] = time.time_ns()
+                row['invalid'] = bool(row['invalid'] or self.bad or row['receipt'] != name)
+                self.active = self.expected = self.git = None
+                self.last = row
+        except BaseException:
+            self.bad = True
 
     def during(self, name):
         with self.lock:
@@ -118,7 +123,7 @@ class LaunchObserver:
         with self.lock:
             row = self.last
             self.last = None
-            return row if row is not None and row['receipt'] == name else None
+            return row if not self.bad and row is not None and row['receipt'] == name else None
 
     def discard(self):
         with self.lock:

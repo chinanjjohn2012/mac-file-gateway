@@ -595,7 +595,7 @@ class Run:
         require(receipt=={'binding':self.binding(),'raw':raw},'child receipt drift')
         receipt_sha=digest(receipt)
         self.reserve(0)
-        observation=None
+        manual_observation=None
         try:
             if sys.stdin.isatty():
                 # No expected path is offered as a prefilled "observation".
@@ -606,19 +606,19 @@ class Run:
                            'and related wrapper were observed), roles with actual path/resolved/version for '
                            +','.join(expected)+'. No secrets, no lookup/pin copy. UNKNOWN if not observed: ')
                 if len(text)<=16384:
-                    observation=json.loads(text) if text!='UNKNOWN' else None
+                    manual_observation=json.loads(text) if text!='UNKNOWN' else None
         except (ValueError,EOFError,KeyboardInterrupt):
-            observation=None
+            manual_observation=None
         now=int(time.time())
-        valid=observed_child_shape(observation,self.start,now,expected)
-        status=('OPERATOR_OBSERVED_MATCH' if valid and observation['roles']==expected
+        valid=observed_child_shape(manual_observation,self.start,now,expected)
+        status=('OPERATOR_OBSERVED_MATCH' if valid and manual_observation['roles']==expected
                 else 'MISMATCH' if valid else 'UNKNOWN')
         self.check_records()
         require(digest(read(self.path/name))==receipt_sha
                 and child_role_inputs(self.path,self.start)==inputs,'child input/receipt drift')
         save(self.path/('child-role-'+name),{'binding':self.binding(),'raw':{
              'receipt':name,'receipt_sha256':receipt_sha,'inputs_sha256':self.start['inputs_sha256'],
-             'recorded_epoch':now,'status':status,'observation':observation if valid else None}})
+             'recorded_epoch':now,'status':status,'observation':manual_observation if valid else None}})
         require(status=='OPERATOR_OBSERVED_MATCH','child role evidence not qualified: '+name)
         self.reserve(0)
 

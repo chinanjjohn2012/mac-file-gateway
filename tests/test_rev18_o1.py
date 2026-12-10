@@ -332,7 +332,7 @@ class O1Tests(unittest.TestCase):
         tag=self.b.runtime[i];version=self.b.runtime[2+i]
         leaf=f'conftest.{tag}-pytest-{version}.pyc' if pytest_cache else f'conftest.{tag}.pyc'
         path=root/project/'__pycache__'/leaf
-        path.parent.mkdir(mode=0o700,exist_ok=True)
+        path.parent.mkdir(parents=True,mode=0o700,exist_ok=True)
         f.write_new(path,b'inert unbound executable cache bytes')
         return path
 
@@ -341,7 +341,8 @@ class O1Tests(unittest.TestCase):
             self.client.admit(actual_route,actual_case)
             if (actual_route,actual_case[0])==(route,case):
                 self.inject_cache(self.b.prepared/'workspace',project,pytest_cache)
-        with patch.dict(self.b.six,{'operator_admission':admit}):
+        from clients import observe_dev003_six_rev15 as six_client
+        with patch.object(six_client,'operator_admission',side_effect=admit):
             self.assert_unknown(route+'-'+case+'.json',count)
         self.assertNotIn(('exec',route,case),self.client.calls)
 
@@ -371,3 +372,26 @@ class O1Tests(unittest.TestCase):
         pre={'inputs':self.inputs,'prior_outputs':{name:identity}}
         self.assertEqual(l.archived_outputs(archive.parent,pre)[name]['bytes'],identity)
         self.assertTrue(path.is_file())
+
+
+    def test_failed_mixed_late_duplicate_event_unknown(self):
+        original=self.client.o1_result
+        def result(service,case,raw):
+            original(service,case,raw)
+            if service.mixed:
+                control=self.h.a.control
+                event,_,_=o.expected_launch(self.inputs,'mixed-native-s1.json',control.path)
+                control.o1_observer.audit('subprocess.Popen',
+                    (event['executable'],event['argv'],event['cwd'],None))
+        self.client.o1_result=result
+        self.client.failure=('MIXED','S1',{'exit_code':1,'stdout':'1 failed in 0.1s'})
+        self.assert_unknown('mixed-native-s1.json')
+        self.assertEqual(c.read(self.client.run_path()/'mixed-native-s1.json')['raw']['result']['exit_code'],1)
+        self.assertTrue(self.client.services[-1].closed)
+        self.assertFalse((self.client.run_path()/'post-effects.json').exists())
+
+    def test_nonzero_with_success_only_record_unknown(self):
+        self.client.failure=('Direct','S1',{'exit_code':1,'stdout':o.PREFIX+'{}\n1 failed in 0.1s'})
+        self.assert_unknown('Direct-S1.json',0)
+        self.assertEqual(c.read(self.client.run_path()/'Direct-S1.json')['raw']['result']['exit_code'],1)
+        self.assertFalse((self.client.run_path()/'post-effects.json').exists())

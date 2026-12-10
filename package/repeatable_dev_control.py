@@ -408,11 +408,24 @@ def successful_child_receipt(name,raw):
                                            or raw.get('observed_success') is True))
 
 
-def qualified_child_role_hash(path,start,inputs,name):
+def failed_child_receipt(name,raw):
+    """Candidate original nonzero; the full O1 and workflow oracles still apply."""
+    if not child_roles(name):
+        return False
+    result=raw.get('result')
+    return (type(result) is dict and result.get('status')=='exited'
+            and result.get('executed') is True and type(result.get('exit_code')) is int
+            and result['exit_code']>0 and (name=='mixed-native-s1.json'
+                                         or raw.get('observed_success') is False))
+
+
+def qualified_child_role_hash(path,start,inputs,name,*,nonzero=False):
+    require(not nonzero or observation.is_o1(inputs),'nonzero proof requires O1')
     binding=run_binding(start)
     raw=read(path/name)
+    predicate=failed_child_receipt if nonzero else successful_child_receipt
     require(set(raw)=={'binding','raw'} and raw['binding']==binding and type(raw['raw']) is dict
-            and successful_child_receipt(name,raw['raw']),'missing original successful child receipt')
+            and predicate(name,raw['raw']),'missing original child receipt of required exit class')
     row=read(path/('child-role-'+name))
     require(set(row)=={'binding','raw'} and row['binding']==binding and type(row['raw']) is dict,
             'wrong child role run binding')
@@ -420,9 +433,11 @@ def qualified_child_role_hash(path,start,inputs,name):
     if observation.is_o1(inputs):
         require(set(proof)=={'receipt','receipt_sha256','inputs_sha256','recorded_epoch','status','observation'}
                 and proof['receipt']==name and proof['receipt_sha256']==digest(raw)
-                and proof['inputs_sha256']==start['inputs_sha256'] and proof['status']=='AUTOMATIC_OBSERVED_MATCH'
+                and proof['inputs_sha256']==start['inputs_sha256']
+                and proof['status']==('AUTOMATIC_LAUNCH_MATCH_NONZERO' if nonzero else 'AUTOMATIC_OBSERVED_MATCH')
                 and type(proof['observation']) is dict,'unqualified O1 proof')
-        actual=observation.qualify(inputs,start,name,path,binding,raw['raw'],proof['observation']['window'],proof['recorded_epoch'])
+        actual=observation.qualify(inputs,start,name,path,binding,raw['raw'],proof['observation']['window'],
+                                   proof['recorded_epoch'],**({'nonzero':True} if nonzero else {}))
         require(proof['observation']==actual,'O1 observation/receipt drift')
         return digest(row)
     expected=expected_child_roles(inputs,name)
@@ -436,10 +451,10 @@ def qualified_child_role_hash(path,start,inputs,name):
 
 
 def qualified_phase_role_hashes(path,start,phase,*,historical=False):
-    """Rebind every qualified affected success before advancing/sealing.
+    """Rebind successes and the affected O1 nonzero before sealing/reuse.
 
-    This does not promote raw exit zero or authenticate the human observer.
-    Unknown/failing runs are not repaired; old proof schemas are preserved.
+    Unknown runs are not repaired. Older non-O1 failure proofs retain their
+    original schema; an O1 known failure without its launch proof is refused.
     """
     inputs=child_role_inputs(path,start,historical=historical)
     if inputs is None:return {}
@@ -456,13 +471,18 @@ def qualified_phase_role_hashes(path,start,phase,*,historical=False):
         count=terminal.get('observed_success_count')
         require(type(count) is int and (count==18 if terminal['terminal']=='COMPLETED' else 0<=count<18),
                 'invalid qualified SIX count')
-        names=[f'{route}-S{i}.json' for i in range(1,7) for route in ('Direct','REST','MCP')][:count]
+        ordered=[f'{route}-S{i}.json' for i in range(1,7) for route in ('Direct','REST','MCP')]
+        names=ordered[:count]
+        failed_name=ordered[count] if terminal['terminal']=='FAILED' else None
     else:
         names=['mixed-native-s1.json'] if terminal['terminal']=='COMPLETED' else []
+        failed_name='mixed-native-s1.json' if terminal['terminal']=='FAILED' else None
     hashes={}
     for name in names:
         if not child_roles(name):continue
         hashes['child-role-'+name]=qualified_child_role_hash(path,start,inputs,name)
+    if observation.is_o1(inputs) and failed_name is not None and child_roles(failed_name):
+        hashes['child-role-'+failed_name]=qualified_child_role_hash(path,start,inputs,failed_name,nonzero=True)
     return hashes
 
 
@@ -560,7 +580,7 @@ class Run:
             require(self.phase=='MIXED' and hasattr(self,'o1_observer'),'MIXED observation unavailable')
             self.o1_observer.during('mixed-native-s1.json')
 
-    def record_o1_roles(self,name,raw,inputs):
+    def record_o1_roles(self,name,raw,inputs,*,nonzero=False):
         receipt=read(self.path/name)
         require(receipt=={'binding':self.binding(),'raw':raw},'O1 raw receipt drift')
         self.reserve(0)
@@ -568,26 +588,29 @@ class Run:
         now=int(time.time())
         value=None
         try:
-            value=observation.qualify(inputs,self.start,name,self.path,self.binding(),raw,window,now)
+            value=observation.qualify(inputs,self.start,name,self.path,self.binding(),raw,window,now,
+                                      **({'nonzero':True} if nonzero else {}))
         except (ValueError,TypeError,KeyError,AttributeError,OverflowError):
             pass
         self.check_records()
         require(read(self.path/name)==receipt and child_role_inputs(self.path,self.start)==inputs,'O1 receipt/input drift')
         save(self.path/('child-role-'+name),{'binding':self.binding(),'raw':{
              'receipt':name,'receipt_sha256':digest(receipt),'inputs_sha256':self.start['inputs_sha256'],
-             'recorded_epoch':now,'status':'AUTOMATIC_OBSERVED_MATCH' if value is not None else 'UNKNOWN',
+             'recorded_epoch':now,'status':('AUTOMATIC_LAUNCH_MATCH_NONZERO' if nonzero else 'AUTOMATIC_OBSERVED_MATCH') if value is not None else 'UNKNOWN',
              'observation':value if value is not None else {'window':window}}})
         require(value is not None,'O1 role evidence not qualified: '+name)
         self.reserve(0)
 
     def record_child_roles(self,name,raw):
-        if not successful_child_receipt(name,raw):
+        nonzero=failed_child_receipt(name,raw)
+        if not nonzero and not successful_child_receipt(name,raw):
             return
         inputs=child_role_inputs(self.path,self.start)
         if inputs is None:return
         if observation.is_o1(inputs):
-            self.record_o1_roles(name,raw,inputs)
+            self.record_o1_roles(name,raw,inputs,nonzero=nonzero)
             return
+        if nonzero:return  # historical manual profiles keep their old failure grade
         # Retained v2 acquisition is unreachable under the live O1 adapter;
         # legacy synthetic regression selects the old profile explicitly.
         expected=expected_child_roles(inputs,name)
@@ -634,6 +657,20 @@ class Run:
         require(self.phase == "MIXED" and name in MIXED_FILES | {"mixed-native-error.json","mixed-failure-effects.json"}, "wrong MIXED record")
         require(type(raw) is dict, "wrong receipt type")
         save(self.path / name, {"binding": self.binding(), "raw": raw})
+        if failed_child_receipt(name,raw):
+            # Also retain a returned nonzero in the exceptional finally path.
+            # Qualification cannot interrupt original service cleanup.
+            try:
+                self.record_child_roles(name,raw)
+            except BaseException:
+                self.failed_child_observation_error=True
+
+    def require_failed_child_observation(self,name):
+        inputs=child_role_inputs(self.path,self.start)
+        if observation.is_o1(inputs):
+            self.reserve(0)
+            require(not getattr(self,'failed_child_observation_error',False),'failed child observation unavailable')
+            qualified_child_role_hash(self.path,self.start,inputs,name,nonzero=True)
 
     def receipt_hashes(self, names):
         self.check_records()

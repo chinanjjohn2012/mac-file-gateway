@@ -6,7 +6,7 @@ host, start processes, or turn diagnostic output into admission authority.
 """
 from __future__ import annotations
 
-from repeatable_dev_control import digest, is_digest, new_run, read, require, save
+from repeatable_dev_control import digest, is_digest, new_run, qualified_phase_role_hashes, read, require, save
 from repeatable_dev_fixtures import fresh_layout, inspect_workspace, preserve_outputs
 from repeatable_dev_observation import is_o1
 
@@ -189,6 +189,15 @@ def ordinary_mixed_failure(control, six):
             and effects['saw'] in ((None,'SAW_DURING\n') if len(phases)==2 else (None,)))
 
 
+def qualified_o1_failure(control,phase):
+    """Do not seal an O1 failure whose required launch proof is absent or invalid."""
+    try:
+        qualified_phase_role_hashes(control.path,control.start,phase)
+        return True
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError):
+        return False
+
+
 def execute(coordinator, session, run_id, prepared_root, expected_venv_sha,
             tools_sha, runtime, adapter, six, mixed, six_path):
     """Execute one personally initiated, separately qualified DEV run.
@@ -246,6 +255,8 @@ def execute(coordinator, session, run_id, prepared_root, expected_venv_sha,
             terminal = raw_record(control, "client-terminal.json")
             if terminal.get("terminal") != "COMPLETED":
                 known = ordinary_six_failure(control, six)
+                if known and is_o1(current['inputs']):
+                    known=qualified_o1_failure(control,'SIX')
                 names = {p.name for p in control.path.iterdir()
                          if p.name.startswith(("Direct-", "REST-", "MCP-"))}
                 evidence = control.receipt_hashes(names | {"client-start.json", "client-terminal.json"})
@@ -263,6 +274,8 @@ def execute(coordinator, session, run_id, prepared_root, expected_venv_sha,
             terminal = raw_record(control, "mixed-terminal.json")
             if terminal.get("terminal") != "COMPLETED":
                 known=ordinary_mixed_failure(control,six)
+                if known and is_o1(current['inputs']):
+                    known=qualified_o1_failure(control,'MIXED')
                 if known:
                     evidence=control.receipt_hashes(mixed_failure_names(terminal['phases']))
                     if hasattr(adapter,'after_failure'):adapter.after_failure(control)

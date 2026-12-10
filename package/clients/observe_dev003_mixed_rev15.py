@@ -282,6 +282,7 @@ def run(control, prepared_root: Path, *, six: dict, six_path: Path):
             need(values['safe']==expected and values['started'] in (('STARTED\n',) if len(phases)==2 else (None,'STARTED\n'))
                  and values['saw'] in ((None,'SAW_DURING\n') if len(phases)==2 else (None,)), 'ordinary failure effects incompatible')
             save(reports/'mixed-failure-effects.json',values)
+            control.require_failed_child_observation('mixed-native-s1.json')
             return True
         until = time.monotonic() + 20
         early=False

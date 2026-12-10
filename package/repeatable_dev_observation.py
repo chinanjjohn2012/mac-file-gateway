@@ -156,8 +156,12 @@ def parse_child(stdout, stderr, count):
     return v
 
 
-def qualify(inputs, start, name, run_path, binding, raw, window, recorded_epoch):
-    """Reconstruct evidence from the retained original result, not expected pins."""
+def qualify(inputs, start, name, run_path, binding, raw, window, recorded_epoch, *, nonzero=False):
+    """Bind an actual launch to the original success or ordinary nonzero receipt.
+
+    Nonzero proves only the launch and original result, never a successful
+    terminal hook or the final Python/pytest role observation.
+    """
     expected, _, s3 = expected_launch(inputs,name,run_path)
     mixed = name == 'mixed-native-s1.json'
     need(type(window) is dict and set(window)=={'receipt','binding','inputs_sha256','opened_ns','closed_ns','event','invalid'}
@@ -174,19 +178,30 @@ def qualify(inputs, start, name, run_path, binding, raw, window, recorded_epoch)
     need(raw.get('request')=={'workspace':'a','cwd':project,'argv':logical,'timeout_seconds':120,'dry_run':False},'O1 request mismatch')
     if not mixed:
         route,case = name[:-5].split('-')
-        need(raw.get('route')==route and raw.get('case')==case and raw.get('observed_success') is True,'O1 route or oracle mismatch')
+        need(raw.get('route')==route and raw.get('case')==case and raw.get('observed_success') is (not nonzero),'O1 route or oracle mismatch')
     result = raw['result']
+    need(type(result) is dict and type(result.get('exit_code')) is int
+         and (result['exit_code'] > 0 if nonzero else result['exit_code'] == 0),
+         'original O1 exit class mismatch')
     oracle = dict(workspace='a',cwd=project,requested_argv=logical,
                   effective_argv=['pipenv','run',*logical] if s3 else logical,
                   runner='pipenv' if s3 else 'direct',runner_project=project,
                   planned_go_output=None,planned_script_sha256=None,
                   planned_pipfile_sha256='53d08599df3dab5601f447063287459b09e4807b368dbe20d58997329f826957' if s3 else None,
-                  status='exited',executed=True,exit_code=0,timed_out=False,process_may_be_running=True,
+                  status='exited',executed=True,exit_code=result['exit_code'],timed_out=False,process_may_be_running=True,
                   cleanup_proven=False,full_descendant_tree_clean='not_proven',dry_run=False,mode='local_best_effort',
                   output_complete=True,pipe_reader_failed=False,pipe_reader_finished=True,
                   stdout_truncated=False,stderr_truncated=False,output_limit_chars=48000,content_trust='untrusted_command_output')
     need(type(result) is dict and all(k in result and type(result[k]) is type(v) and result[k]==v for k,v in oracle.items()),
          'original O1 product oracle failed')
+    if nonzero:
+        need(all(type(result.get(k)) is str and len(result[k])<=48000 for k in ('stdout','stderr')),
+             'unavailable original nonzero output')
+        # The pinned overlay emits its observation only on success. Do not
+        # require a success summary, or accept contradictory success evidence.
+        need(PREFIX not in result['stdout'] and PREFIX not in result['stderr'],
+             'success-only O1 observation contradicts nonzero exit')
+        return {'window':window,'child':None,'pipenv_evidence':list(GRADES) if s3 else []}
     child = parse_child(result['stdout'],result['stderr'],3 if mixed else 2)
     need(event['observed_ns']<=child['observed_ns']<=window['closed_ns'],'stale O1 child record')
     pins = inputs['pins']; runtime = inputs['runtime']

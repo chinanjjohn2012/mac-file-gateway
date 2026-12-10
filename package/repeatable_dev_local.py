@@ -555,7 +555,7 @@ def original_preflight(path,start):
 
 def archived_outputs(path,pre):
     root=path/'prior-generated';c.dir_identity(root)
-    expected=pre['prior_outputs'];limits=f.generated_paths(*pre['inputs']['runtime'],o1=c.observation.is_o1(pre['inputs']))
+    expected=pre['prior_outputs'];limits=f.generated_paths(*pre['inputs']['runtime'],o1=c.observation.is_o1(pre['inputs']),historical=True)
     c.require(set(expected)<=set(limits),'unknown preserved output')
     found={}
     allowed_dirs={str(parent) for name in expected for parent in Path(name).parents if str(parent)!='.'}

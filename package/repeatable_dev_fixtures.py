@@ -55,7 +55,7 @@ def file_identity(path, limit):
         os.close(fd)
 
 
-def generated_paths(direct_tag, s3_tag, direct_pytest, s3_pytest, *, o1=False):
+def generated_paths(direct_tag, s3_tag, direct_pytest, s3_pytest, *, o1=False, historical=False):
     for tag in (direct_tag, s3_tag):
         require(type(tag) is str and re.fullmatch(r'cpython-[0-9]{2,3}', tag), 'unknown cache tag')
     for ver in (direct_pytest, s3_pytest):
@@ -66,7 +66,10 @@ def generated_paths(direct_tag, s3_tag, direct_pytest, s3_pytest, *, o1=False):
             names[f'{project}/.pytest_cache/{leaf}'] = 2 * 1024 * 1024
         names[f'{project}/__pycache__/test_fixture.{tag}-pytest-{version}.pyc'] = 2 * 1024 * 1024
         names[f'{project}/__pycache__/test_fixture.{tag}.pyc'] = 2 * 1024 * 1024
-        if o1:
+        # The pinned O1 overlay is executable control evidence. A live
+        # request must not select any unbound bytecode cache for it. Keep
+        # prior archived outputs readable by exact digest, never executable.
+        if o1 and historical:
             names[f'{project}/__pycache__/conftest.{tag}-pytest-{version}.pyc'] = 2 * 1024 * 1024
             names[f'{project}/__pycache__/conftest.{tag}.pyc'] = 2 * 1024 * 1024
     for leaf in ('__init__', 'example'):

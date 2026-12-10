@@ -178,7 +178,8 @@ class O1Tests(unittest.TestCase):
         self.client.failure=('Direct','S1',{'exit_code':1,'stdout':'1 failed in 0.1s'})
         self.assertEqual(self.b.execute(),'FAILED')
         self.assertEqual(c.read(self.client.run_path()/'Direct-S1.json')['raw']['result']['exit_code'],1)
-        self.assertFalse((self.client.run_path()/'child-role-Direct-S1.json').exists())
+        self.assert_failed_launch_proof('Direct-S1.json')
+        self.h.reconcile()
         self.assertFalse((self.client.run_path()/'mixed-start.json').exists())
 
     def test_finish_failure_preserves_original_receipt(self):
@@ -190,3 +191,183 @@ class O1Tests(unittest.TestCase):
             self.assert_unknown('Direct-S1.json',0)
         self.assertEqual(c.read(self.client.run_path()/'Direct-S1.json')['raw']['result']['exit_code'],0)
         self.assertEqual(self.proof('Direct-S1.json')['status'],'UNKNOWN')
+
+
+    def assert_failed_launch_proof(self, name):
+        row = c.read(self.client.run_path()/name)
+        self.assertEqual(row['raw']['result']['exit_code'],1)
+        proof = self.proof(name)
+        self.assertEqual(proof['status'],'AUTOMATIC_LAUNCH_MATCH_NONZERO')
+        self.assertEqual(proof['receipt_sha256'],c.digest(row))
+        self.assertEqual(proof['receipt'],name)
+        self.assertIsNone(proof['observation']['child'])
+        self.assertIsNotNone(proof['observation']['window']['event'])
+        self.assertFalse(proof['observation']['window']['invalid'])
+
+    def assert_failed_six(self, route, case, mode=None):
+        name = route+'-'+case+'.json'
+        self.client.failure=(route,case,{'exit_code':1,'stdout':'1 failed in 0.1s'})
+        self.bad=name;self.mode=mode
+        if mode is not None:
+            count=(0 if case=='S1' else 6)+('Direct','REST','MCP').index(route)
+            self.assert_unknown(name,count)
+            self.assertEqual(c.read(self.client.run_path()/name)['raw']['result']['exit_code'],1)
+            self.assertFalse((self.client.run_path()/'post-effects.json').exists())
+            with self.assertRaises(ValueError):self.h.reconcile()
+        else:
+            self.assertEqual(self.b.execute(),'FAILED')
+            self.assert_failed_launch_proof(name)
+            self.h.reconcile()
+
+    def test_failed_rest_s1_qualified(self):
+        self.assert_failed_six('REST','S1')
+
+    def test_failed_mcp_s3_qualified(self):
+        self.assert_failed_six('MCP','S3')
+
+    def test_failed_direct_s3_qualified(self):
+        self.assert_failed_six('Direct','S3')
+
+    def test_failed_direct_missing_event_unknown(self):
+        self.assert_failed_six('Direct','S1','missing')
+
+    def test_failed_rest_duplicate_event_unknown(self):
+        self.assert_failed_six('REST','S1','duplicate')
+
+    def test_failed_mcp_s3_wrong_event_unknown(self):
+        self.assert_failed_six('MCP','S3','wrong-cwd')
+
+    def test_failed_rest_s3_finish_error_unknown(self):
+        original=o.LaunchObserver.finish
+        def finish(observer,name):
+            if name=='REST-S3.json':
+                with patch.object(o.time,'time_ns',side_effect=OSError('inert finish failure')):
+                    original(observer,name)
+            else:
+                original(observer,name)
+        self.client.failure=('REST','S3',{'exit_code':1,'stdout':'1 failed in 0.1s'})
+        with patch.object(o.LaunchObserver,'finish',finish):
+            self.assert_unknown('REST-S3.json',7)
+        self.assertEqual(c.read(self.client.run_path()/'REST-S3.json')['raw']['result']['exit_code'],1)
+        self.assertFalse((self.client.run_path()/'post-effects.json').exists())
+
+    def test_failed_mixed_early_qualified(self):
+        self.client.early_mixed_failure=True
+        self.assertEqual(self.b.execute(),'FAILED')
+        self.assert_failed_launch_proof('mixed-native-s1.json')
+        self.h.reconcile()
+        self.assertFalse((self.client.run_path()/'mixed-during-git.json').exists())
+
+    def test_failed_mixed_late_qualified(self):
+        self.client.failure=('MIXED','S1',{'exit_code':1,'stdout':'1 failed in 0.1s'})
+        self.assertEqual(self.b.execute(),'FAILED')
+        self.assert_failed_launch_proof('mixed-native-s1.json')
+        self.h.reconcile()
+        self.assertFalse((self.client.run_path()/'mixed-after-git.json').exists())
+
+    def test_failed_mixed_early_missing_event_unknown(self):
+        self.client.early_mixed_failure=True
+        self.bad='mixed-native-s1.json';self.mode='missing'
+        self.assert_unknown(self.bad)
+        self.assertEqual(c.read(self.client.run_path()/self.bad)['raw']['result']['exit_code'],1)
+        self.assertFalse((self.client.run_path()/'post-effects.json').exists())
+        self.assertTrue(self.client.services[-1].closed)
+        with self.assertRaises(ValueError):self.h.reconcile()
+
+    def test_failed_mixed_late_finish_error_unknown(self):
+        original=o.LaunchObserver.finish
+        def finish(observer,name):
+            if name=='mixed-native-s1.json':
+                with patch.object(o.time,'time_ns',side_effect=OSError('inert finish failure')):
+                    original(observer,name)
+            else:
+                original(observer,name)
+        self.client.failure=('MIXED','S1',{'exit_code':1,'stdout':'1 failed in 0.1s'})
+        with patch.object(o.LaunchObserver,'finish',finish):
+            self.assert_unknown('mixed-native-s1.json')
+        self.assertEqual(c.read(self.client.run_path()/'mixed-native-s1.json')['raw']['result']['exit_code'],1)
+        self.assertTrue(self.client.services[-1].closed)
+        self.assertFalse((self.client.run_path()/'post-effects.json').exists())
+
+    def test_failed_launch_history_loss_blocks_reuse(self):
+        self.assert_failed_six('MCP','S1')
+        path=self.client.run_path()/'child-role-MCP-S1.json'
+        path.unlink()
+        with self.assertRaises((ValueError,FileNotFoundError)):self.h.reconcile()
+
+    def test_failed_launch_history_binding_drift_blocks_reuse(self):
+        self.assert_failed_six('REST','S3')
+        path=self.client.run_path()/'child-role-REST-S3.json'
+        row=c.read(path)
+        row['raw']['observation']['window']['event']['cwd']='/inert/wrong'
+        path.write_bytes(c.canonical_bytes(row))
+        with self.assertRaises(ValueError):self.h.reconcile()
+
+    def test_actual_overlay_cache_selection_denied(self):
+        # Only compile an inert differing constant, read the code object without
+        # executing it, then check actual workspace admission. No foreign code.
+        import sys
+        from importlib import machinery, util, _bootstrap_external
+        self.assertTrue(sys.dont_write_bytecode)
+        runtime=(sys.implementation.cache_tag,sys.implementation.cache_tag,*self.b.runtime[2:])
+        for project in ('py-direct','py-pipenv'):
+            with self.subTest(project=project):
+                source=self.b.prepared/'workspace'/project/'conftest.py'
+                cache=Path(util.cache_from_source(str(source)))
+                cache.parent.mkdir(mode=0o700,exist_ok=True)
+                st=source.stat()
+                code=compile("marker = 'synthetic differing overlay'\n",str(source),'exec')
+                raw=bytes(_bootstrap_external._code_to_timestamp_pyc(code,int(st.st_mtime),st.st_size))
+                f.write_new(cache,raw)
+                try:
+                    loader=machinery.SourceFileLoader('inert_overlay',str(source))
+                    self.assertIn('synthetic differing overlay',loader.get_code('inert_overlay').co_consts)
+                    with self.assertRaises(ValueError):
+                        f.inspect_workspace(self.b.prepared/'workspace',self.b.venv_sha,runtime,o1=True)
+                finally:
+                    cache.unlink()
+
+    def inject_cache(self, root, project, pytest_cache):
+        i=0 if project=='py-direct' else 1
+        tag=self.b.runtime[i];version=self.b.runtime[2+i]
+        leaf=f'conftest.{tag}-pytest-{version}.pyc' if pytest_cache else f'conftest.{tag}.pyc'
+        path=root/project/'__pycache__'/leaf
+        path.parent.mkdir(mode=0o700,exist_ok=True)
+        f.write_new(path,b'inert unbound executable cache bytes')
+        return path
+
+    def assert_cache_stops_six(self, route, case, project, pytest_cache, count):
+        def admit(actual_route,actual_case):
+            self.client.admit(actual_route,actual_case)
+            if (actual_route,actual_case[0])==(route,case):
+                self.inject_cache(self.b.prepared/'workspace',project,pytest_cache)
+        with patch.dict(self.b.six,{'operator_admission':admit}):
+            self.assert_unknown(route+'-'+case+'.json',count)
+        self.assertNotIn(('exec',route,case),self.client.calls)
+
+    def test_direct_overlay_cache_between_requests_denied(self):
+        self.assert_cache_stops_six('REST','S1','py-direct',True,1)
+
+    def test_pipenv_overlay_cache_between_requests_denied(self):
+        self.assert_cache_stops_six('REST','S3','py-pipenv',False,7)
+
+    def test_mixed_overlay_cache_before_after_denied(self):
+        def admit(route,case):
+            self.client.admit(route,case)
+            if route=='MIXED-after':
+                self.inject_cache(self.client.run_path()/'mixed/workspace','py-direct',True)
+        with patch.dict(self.b.six,{'operator_admission':admit}):
+            self.assert_unknown('mixed-native-s1.json')
+        self.assertEqual([x for x in self.client.calls if x[0]=='git'],[('git',0),('git',1)])
+
+    def test_old_archived_overlay_cache_read_only_identity(self):
+        # Preserve verification of already archived bytes, never live admission.
+        import repeatable_dev_local as l
+        archive=self.b.root/'historical-run'/'prior-generated'
+        archive.mkdir(parents=True,mode=0o700)
+        path=self.inject_cache(archive,'py-direct',True)
+        _,identity,_=f.file_identity(path,2*1024**2)
+        name=str(path.relative_to(archive))
+        pre={'inputs':self.inputs,'prior_outputs':{name:identity}}
+        self.assertEqual(l.archived_outputs(archive.parent,pre)[name]['bytes'],identity)
+        self.assertTrue(path.is_file())

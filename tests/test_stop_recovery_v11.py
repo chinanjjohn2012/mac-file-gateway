@@ -219,3 +219,97 @@ class StopRecoveryPhysical(unittest.TestCase):
         (path/'mixed/private/git-state').mkdir(mode=0o700)
         with self.assertRaises(ValueError):
             l.initial_six_setup(path,start)
+
+
+class StopRecoverySettlement(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        import pathlib
+        import os
+        import repeatable_dev_local as l
+        import repeatable_dev_control as c
+        self.l=l;self.c=c
+        tmp=tempfile.TemporaryDirectory(prefix='s0-h-inert-evidence-');self.addCleanup(tmp.cleanup)
+        self.root=pathlib.Path(tmp.name).resolve()
+        self.coord=self.root/'rev15-control'
+        self.path=self.root/'operation.json'
+        self.binding={'run_id':'synthetic-old-run','worker_pid':1001,'parent_pid':1000,
+            'expected_child_argv':['/inert/python','-m','pytest','-q'],'expected_child_cwd':'/inert/project',
+            'original_event_window':[100,500], 'covered_requests':[{'route':'Direct','case':'S1'}]}
+        p=patch.object(l,'s0_h_operation_binding',return_value=self.binding);p.start();self.addCleanup(p.stop)
+        self.payload={'observer':'Synthetic personal operator','source':'Inert direct original prompt observation',
+            'facts':'Synthetic actual observed first gate input; no admitted request.',
+            'limits':'Inert firsthand observation only, no exhaustive descendant proof.',
+            'scope_confirmed':True,'contradictory_facts':[],
+            'method':'DIRECT_FIRST_GATE_OBSERVATION','stage':'FIRST_ACTION_GATE','action':'STOP',
+            'admitted':False,'earlier_requests':[],'other_admission_channels':'NONE_CONFIRMED',
+            'sequence':'Observed the original prompt after handshake and entered STOP before invocation.'}
+        self.value={'schema':l.S0_H_OPERATION_SCHEMA,'binding':self.binding,
+            'variant':'FIRST_ADMISSION_NOT_GRANTED','provenance':'FIRSTHAND_ATTESTATION',
+            'event_interval':[200,210],'collected_epoch':600,'payload':self.payload,'retained_record':None}
+
+    def check(self):
+        if self.path.exists():
+            self.path.write_bytes(self.c.canonical_bytes(self.value))
+        else:
+            self.c.save(self.path,self.value)
+        return self.l.s0_h_validate_operation(self.coord,{},self.path,self.c.digest(self.value),700)
+
+    def test_firsthand_gate_evidence_is_limited_and_exact(self):
+        actual,sample=self.check()
+        self.assertEqual(actual,self.value)
+        self.assertEqual(sample['bytes']['sha256'],self.c.digest(self.value))
+
+    def test_generic_no_interference_is_not_settlement(self):
+        self.value['payload']={'facts':'No interference observed; idle now.'}
+        with self.assertRaises(ValueError):self.check()
+
+    def test_unknown_admission_and_unsettled_child_refused(self):
+        self.value['payload']['admitted']=None
+        with self.assertRaises(ValueError):self.check()
+        self.value['payload']['admitted']=True
+        with self.assertRaises(ValueError):self.check()
+
+    def test_contradiction_or_other_channel_refused(self):
+        self.payload['contradictory_facts']=['synthetic possible admission elsewhere']
+        with self.assertRaises(ValueError):self.check()
+        self.payload['contradictory_facts']=[]
+        self.payload['other_admission_channels']='UNKNOWN'
+        with self.assertRaises(ValueError):self.check()
+
+    def test_wrong_original_run_or_time_refused(self):
+        self.value['binding']=dict(self.binding,run_id='wrong')
+        with self.assertRaises(ValueError):self.check()
+        self.value['binding']=self.binding;self.value['event_interval']=[200,501]
+        with self.assertRaises(ValueError):self.check()
+
+    def cessation(self):
+        self.value['variant']='ORIGINAL_OPERATION_CESSATION_OBSERVED'
+        self.value['payload']={k:self.payload[k] for k in ('observer','source','facts','limits','scope_confirmed','contradictory_facts')}
+        self.value['payload'].update(method='DIRECT_ORIGINAL_CHILD_WAIT_OBSERVATION',
+            source='Inert original direct-child wait record observed by operator.',
+            facts='Synthetic direct child waited to exit in original event interval.',
+            child_pid=1002,worker_pid=1001,route='Direct',case='S1',
+            argv=self.binding['expected_child_argv'],cwd=self.binding['expected_child_cwd'],
+            wait_method='ORIGINAL_DIRECT_CHILD_EXIT_OBSERVED',exit_code=0,admission='UNKNOWN')
+
+    def test_original_direct_child_cessation_only(self):
+        self.cessation();self.check()
+        for field,value in [('child_pid',1001),('child_pid',1000),('route','REST'),('cwd','/wrong'),
+                            ('wait_method','PHASE_WORKER_RETURNED'),('exit_code',None),('worker_pid',1010)]:
+            before=self.value['payload'][field];self.value['payload'][field]=value
+            with self.subTest(field=field), self.assertRaises(ValueError):self.check()
+            self.value['payload'][field]=before
+
+    def test_retained_witness_requires_same_original_bytes_and_inode(self):
+        witness=self.root/'original-witness.json'
+        raw={'schema':'S0_H_CONTEMPORANEOUS_ORIGINAL_OBSERVATION_V1','binding':self.binding,
+            'variant':self.value['variant'],'event_interval':self.value['event_interval'],'payload':self.payload}
+        self.c.save(witness,raw)
+        _,sample=self.l.h1_json(witness)
+        self.value['provenance']='RETAINED_RECORD'
+        self.value['retained_record']={'path':str(witness),'sample':sample}
+        self.check()
+        # Test-only same-byte replacement; never actual original history.
+        old=witness.with_name('old-inode');witness.rename(old);self.c.save(witness,raw)
+        with self.assertRaises(ValueError):self.check()

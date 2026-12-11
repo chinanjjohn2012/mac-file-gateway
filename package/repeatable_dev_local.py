@@ -1451,100 +1451,229 @@ S0_H_ARCHIVE_COUNT=11
 S0_H_OLD_APPROVAL=H1_PR_URL+'#issuecomment-7624476295'
 
 
-def s0_h_original_prefix(coordinator,old_bundle_path):
-    """Read-only exact original resource proof, NOT actual disposition eligibility.
-
-    The coordinator and both sets of original locks are held simultaneously.
-    No entry, grant, record or history writes. Original-operation settlement
-    and separately qualified current-input/authority checks remain mandatory.
-    """
+@contextmanager
+def s0_h_locks(coordinator,domain,*,resolved=False):
+    """All original locks, no allocation or lock creation; caller owns coordinator."""
     prepared=coordinator.parent
-    c.require(coordinator==prepared/'rev15-control','S0-H wrong coordinator')
+    c.require(coordinator==prepared/'rev15-control' and domain==c.domain_identity(coordinator),'S0-H wrong coordinator')
+    entries=c.ledger_inventory(coordinator)
+    c.require(list(entries)[:2]==[H1_RUN,S0_H_RUN]
+              and (resolved or len(entries)==2)
+              and set(entries[H1_RUN])=={'START','EFFECTS','TERMINAL','RECONCILED'}
+              and set(entries[S0_H_RUN])=={'START','EFFECTS','TERMINAL'}|({'RECONCILED'} if resolved else set()),
+              'S0-H exact chronological history required')
+    hpath=coordinator/'runs'/H1_RUN;path=coordinator/'runs'/S0_H_RUN
+    hstart=c.read_start(hpath);start=c.read_start(path)
+    with h1_owner_locks(hpath,hstart) as hlocks, h1_owner_locks(path,start,include_backup=False) as locks:
+        yield entries,hlocks,locks
+
+
+def s0_h_prefix_locked(coordinator,old_bundle_path,domain,entries,hlocks,locks,*,resolved=False):
+    """Positive original prefix under the exact caller-held exclusion."""
+    prepared=coordinator.parent;hpath=coordinator/'runs'/H1_RUN;path=coordinator/'runs'/S0_H_RUN
+    hstart=c.read_start(hpath);start=c.read_start(path)
+    hres=c.resolution_record(hpath,hstart,entries[H1_RUN]);hr=hres['raw']
+    h1_resolution_shape(hpath,hstart,entries[H1_RUN],hr)
+    hg,_,hp,hrows=h1_grant_context(prepared,coordinator,hpath,hstart,
+        Path(hr['grant_path']),hr['grant_sha256'],hr['observed_epoch'])
+    c.require(hg==hr['grant'] and hg['scope']['domain']==domain,'S0-H predecessor authority drift')
+    hproof=h1_stopped_prefix(hpath,hstart,entries[H1_RUN],hp,hrows,resolved=True)
+    c.require(hproof==hr['proof'],'S0-H predecessor original proof drift')
+    hbuild=history_record(hpath,'MCP-S6.json',c.run_binding(hstart))['build_output']
+    h1_validate_output_sample(hr['outputs'],hr['output_sample'],hg['inputs'],hbuild)
+    binding,pre,files,physical,archive_sample=initial_six_setup(path,start)
+    previous={H1_RUN:{'terminal_sha256':c.digest(c.read(hpath/'terminal.json')),
+        'effects_sha256':c.digest(hr),'reconciliation_sha256':c.digest(hres)}}
+    c.require(pre['reconciled']==previous and pre['prior_outputs']==hr['outputs']
+              and len(archive_sample)==S0_H_ARCHIVE_COUNT and archive_sample==hr['output_sample'],
+              'S0-H exact chronological archive identity required')
+    old_bundle_path=h1_private_child(prepared,str(old_bundle_path))
+    old,old_sample=h1_json(old_bundle_path);inputs=old['inputs'];session=old['session']
+    package=Path(inputs['six_path']).parent.parent
+    c.require(package.parent==prepared and inputs['package_sha256']==S0_H_OLD_PACKAGE
+              and inputs['six_path']==str(package/'clients/observe_dev003_six_rev15.py')
+              and inputs==hg['inputs'],'S0-H original fixed package/input transition')
+    rows=h1_package(package,S0_H_OLD_PACKAGE)
+    c.require(all(rows[n]==v for n,v in H1_ORIGINAL_CLIENT_SHA256.items()),'S0-H original client source drift')
+    LocalAdapter(prepared,coordinator,old,old_sample['bytes']['sha256'],package,S0_H_OLD_PACKAGE,old_bundle_path)
+    c.require(old['qualification']['external_head']==S0_H_OLD_HEAD
+              and old['qualification']['external_tree']==S0_H_OLD_TREE
+              and old['qualification'].get('external_index_sha256')==S0_H_OLD_INDEX
+              and old['owner']['approval_ref']==S0_H_OLD_APPROVAL
+              and c.valid_session(session,coordinator,start['started_epoch'])==start['session_sha256']
+              and start['expires_epoch']==min(start['started_epoch']+4800,session['expires_epoch'])
+              and pre['inputs']==inputs and pre['legacy_effects_sha256']==inputs['legacy_sha256']
+              and old['legacy']['initial_outputs']==old_initial_outputs(hg,prepared)
+              and all(pre[k]==session[k] for k in ('host_sha256','inputs_sha256','qualification_sha256','owner_decision_sha256'))
+              and pre['live_checks_sha256']==c.digest({'note':history_record(path,'operator-note.json',binding)['note'],
+                                                      'reconciled':previous}),
+              'S0-H original normal authority drift')
+    first=history_record(path,'client-start.json',binding)
+    expected_first={'head':c.HEAD,'tree':c.TREE,'grade':'LOCAL_DEV_OBSERVATION',
+        'expires_epoch':start['expires_epoch'],'case_ids':['S1','S2','S3','S4','S5','S6'],
+        'routes':['Direct','REST','MCP'],'expected_s3_input_sha256':{
+            'Pipfile':f.FIXED['py-pipenv/Pipfile'],'Pipfile.lock':f.FIXED['py-pipenv/Pipfile.lock'],
+            'test_fixture.py':f.FIXED['py-pipenv/test_fixture.py']},
+        's3':'PLANNED_NOT_RUN','mixed':'NOT_RUN','actual_native_authority':'EXTERNAL_OWNER_DECISION_REQUIRED'}
+    end=history_record(path,'client-terminal.json',binding)
+    expected_end={'terminal':'UNKNOWN','observed_success_count':0,'expected':18,
+        's3_observed_success_count':0,'s3':'NOT_COMPLETE','mixed':'NOT_RUN',
+        'error_class':'ExceptionGroup','listener_stopped':True,'descendant_cleanup':'NOT_PROVEN',
+        'source_closure':'NOT_EXHAUSTIVELY_ATTESTED','formal_acceptance':'NOT_RUN'}
+    c.require(first==expected_first and end==expected_end,'S0-H exact old client witness mismatch')
+    hashes={n:c.digest(c.read(path/n)) for n in ('client-start.json','client-terminal.json')}
+    terminal=c.read(path/'terminal.json')
+    c.require(terminal==dict(binding,terminal='UNKNOWN',phase='SIX',evidence_sha256=c.digest(hashes)),
+              'S0-H original UNKNOWN terminal changed')
+    files.update(hashes);files.update({'start.json':c.digest(start),'terminal.json':c.digest(terminal)})
+    c.require({p.name for p in path.iterdir()}==set(files)|{'empty-git-template','prior-generated','private','mixed'}
+              |({'reconciliation.json'} if resolved else set()),'S0-H complete original artifact inventory required')
+    samples={}
+    for name,expected in files.items():
+        _,sample=h1_sample(path/name,2*1024**2,private=True)
+        c.require(sample['bytes']['sha256']==expected,'S0-H original record drift')
+        samples[name]=sample
+    summary={'start':files['start.json'],'effects':files['effect-intent.json'],
+        'terminal':files['terminal.json'],'client_terminal':files['client-terminal.json'],
+        'six_process':files['six-process.json'],'bundle':old_sample['bytes']['sha256'],
+        'h1_resolution':c.digest(hres),'archive_sample':c.digest(archive_sample)}
+    c.require(c.digest(summary)==S0_H_SUMMARY,'S0-H original eight-value commitment mismatch')
+    # In a later history check the recorded empty output map is validated by
+    # the chronological successor archive or current shared sample, not by
+    # requiring later legitimate outputs to remain empty forever.
+    outputs,sample=({}, {}) if resolved else h1_output_sample(prepared,inputs)
+    validate_stop_output_sample(outputs,sample,inputs,0)
+    rows=c.journal_rows(coordinator,domain)
+    c.require([(r['run_id'],r['kind']) for r in rows[:7]]==
+              [(H1_RUN,k) for k in ('START','EFFECTS','TERMINAL','RECONCILED')]+
+              [(S0_H_RUN,k) for k in ('START','EFFECTS','TERMINAL')],'S0-H chronological ledger drift')
+    resource={'domain':domain,'prepared':c.dir_identity(prepared),
+              'source':c.dir_identity(prepared/'source'),'workspace':c.dir_identity(prepared/'workspace'),
+              'direct_project':c.dir_identity(prepared/'workspace/py-direct'),
+              'run':c.dir_identity(path),'private':physical['directories']['private'],
+              'preflight_sha256':start['preflight_sha256'],'inputs_sha256':start['inputs_sha256']}
+    hlocks();locks()
+    c.require(c.ledger_inventory(coordinator)==entries and c.domain_identity(coordinator)==domain,
+              'S0-H original ledger/domain drift')
+    return {'kind':'S0_H_READONLY_ORIGINAL_PREFIX_ONLY','summary_sha256':c.digest(summary),
+        'original_terminal':'UNKNOWN','records':samples,'physical':physical,
+        'archive_sample':archive_sample,'outputs':outputs,'output_sample':sample,
+        'old_bundle_sample':old_sample,'old_ledger_sha256':hashlib.sha256(b''.join(c.canonical_bytes(r) for r in rows[:7])).hexdigest(),
+        'h1_resolution_sha256':c.digest(hres),'resource':resource}
+
+def s0_h_original_prefix(coordinator,old_bundle_path):
+    """Original resource proof only. No original-operation eligibility inferred."""
     with c.coordinator_lock(coordinator) as domain:
-        entries=c.ledger_inventory(coordinator)
-        c.require(list(entries)==[H1_RUN,S0_H_RUN]
-                  and set(entries[H1_RUN])=={'START','EFFECTS','TERMINAL','RECONCILED'}
-                  and set(entries[S0_H_RUN])=={'START','EFFECTS','TERMINAL'},'S0-H exact two-run ledger required')
-        hpath=coordinator/'runs'/H1_RUN;path=coordinator/'runs'/S0_H_RUN
-        hstart=c.read_start(hpath);start=c.read_start(path)
-        with h1_owner_locks(hpath,hstart) as hlocks, h1_owner_locks(path,start,include_backup=False) as locks:
-            hres=c.resolution_record(hpath,hstart,entries[H1_RUN]);hr=hres['raw']
-            h1_resolution_shape(hpath,hstart,entries[H1_RUN],hr)
-            hg,_,hp,hrows=h1_grant_context(prepared,coordinator,hpath,hstart,
-                Path(hr['grant_path']),hr['grant_sha256'],hr['observed_epoch'])
-            c.require(hg==hr['grant'] and hg['scope']['domain']==domain,'S0-H predecessor authority drift')
-            hproof=h1_stopped_prefix(hpath,hstart,entries[H1_RUN],hp,hrows,resolved=True)
-            c.require(hproof==hr['proof'],'S0-H predecessor original proof drift')
-            hbuild=history_record(hpath,'MCP-S6.json',c.run_binding(hstart))['build_output']
-            h1_validate_output_sample(hr['outputs'],hr['output_sample'],hg['inputs'],hbuild)
-            binding,pre,files,physical,archive_sample=initial_six_setup(path,start)
-            previous={H1_RUN:{'terminal_sha256':c.digest(c.read(hpath/'terminal.json')),
-                'effects_sha256':c.digest(hr),'reconciliation_sha256':c.digest(hres)}}
-            c.require(pre['reconciled']==previous and pre['prior_outputs']==hr['outputs']
-                      and len(archive_sample)==S0_H_ARCHIVE_COUNT and archive_sample==hr['output_sample'],
-                      'S0-H exact chronological archive identity required')
-            old_bundle_path=h1_private_child(prepared,str(old_bundle_path))
-            old,old_sample=h1_json(old_bundle_path);inputs=old['inputs'];session=old['session']
-            package=Path(inputs['six_path']).parent.parent
-            c.require(package.parent==prepared and inputs['package_sha256']==S0_H_OLD_PACKAGE
-                      and inputs['six_path']==str(package/'clients/observe_dev003_six_rev15.py')
-                      and inputs==hg['inputs'],'S0-H original fixed package/input transition')
-            rows=h1_package(package,S0_H_OLD_PACKAGE)
-            c.require(all(rows[n]==v for n,v in H1_ORIGINAL_CLIENT_SHA256.items()),'S0-H original client source drift')
-            LocalAdapter(prepared,coordinator,old,old_sample['bytes']['sha256'],package,S0_H_OLD_PACKAGE,old_bundle_path)
-            c.require(old['qualification']['external_head']==S0_H_OLD_HEAD
-                      and old['qualification']['external_tree']==S0_H_OLD_TREE
-                      and old['qualification'].get('external_index_sha256')==S0_H_OLD_INDEX
-                      and old['owner']['approval_ref']==S0_H_OLD_APPROVAL
-                      and c.valid_session(session,coordinator,start['started_epoch'])==start['session_sha256']
-                      and start['expires_epoch']==min(start['started_epoch']+4800,session['expires_epoch'])
-                      and pre['inputs']==inputs and pre['legacy_effects_sha256']==inputs['legacy_sha256']
-                      and old['legacy']['initial_outputs']==old_initial_outputs(hg,prepared)
-                      and all(pre[k]==session[k] for k in ('host_sha256','inputs_sha256','qualification_sha256','owner_decision_sha256'))
-                      and pre['live_checks_sha256']==c.digest({'note':history_record(path,'operator-note.json',binding)['note'],
-                                                              'reconciled':previous}),
-                      'S0-H original normal authority drift')
-            first=history_record(path,'client-start.json',binding)
-            expected_first={'head':c.HEAD,'tree':c.TREE,'grade':'LOCAL_DEV_OBSERVATION',
-                'expires_epoch':start['expires_epoch'],'case_ids':['S1','S2','S3','S4','S5','S6'],
-                'routes':['Direct','REST','MCP'],'expected_s3_input_sha256':{
-                    'Pipfile':f.FIXED['py-pipenv/Pipfile'],'Pipfile.lock':f.FIXED['py-pipenv/Pipfile.lock'],
-                    'test_fixture.py':f.FIXED['py-pipenv/test_fixture.py']},
-                's3':'PLANNED_NOT_RUN','mixed':'NOT_RUN','actual_native_authority':'EXTERNAL_OWNER_DECISION_REQUIRED'}
-            end=history_record(path,'client-terminal.json',binding)
-            expected_end={'terminal':'UNKNOWN','observed_success_count':0,'expected':18,
-                's3_observed_success_count':0,'s3':'NOT_COMPLETE','mixed':'NOT_RUN',
-                'error_class':'ExceptionGroup','listener_stopped':True,'descendant_cleanup':'NOT_PROVEN',
-                'source_closure':'NOT_EXHAUSTIVELY_ATTESTED','formal_acceptance':'NOT_RUN'}
-            c.require(first==expected_first and end==expected_end,'S0-H exact old client witness mismatch')
-            hashes={n:c.digest(c.read(path/n)) for n in ('client-start.json','client-terminal.json')}
-            terminal=c.read(path/'terminal.json')
-            c.require(terminal==dict(binding,terminal='UNKNOWN',phase='SIX',evidence_sha256=c.digest(hashes)),
-                      'S0-H original UNKNOWN terminal changed')
-            files.update(hashes);files.update({'start.json':c.digest(start),'terminal.json':c.digest(terminal)})
-            c.require({p.name for p in path.iterdir()}==set(files)|{'empty-git-template','prior-generated','private','mixed'},
-                      'S0-H complete original artifact inventory required')
-            samples={}
-            for name,expected in files.items():
-                _,sample=h1_sample(path/name,2*1024**2,private=True)
-                c.require(sample['bytes']['sha256']==expected,'S0-H original record drift')
-                samples[name]=sample
-            summary={'start':files['start.json'],'effects':files['effect-intent.json'],
-                'terminal':files['terminal.json'],'client_terminal':files['client-terminal.json'],
-                'six_process':files['six-process.json'],'bundle':old_sample['bytes']['sha256'],
-                'h1_resolution':c.digest(hres),'archive_sample':c.digest(archive_sample)}
-            c.require(c.digest(summary)==S0_H_SUMMARY,'S0-H original eight-value commitment mismatch')
-            outputs,sample=h1_output_sample(prepared,inputs)
-            validate_stop_output_sample(outputs,sample,inputs,0)
-            hlocks();locks()
-            c.require(c.ledger_inventory(coordinator)==entries and c.domain_identity(coordinator)==domain,
-                      'S0-H original ledger/domain drift')
-            # No affirmative original-operation evidence is supplied by this
-            # proof, including its empty inventory and returned phase worker.
-            return {'kind':'S0_H_READONLY_ORIGINAL_PREFIX_ONLY','summary_sha256':c.digest(summary),
-                'original_terminal':'UNKNOWN','records':samples,'physical':physical,
-                'archive_sample':archive_sample,'outputs':outputs,'output_sample':sample,
-                'original_operation_settlement':'NOT_ESTABLISHED','actual_qualification':'BLOCKED_ORIGINAL_OPERATION_UNRESOLVED'}
+        with s0_h_locks(coordinator,domain) as (entries,hlocks,locks):
+            proof=s0_h_prefix_locked(coordinator,old_bundle_path,domain,entries,hlocks,locks)
+            return dict(proof,original_operation_settlement='NOT_ESTABLISHED',
+                        actual_qualification='BLOCKED_ORIGINAL_OPERATION_UNRESOLVED')
+
+
+S0_H_OPERATION_SCHEMA='S0_H_ORIGINAL_OPERATION_EVIDENCE_V1'
+S0_H_OPERATION_GRADES=('FIRSTHAND_ATTESTATION','RETAINED_RECORD')
+S0_H_OPERATION_VARIANTS=('FIRST_ADMISSION_NOT_GRANTED','ORIGINAL_OPERATION_CESSATION_OBSERVED')
+
+
+def s0_h_fact(value,minimum=20,maximum=1200):
+    # Actual factual text is private. Never print it or exception details.
+    return type(value) is str and minimum<=len(value.strip())<=maximum and len(value)<=maximum and not any(ord(ch)<32 for ch in value)
+
+
+def s0_h_operation_binding(coordinator,proof):
+    """Bind one possible original request to the original immutable phase."""
+    path=coordinator/'runs'/S0_H_RUN
+    start=c.read_start(path);pre=original_preflight(path,start)
+    dispatch=c.read(path/'six-dispatch.json')
+    worker=history_record(path,'six-worker-start.json',c.run_binding(start))
+    c.require(proof['resource']['domain']==c.domain_identity(coordinator)
+              and proof['records']['start.json']['bytes']['sha256']==c.digest(start)
+              and proof['resource']['preflight_sha256']==start['preflight_sha256'],
+              'S0-H operation scope drift')
+    return {'run_id':S0_H_RUN,'start_sha256':c.digest(start),
+            'terminal_sha256':proof['records']['terminal.json']['bytes']['sha256'],
+            'old_bundle_sha256':proof['old_bundle_sample']['bytes']['sha256'],
+            'inputs_sha256':start['inputs_sha256'],'old_package_sha256':S0_H_OLD_PACKAGE,
+            'product_head':c.HEAD,'product_tree':c.TREE,'external_head':S0_H_OLD_HEAD,
+            'external_tree':S0_H_OLD_TREE,'external_index_sha256':S0_H_OLD_INDEX,
+            'phase':'SIX','phase_dispatch_sha256':c.digest(dispatch),
+            'phase_worker_sha256':proof['records']['six-worker-start.json']['bytes']['sha256'],
+            'phase_entry_sha256':proof['records']['six-entry.json']['bytes']['sha256'],
+            'worker_pid':worker['pid'],'parent_pid':dispatch['parent_pid'],
+            'domain':proof['resource']['domain'],'resource_sha256':c.digest(proof['resource']),
+            'covered_requests':[{'route':'Direct','case':'S1','request':{
+                'workspace':'a','cwd':'py-direct','argv':['python','-m','pytest','-q'],
+                'timeout_seconds':120,'dry_run':False}}],
+            'expected_child_argv':[pre['inputs']['pins']['service_python']['path'],'-m','pytest','-q'],
+            'expected_child_cwd':str(coordinator.parent/'workspace/py-direct'),
+            'original_event_window':[start['started_epoch'],start['expires_epoch']]}
+
+
+def s0_h_validate_operation(coordinator,proof,evidence_path,evidence_sha,when):
+    """Strict positive original-operation evidence. An idle resource is not it.
+
+    FIRSTHAND is an explicitly limited personal attestation, not machine proof.
+    RETAINED_RECORD is accepted only for an actual, independently qualified
+    contemporaneous structured witness with the exact content and identity.
+    Unrecognized witness formats or missing direct observation stay blocked.
+    """
+    c.require(c.is_digest(evidence_sha) and type(when) is int,
+              'S0-H original operation evidence missing')
+    evidence_path=h1_private_child(coordinator.parent,str(evidence_path))
+    value,sample=h1_json(evidence_path)
+    expected=s0_h_operation_binding(coordinator,proof)
+    c.require(sample['bytes']['sha256']==evidence_sha and set(value)=={
+        'schema','binding','variant','provenance','event_interval','collected_epoch','payload','retained_record'}
+        and value['schema']==S0_H_OPERATION_SCHEMA and value['binding']==expected
+        and value['variant'] in S0_H_OPERATION_VARIANTS and value['provenance'] in S0_H_OPERATION_GRADES,
+        'S0-H unbound original-operation evidence')
+    interval=value['event_interval'];collected=value['collected_epoch']
+    c.require(type(interval) is list and len(interval)==2 and all(type(x) is int for x in interval)
+              and type(collected) is int and expected['original_event_window'][0]<=interval[0]<=interval[1]
+              <=expected['original_event_window'][1] and interval[1]<=collected<=when,
+              'S0-H original observation time mismatch')
+    payload=value['payload']
+    common={'observer','method','source','facts','limits','scope_confirmed','contradictory_facts'}
+    c.require(type(payload) is dict and all(s0_h_fact(payload.get(k),1 if k=='observer' else 20)
+              for k in ('observer','source','facts','limits'))
+              and payload.get('scope_confirmed') is True and payload.get('contradictory_facts')==[],
+              'S0-H actual original observation incomplete or contradictory')
+    if value['variant']=='FIRST_ADMISSION_NOT_GRANTED':
+        c.require(set(payload)==common|{'stage','action','admitted','earlier_requests','other_admission_channels','sequence'}
+                  and payload['admitted'] is False and payload['earlier_requests']==[]
+                  and payload['other_admission_channels']=='NONE_CONFIRMED'
+                  and s0_h_fact(payload['sequence'])
+                  and ((payload['method']=='DIRECT_FIRST_GATE_OBSERVATION'
+                        and payload['stage']=='FIRST_ACTION_GATE' and payload['action'] in ('STOP','NON_CONTINUE','EOF'))
+                       or (payload['method']=='DIRECT_PRE_REQUEST_STAGE_OBSERVATION'
+                           and payload['stage'] in ('SDK_CONTEXT','MCP_INITIALIZE','MCP_LIST_TOOLS','STATUS_COMPARISON')
+                           and payload['action']=='PRE_REQUEST_FAILURE')),
+                  'S0-H first admission not positively excluded')
+    else:
+        c.require(set(payload)==common|{'child_pid','worker_pid','route','case','argv','cwd','wait_method','exit_code','admission'}
+                  and payload['method']=='DIRECT_ORIGINAL_CHILD_WAIT_OBSERVATION'
+                  and payload['wait_method']=='ORIGINAL_DIRECT_CHILD_EXIT_OBSERVED'
+                  and payload['admission'] in ('ADMITTED','UNKNOWN')
+                  and payload['route']=='Direct' and payload['case']=='S1'
+                  and payload['worker_pid']==expected['worker_pid']
+                  and type(payload['child_pid']) is int and payload['child_pid']>0
+                  and payload['child_pid'] not in (expected['worker_pid'],expected['parent_pid'])
+                  and payload['argv']==expected['expected_child_argv'] and payload['cwd']==expected['expected_child_cwd']
+                  and type(payload['exit_code']) is int and payload['exit_code']>=0,
+                  'S0-H exact original child cessation not established')
+    retained=value['retained_record']
+    if value['provenance']=='FIRSTHAND_ATTESTATION':
+        c.require(retained is None,'S0-H firsthand/retained provenance mismatch')
+    else:
+        c.require(type(retained) is dict and set(retained)=={'path','sample'},'S0-H retained witness missing')
+        rp=h1_private_child(coordinator.parent,retained['path'])
+        c.require(rp!=evidence_path,'S0-H evidence object is not an original record')
+        original,original_sample=h1_json(rp)
+        c.require(original_sample==retained['sample'] and original=={
+            'schema':'S0_H_CONTEMPORANEOUS_ORIGINAL_OBSERVATION_V1',
+            'binding':expected,'variant':value['variant'],'event_interval':interval,'payload':payload},
+            'S0-H retained original record bytes/source mismatch')
+    return value,sample
 
 
 def old_initial_outputs(grant,prepared):

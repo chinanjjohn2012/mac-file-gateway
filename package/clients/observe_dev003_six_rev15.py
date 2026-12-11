@@ -207,19 +207,134 @@ def save(path: Path, data: dict) -> None:
     print(path.name, "SHA256=" + hashlib.sha256(payload).hexdigest(), flush=True)
 
 
-def operator_admission(route: str, case: tuple) -> None:
-    """One already-authorized event; manual per-request continue or stop.
+SIX_ROUTES = ("Direct", "REST", "MCP")
+MIXED_GATES = ("MIXED", "MIXED-native", "MIXED-after")
+DIAGNOSTIC_STAGES = {
+    "SIX": frozenset(("CLIENT_SETUP", "LISTENER_SETUP", "SERVICE_SETUP",
+        "LISTENER_READY", "SDK_CONTEXT", "MCP_INITIALIZE", "MCP_LIST_TOOLS",
+        "STATUS_COMPARISON", "ADMISSION", "REQUEST_IN_FLIGHT",
+        "RECEIPT_ROLE_QUALIFICATION", "PHASE_CLOSE")),
+    "MIXED": frozenset(("CLIENT_SETUP", "ADMISSION", "SERVICE_SETUP",
+        "GROUP_BEFORE", "REQUEST_IN_FLIGHT", "OVERLAP", "GROUP_DURING",
+        "RECEIPT_ROLE_QUALIFICATION", "GROUP_AFTER", "PHASE_CLOSE")),
+}
 
-    This is not a new grant. Do not admit on missing, invalid or closed input.
-    The operator must check continuing consent, no interference, unchanged
-    expected inputs and no unexpected effects before entering CONTINUE.
-    """
+
+class AdmissionDeclined(RuntimeError):
+    """A typed, local action-gate decline, not a qualified terminal or grant."""
+    def __init__(self, category):
+        if category not in ("STOP", "NON_CONTINUE", "EOF"):
+            raise ValueError("Invalid admission decline category")
+        self.category = category
+        super().__init__("Operator declined admission")
+
+
+def action_label(control, route, case, *, row=None):
+    run_id = control.start["run_id"]
+    phase = control.phase
+    if type(run_id) is not str or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", run_id) is None:
+        raise ValueError("Invalid action run identity")
+    if phase == "SIX":
+        if route not in SIX_ROUTES or case not in CASES:
+            raise ValueError("Invalid SIX action")
+        expected = CASES.index(case) * 3 + SIX_ROUTES.index(route) + 1
+        if type(row) is not int or row != expected:
+            raise ValueError("Invalid SIX ordinal")
+        ordinal = f" row={row:02d}/18"
+    elif phase == "MIXED" and route in MIXED_GATES and case == CASES[0] and row is None:
+        ordinal = ""
+    else:
+        raise ValueError("Invalid action phase")
+    return f"ACTION_REQUIRED run={run_id} phase={phase}{ordinal} route={route} case={case[0]}"
+
+
+def labelled_admission(control, route, case, *, row=None):
+    print(action_label(control, route, case, row=row), flush=True)
+    operator_admission(route, case)
+
+
+def operator_admission(route: str, case: tuple) -> None:
+    """Exact personal action token. Never persist the supplied text."""
     if not sys.stdin.isatty():
         raise RuntimeError("Interactive operator input required; stop")
-    cid = case[0]
-    answer = input(f"{route}/{cid}: enter CONTINUE only if still eligible; otherwise STOP: ")
+    try:
+        answer = input(f"ACTION_REQUIRED {route}/{case[0]}: literal CONTINUE only if still eligible; "
+                       "STOP to decline. Other text, empty input or EOF will NOT send a request: ")
+    except EOFError:
+        raise AdmissionDeclined("EOF") from None
     if answer != "CONTINUE":
-        raise RuntimeError("Operator stopped further admissions")
+        raise AdmissionDeclined("STOP" if answer == "STOP" else "NON_CONTINUE")
+
+
+def exception_category(exc):
+    """Return only fixed categories, never arbitrary class names/messages."""
+    if type(exc) is AdmissionDeclined:
+        return "RuntimeError"
+    for kind in (RuntimeError, ValueError, EOFError, TimeoutError, OSError,
+                 PermissionError, FileNotFoundError, TypeError, KeyError,
+                 AssertionError, KeyboardInterrupt, ExceptionGroup, BaseExceptionGroup):
+        if type(exc) is kind:
+            return kind.__name__
+    return "OTHER"
+
+
+def diagnostic_snapshot(exc, *, phase, stage, route=None, case=None, completed=0):
+    """Bounded diagnostic only; this cannot qualify a receipt or an effect."""
+    if (phase not in DIAGNOSTIC_STAGES or stage not in DIAGNOSTIC_STAGES[phase]
+            or type(completed) is not int or not 0 <= completed <= 18
+            or (phase == "MIXED" and completed != 18)
+            or (route is None) != (case is None)
+            or (route is not None and (route not in (SIX_ROUTES if phase == "SIX" else MIXED_GATES)
+                or case not in ([c[0] for c in CASES] if phase == "SIX" else ["S1"])))):
+        raise ValueError("Invalid diagnostic position")
+    categories = []
+    truncated = False
+    unavailable = False
+
+    def visit(error, depth):
+        nonlocal truncated, unavailable
+        if len(categories) >= 16 or depth > 4:
+            truncated = True
+            return
+        if isinstance(error, BaseExceptionGroup):
+            # Use the built-in descriptor, not a subclass's property.
+            try:
+                children = BaseExceptionGroup.exceptions.__get__(error)
+            except BaseException:
+                unavailable = True
+                return
+            if depth == 4:
+                truncated = True
+                return
+            for child in children:
+                if len(categories) >= 16:
+                    truncated = True
+                    break
+                visit(child, depth + 1)
+        elif isinstance(error, BaseException):
+            categories.append(exception_category(error))
+        else:
+            unavailable = True
+
+    visit(exc, 0)
+    return {"schema": "STOP_RECOVERY_DIAGNOSTIC_V1", "phase": phase,
+            "stage": stage, "route": route, "case": case, "last_verified_six_row": completed,
+            "categories": categories, "truncated": truncated, "unavailable": unavailable}
+
+
+def save_diagnostic(control, value, terminal_name):
+    """Separate, exclusive, run/phase/raw-terminal-bound diagnostic record."""
+    if not getattr(control, "diagnostics_v11", False):
+        return
+    from repeatable_dev_control import save as save_record
+    control.check_records()
+    if value["phase"] != control.phase or terminal_name != (
+            "client-terminal.json" if control.phase == "SIX" else "mixed-terminal.json"):
+        raise ValueError("Diagnostic phase mismatch")
+    bound = dict(value, terminal_sha256=control.receipt_hashes({terminal_name})[terminal_name])
+    save_record(control.path / (control.phase.lower() + "-diagnostic.json"),
+                {"binding": control.binding(), "raw": bound})
+    control.check_records()
 
 
 def run(control, prepared_root: Path) -> None:
@@ -249,16 +364,6 @@ def run(control, prepared_root: Path) -> None:
             "Pipfile.lock": S3_LOCK_SHA256, "test_fixture.py": S3_FIXTURE_SHA256},
         "s3": "PLANNED_NOT_RUN", "mixed": "NOT_RUN", "actual_native_authority": "EXTERNAL_OWNER_DECISION_REQUIRED"})
     control.reserve()
-    # The verified checkout is the only explicit inserted application path.
-    sys.path.insert(0, str(source))
-    import httpx2
-    import uvicorn
-    from mcp.client.session import ClientSession
-    from mcp.client.streamable_http import streamable_http_client
-    from gateway.http_multi import create_multi_app
-    from gateway.workspaces import WorkspaceService
-    from gateway.workspaces_config import parse_workspace_config
-
     service = None
     server = None
     thread = None
@@ -267,11 +372,16 @@ def run(control, prepared_root: Path) -> None:
     terminal = "UNKNOWN"
     error_class = None
     build_parent_ids = None
+    stage = "CLIENT_SETUP"
+    route_at = case_at = None
+    diagnostic = None
     token = secrets.token_urlsafe(32)  # fresh synthetic local-only token; never print
 
     def admit_next(route: str, case: tuple) -> None:
         # Manual stop without a signal; recheck deadline/readiness AFTER input.
-        operator_admission(route, case)
+        nonlocal stage, route_at, case_at
+        stage, route_at, case_at = "ADMISSION", route, case[0]
+        labelled_admission(control, route, case, row=results + 1)
         if hasattr(control,"admission_check"):
             control.admission_check()
         control.reserve()
@@ -289,7 +399,8 @@ def run(control, prepared_root: Path) -> None:
                 pass
 
     def record(route: str, case: tuple, result: dict) -> None:
-        nonlocal results, terminal
+        nonlocal results, terminal, stage
+        stage = "RECEIPT_ROLE_QUALIFICATION"
         cid, cwd, argv = case
         ok = observed_success(result, case, phase="SIX")
         build = None
@@ -312,8 +423,12 @@ def run(control, prepared_root: Path) -> None:
                 terminal = "FAILED"
             raise RuntimeError("Unexpected product receipt; stop, preserve, no retry")
         results += 1
+        print(f"QUALIFIED_ROW run={control.start['run_id']} phase=SIX row={results:02d}/18 "
+              f"route={route} case={cid}", flush=True)
 
     async def exercise() -> None:
+        nonlocal stage
+        stage = "SDK_CONTEXT"
         base = f"http://127.0.0.1:{PORT}"
         headers = {"Authorization": "Bearer " + token}
         async with httpx2.AsyncClient(base_url=base, headers=headers,
@@ -321,10 +436,13 @@ def run(control, prepared_root: Path) -> None:
                 timeout=httpx2.Timeout(5.0, read=140.0)) as http:
             async with streamable_http_client(base + "/mcp", http_client=http) as (reader, writer):
                 async with ClientSession(reader, writer) as session:
+                    stage = "MCP_INITIALIZE"
                     await session.initialize()
+                    stage = "MCP_LIST_TOOLS"
                     tools = {tool.name for tool in (await session.list_tools()).tools}
                     if not {"run_command", "gateway_info", "list_workspaces"} <= tools:
                         raise RuntimeError("Required official tools unavailable")
+                    stage = "STATUS_COMPARISON"
                     rest_info = await http.get("/info")
                     sdk_info = await session.call_tool("gateway_info", {})
                     if (rest_info.status_code != 200 or sdk_info.is_error is True
@@ -334,7 +452,8 @@ def run(control, prepared_root: Path) -> None:
                     for case in CASES:
                         admit_next("Direct", case)
                         args = arguments(case)
-                        control.begin_child_observation(f'Direct-{case[0]}.json')
+                        control.begin_child_observation(f"Direct-{case[0]}.json")
+                        stage = "REQUEST_IN_FLIGHT"
                         # Same ordinary service, actual native worker, not fake.
                         value = service.invoke_exec("a", args["cwd"], args["argv"],
                             timeout_seconds=120, dry_run=False)
@@ -342,6 +461,7 @@ def run(control, prepared_root: Path) -> None:
                         record("Direct", case, value)
                         admit_next("REST", case)
                         control.begin_child_observation(f"REST-{case[0]}.json")
+                        stage = "REQUEST_IN_FLIGHT"
                         response = await http.post("/run", json=args)
                         control.finish_child_observation(f"REST-{case[0]}.json")
                         if response.status_code != 200:
@@ -351,6 +471,7 @@ def run(control, prepared_root: Path) -> None:
                         record("REST", case, response.json())
                         admit_next("MCP", case)
                         control.begin_child_observation(f"MCP-{case[0]}.json")
+                        stage = "REQUEST_IN_FLIGHT"
                         reply = await session.call_tool("run_command", args)
                         control.finish_child_observation(f"MCP-{case[0]}.json")
                         if reply.is_error is True or type(reply.structured_content) is not dict:
@@ -358,8 +479,18 @@ def run(control, prepared_root: Path) -> None:
                                 "reply": reply.model_dump(mode="json")})
                             raise RuntimeError("MCP refused or failed; stop")
                         record("MCP", case, reply.structured_content)
+                    stage = "PHASE_CLOSE"
 
     try:
+        # Import only inside tracked client setup. No product import on module load.
+        sys.path.insert(0, str(source))
+        import httpx2
+        import uvicorn
+        from mcp.client.session import ClientSession
+        from mcp.client.streamable_http import streamable_http_client
+        from gateway.http_multi import create_multi_app
+        from gateway.workspaces import WorkspaceService
+        from gateway.workspaces_config import parse_workspace_config
         if time.monotonic() + 300 > deadline or time.time() + 300 > expires_epoch:
             raise RuntimeError("Budget or expiry reserve insufficient")
         # Capture the actual private parent IDs once before any positive request.
@@ -367,18 +498,21 @@ def run(control, prepared_root: Path) -> None:
         build_parent_ids = build_parent_identity(prepared_root)
         # Bind the precise test-only address/port before starting the ordinary
         # service. No fallback port or real existing Gateway is used.
+        stage = "LISTENER_SETUP"
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         sock.bind(("127.0.0.1", PORT))
         sock.listen(32)
         sock.setblocking(False)
         if hasattr(control,"admission_check"):
             control.admission_check(fresh=True)
+        stage = "SERVICE_SETUP"
         service = WorkspaceService(parse_workspace_config(config(root, prepared_root)), config_dir=root / "private")
         app = create_multi_app(service, port=PORT, token=token, enable_mcp=True)
         server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=PORT,
             lifespan="on", access_log=False, proxy_headers=False, log_level="warning"))
         thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=False)
         thread.start()
+        stage = "LISTENER_READY"
         ready_until = time.monotonic() + 20
         while not server.started:
             if not thread.is_alive() or time.monotonic() > ready_until:
@@ -389,25 +523,40 @@ def run(control, prepared_root: Path) -> None:
     except BaseException as exc:
         # No new requests, no replay, no signal, no reset. An ambiguous
         # transport/child outcome remains UNKNOWN; preserve private receipts.
-        error_class = type(exc).__name__
+        error_class = exception_category(exc)
+        diagnostic = diagnostic_snapshot(exc, phase="SIX", stage=stage,
+                                         route=route_at, case=case_at, completed=results)
         if terminal != "FAILED":
             terminal = "UNKNOWN"
     finally:
-        control.discard_child_observation()
-        # Ordinary graceful service/listener shutdown, not process-tree cleanup.
-        # Never kill or force close a running original child.
-        if server is not None:
-            server.should_exit = True
-        if thread is not None:
-            thread.join(timeout=20)
-        listener_stopped = thread is None or not thread.is_alive()
-        if listener_stopped:
-            if sock is not None:
-                sock.close()
-            if service is not None:
-                service.close()
-        else:
+        listener_stopped = False
+        close_error = None
+        try:
+            control.discard_child_observation()
+            # Ordinary graceful service/listener shutdown, not process-tree cleanup.
+            # Never kill or force close a running original child.
+            if server is not None:
+                server.should_exit = True
+            if thread is not None:
+                thread.join(timeout=20)
+            listener_stopped = thread is None or not thread.is_alive()
+            if listener_stopped:
+                if sock is not None:
+                    sock.close()
+                if service is not None:
+                    service.close()
+            else:
+                terminal = "UNKNOWN"
+                diagnostic = diagnostic_snapshot(RuntimeError(), phase="SIX", stage="PHASE_CLOSE",
+                                                 route=route_at, case=case_at, completed=results)
+        except BaseException as exc:
+            if not getattr(control, "diagnostics_v11", False):
+                raise
+            close_error = exc
             terminal = "UNKNOWN"
+            error_class = exception_category(exc)
+            diagnostic = diagnostic_snapshot(exc, phase="SIX", stage="PHASE_CLOSE",
+                                             route=route_at, case=case_at, completed=results)
         save(reports / "client-terminal.json", {"terminal": terminal,
             "observed_success_count": results, "expected": 18,
             "s3_observed_success_count": max(0, min(3, results - 6)),
@@ -415,6 +564,11 @@ def run(control, prepared_root: Path) -> None:
             "mixed": "NOT_RUN", "error_class": error_class,
             "listener_stopped": listener_stopped, "descendant_cleanup": "NOT_PROVEN",
             "source_closure": "NOT_EXHAUSTIVELY_ATTESTED", "formal_acceptance": "NOT_RUN"})
+        if diagnostic is not None:
+            save_diagnostic(control, diagnostic, "client-terminal.json")
+        if close_error is not None:
+            # Preserve the unresolved original close failure; no later phase.
+            raise close_error
     print("DEV_OBSERVATION=" + terminal, "SUCCESS_COUNT=" + str(results), flush=True)
 
 

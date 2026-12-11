@@ -19,7 +19,7 @@ import time
 
 HEAD = "033827f02aa63ea39bac962bab80d17d58760caa"
 TREE = "102cdd23d1fdaf2889761fd146cde67c9f851965"
-SIX_SHA256 = "2dd57cf684eb1e70dee8e4bb62ebf15f3f047a2719851b63b8b844d460e42e81"
+SIX_SHA256 = "4078f2d1d7ea7d6a91056a3e3dba5f499cb26215ec2bd5e1869d6426571c4271"
 ROUTES = ("Direct", "REST", "MCP")
 S1 = ("S1", "py-direct", ("python", "-m", "pytest", "-q"))
 SAFE = "py-direct/safe.txt"
@@ -223,7 +223,7 @@ def run(control, prepared_root: Path, *, six: dict, six_path: Path):
     need(private_bytes(workspace / SAFE, 64) == b"INITIAL\n"
          and not os.path.lexists(workspace / STARTED)
          and not os.path.lexists(workspace / SAW), "MIXED fixture not fresh")
-    six["operator_admission"]("MIXED", S1)
+    six["labelled_admission"](control, "MIXED", S1)
     check_budget("INITIAL")
     os.umask(0o077)
     save(reports / "mixed-start.json", {"head": HEAD, "tree": TREE,
@@ -237,6 +237,8 @@ def run(control, prepared_root: Path, *, six: dict, six_path: Path):
     terminal = "UNKNOWN"
     error_class = None
     closed = False
+    diagnostic = None
+    stage, group = "CLIENT_SETUP", "MIXED"
     try:
         # Existing production implementation; no injected inventory, worker,
         # launcher, or Git runner. Private state must already be provisioned.
@@ -246,14 +248,17 @@ def run(control, prepared_root: Path, *, six: dict, six_path: Path):
         from gateway.workspaces_config import parse_workspace_config
         if hasattr(control,"admission_check"):
             control.admission_check(fresh=True,mixed_stage="INITIAL")
+        stage = "SERVICE_SETUP"
         service = WorkspaceService(parse_workspace_config(config(root)),
                                    config_dir=root / "mixed" / "private")
         need(service.info()["exec_policy"]["mvp_readiness"]["six_command_apply"] == "eligible",
              "MIXED not eligible")
         save(reports / "mixed-owner-before.json", owner_snapshot(service, 0))
+        stage = "GROUP_BEFORE"
         git_file(service, workspace, reports, save, "before", "INITIAL\n", "BEFORE\n", check_budget)
         phases.append("before")
-        six["operator_admission"]("MIXED-native", S1)
+        stage, group = "ADMISSION", "MIXED-native"
+        six["labelled_admission"](control, "MIXED-native", S1)
         check_budget("BEFORE")
         control.begin_child_observation("mixed-native-s1.json")
         def native():
@@ -261,13 +266,16 @@ def run(control, prepared_root: Path, *, six: dict, six_path: Path):
                 outcome["value"] = service.invoke_exec("a", "py-direct", list(S1[2]),
                                                        timeout_seconds=120, dry_run=False)
             except BaseException as exc:
-                outcome["error_class"] = type(exc).__name__
+                outcome["error_class"] = six["exception_category"](exc)
+                outcome["diagnostic"] = six["diagnostic_snapshot"](
+                    exc, phase="MIXED", stage="REQUEST_IN_FLIGHT", route="MIXED-native", case="S1", completed=18)
             finally:
                 try:
                     control.finish_child_observation("mixed-native-s1.json")
                 finally:
                     done.set()
         thread = threading.Thread(target=native, daemon=False, name="DEV003-MIXED-S1")
+        stage = "REQUEST_IN_FLIGHT"
         thread.start()
         from repeatable_dev_workflow import ordinary_nonzero
         def failed_child(result):
@@ -284,6 +292,7 @@ def run(control, prepared_root: Path, *, six: dict, six_path: Path):
             save(reports/'mixed-failure-effects.json',values)
             control.require_failed_child_observation('mixed-native-s1.json')
             return True
+        stage = "OVERLAP"
         until = time.monotonic() + 20
         early=False
         while True:
@@ -308,11 +317,13 @@ def run(control, prepared_root: Path, *, six: dict, six_path: Path):
                  "S1 start invalid")
             save(reports / "mixed-owner-during.json", owner_snapshot(service, 1))
             # The fixed overlap fixture remains the actual success witness.
+            stage = "GROUP_DURING"
             git_file(service, workspace, reports, save, "during", "BEFORE\n", "DURING\n",
                      check_budget, during=True)
             phases.append("during")
             thread.join(timeout=135)
             need(not thread.is_alive() and "value" in outcome, "Native result unresolved")
+            stage = "RECEIPT_ROLE_QUALIFICATION"
             result = outcome["value"]
             save(reports / "mixed-native-s1.json", {"request": six["arguments"](S1), "result": result})
             save(reports / "mixed-owner-after.json", owner_snapshot(service, 0))
@@ -321,12 +332,16 @@ def run(control, prepared_root: Path, *, six: dict, six_path: Path):
             else:
                 need(six["observed_success"](result, S1, phase="MIXED")
                      and private_bytes(workspace / SAW, 64) == b"SAW_DURING\n", "Native overlap not witnessed")
-                six["operator_admission"]("MIXED-after", S1)
+                stage, group = "ADMISSION", "MIXED-after"
+                six["labelled_admission"](control, "MIXED-after", S1)
+                stage = "GROUP_AFTER"
                 git_file(service, workspace, reports, save, "after", "DURING\n", "AFTER\n", check_budget)
                 phases.append("after")
                 terminal = "COMPLETED"
     except BaseException as exc:
-        error_class = type(exc).__name__
+        error_class = six["exception_category"](exc)
+        diagnostic = six["diagnostic_snapshot"](exc, phase="MIXED", stage=stage,
+                                                 route=group, case="S1", completed=18)
     finally:
         # No new work, retry, signal, or forced cleanup. Natural completion
         # may outlast a failed waiter; never claim a descendant-tree cleanup.
@@ -343,7 +358,9 @@ def run(control, prepared_root: Path, *, six: dict, six_path: Path):
                 service.close()
                 closed = True
             except BaseException as exc:
-                error_class = type(exc).__name__
+                error_class = six["exception_category"](exc)
+                diagnostic = six["diagnostic_snapshot"](exc, phase="MIXED", stage="PHASE_CLOSE",
+                                                         route=group, case="S1", completed=18)
                 terminal = "UNKNOWN"
         if not closed:
             terminal = "UNKNOWN"
@@ -353,6 +370,11 @@ def run(control, prepared_root: Path, *, six: dict, six_path: Path):
             "native_s1": "OBSERVED_SUCCESS" if terminal == "COMPLETED" and closed else ("OBSERVED_FAILURE" if terminal=="FAILED" and closed else "NOT_QUALIFIED"),
             "historical_unknown_native": "NOT_RUN", "descendant_cleanup": "NOT_PROVEN",
             "source_closure": "NOT_EXHAUSTIVELY_ATTESTED", "formal_acceptance": "NOT_RUN"})
+        if "diagnostic" in outcome:
+            # Prefer the directly witnessed original invocation exception.
+            diagnostic = outcome["diagnostic"]
+        if diagnostic is not None:
+            six["save_diagnostic"](control, diagnostic, "mixed-terminal.json")
 
 
 if __name__ == "__main__":

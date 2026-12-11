@@ -947,6 +947,40 @@ def h1_phase_witnesses(path,pre,binding,domain):
               and a['phase_begin']<=b['phase_begin'],'H1 original phase chain')
 
 
+H1_ORIGINAL_CLIENT_SHA256 = {
+    'clients/observe_dev003_six_rev15.py': '2dd57cf684eb1e70dee8e4bb62ebf15f3f047a2719851b63b8b844d460e42e81',
+    'clients/observe_dev003_mixed_rev15.py': '30cd737ee9c301a20c6c503d6153e649d3f73dd8ad7dbe004efe2ece0e06a808',
+}
+
+
+def h1_client_oracles(old_package, old_rows):
+    """Original immutable client predicate namespaces, never current-as-old."""
+    names = ('_rev15_six', '_rev15_mixed')
+    files = tuple(H1_ORIGINAL_CLIENT_SHA256)
+    c.require(all(name in old_rows for name in files), 'H1 original client rows missing')
+    # Retain the original exact loaded-module path when its bytes match the old
+    # verified package. The new package takes the explicitly pinned old path.
+    current = [sys.modules.get(name) for name in names]
+    c.require(all(module is not None for module in current), 'H1 bound original client oracle unavailable')
+    observed = [h1_sample(Path(module.__file__),2*1024**2,private=True)[1]['bytes']['sha256']
+                for module in current]
+    if all(actual == old_rows[name] for actual,name in zip(observed,files)):
+        return tuple(vars(module) for module in current)
+    c.require(all(old_rows[name] == H1_ORIGINAL_CLIENT_SHA256[name] for name in files),
+              'H1 unsupported historical client version')
+    result = []
+    for name,rel in zip(names,files):
+        raw,sample=h1_sample(old_package/rel,2*1024**2,private=True)
+        c.require(sample['bytes']['sha256']==H1_ORIGINAL_CLIENT_SHA256[rel],
+                  'H1 historical client bytes drift')
+        # Both pinned old modules have only standard-library top-level imports
+        # and definitions. Their __main__ and run() paths are not executed.
+        namespace={'__name__': '_h1_historical'+name, '__file__': str(old_package/rel)}
+        exec(compile(raw,namespace['__file__'],'exec'),namespace)
+        result.append(namespace)
+    return tuple(result)
+
+
 def h1_stopped_prefix(path,start,entry,old_package,old_rows,*,resolved=False):
     """Positive original prefix only. Never manufacture a known outcome."""
     c.require(path.name==H1_RUN and c.read_start(path)==start,'H1 exact historical run required')
@@ -959,12 +993,8 @@ def h1_stopped_prefix(path,start,entry,old_package,old_rows,*,resolved=False):
     h1_setup_witnesses(path,pre,binding);h1_phase_witnesses(path,pre,binding,domain)
     # Both clients were manifest-bound by entry before local code runs. Match
     # their actual loaded-file bytes to the retained old package as well.
-    six=sys.modules.get('_rev15_six');mixed=sys.modules.get('_rev15_mixed')
-    c.require(six is not None and mixed is not None,'H1 bound original client oracle unavailable')
-    for module,name in ((six,'observe_dev003_six_rev15.py'),(mixed,'observe_dev003_mixed_rev15.py')):
-        _,observed=h1_sample(Path(module.__file__),2*1024**2,private=True)
-        c.require(observed['bytes']['sha256']==old_rows['clients/'+name],'H1 loaded client source drift')
-    c.require(mixed.six_receipts(H1ReadOnlyView(path,start),vars(six),old_package/'clients/observe_dev003_six_rev15.py')
+    six,mixed=h1_client_oracles(old_package,old_rows)
+    c.require(mixed['six_receipts'](H1ReadOnlyView(path,start),six,old_package/'clients/observe_dev003_six_rev15.py')
               ==six_hashes,'H1 full original SIX oracle mismatch')
     first=wrapped('mixed-start.json');end=wrapped('mixed-terminal.json')
     c.require(first=={'head':c.HEAD,'tree':c.TREE,'grade':'LOCAL_DEV_OBSERVATION',
@@ -1514,7 +1544,7 @@ def reconcile_prior(adapter,run_id):
 
 def note(prompt):
     c.require(sys.stdin.isatty(), 'personal operator input required')
-    value=input(prompt).strip()
+    value=input('FACTS_REQUIRED (personal factual free text, NOT CONTINUE/STOP): '+prompt).strip()
     c.require(20<=len(value)<=2000 and value!='CONTINUE', 'substantive factual note required')
     return value
 
@@ -1792,13 +1822,13 @@ class LocalAdapter:
 
     def before_phase(self,control,phase):
         self.check_immutable(); self.verify_phase_inputs(control,phase); control.reserve()
-        c.save(control.path/('before-'+phase.lower()+'.json'),{'binding':control.binding(),'raw':{'note':note('Current consent, inputs, no unresolved effects/interference before '+phase+': ')}})
+        c.save(control.path/('before-'+phase.lower()+'.json'),{'binding':control.binding(),'raw':{'note':note(f"run={control.start['run_id']} phase={phase}: Current consent, inputs, no unresolved effects/interference: ")}})
         control.reserve()
 
     def post_effects(self,control,terminal):
         self.check_immutable(); control.reserve(0)
         outputs=f.inspect_workspace(self.prepared/'workspace',self.inputs['expected_venv_sha256'],tuple(self.inputs['runtime']),o1=c.observation.is_o1(self.inputs))
-        value={'terminal':terminal,'outputs':outputs,'operator_note':note('Record observed terminal and compatible current effects (not descendant cleanup proof): ')}
+        value={'terminal':terminal,'outputs':outputs,'operator_note':note(f"run={control.start['run_id']} phase={control.phase}: Record observed terminal and compatible current effects (not descendant cleanup proof): ")}
         control.reserve(0)
         c.save(control.path/'post-effects.json',{'binding':control.binding(),'raw':value})
         proof=collect_run_proof(control.path,control.start,terminal,control.phase)

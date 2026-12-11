@@ -227,6 +227,9 @@ def worker(c,adapter,root,args,six,mixed):
         observe_service_runtime(adapter)
         control.reserve()
     control.admission_check=admission
+    # New runtime diagnostics only; old historical receipt predicates remain
+    # unchanged. This is not consent to record a known controlled stop.
+    control.diagnostics_v11=True
     if phase=='SIX':
         six.run(control,adapter.prepared)
     else:
@@ -289,7 +292,7 @@ def main(argv=None):
         print('PREFLIGHT_CANDIDATE_ONLY; NATIVE=NOT_RUN; NO_RUN_RECORD_CREATED')
         return 0
     need(sys.stdin.isatty(),'personal initiation required')
-    need(input('Only for the exact separately qualified and currently authorized session. Enter CONTINUE or stop: ')=='CONTINUE','operator stopped')
+    need(input(f"ACTION_REQUIRED run={args.run_id} phase=SETUP: only for the exact separately qualified and currently authorized session. Literal CONTINUE or STOP; other text/empty/EOF does not admit: ")=='CONTINUE','operator stopped')
     six_ns=dict(vars(six)); mixed_ns=dict(vars(mixed))
     six_ns['run']=lambda control,prepared_root: dispatch(control,adapter,root,args.package_sha256,args.bundle,args.bundle_sha256,'SIX')
     mixed_ns['run']=lambda control,prepared_root,**kw: dispatch(control,adapter,root,args.package_sha256,args.bundle,args.bundle_sha256,'MIXED')

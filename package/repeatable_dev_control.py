@@ -228,8 +228,12 @@ def resolution_record(path,start,entry):
     raw=value['raw']
     require(raw.get('original_terminal_sha256')==(digest(end) if end is not None else None)
             and raw.get('original_start_sha256')==digest(start)
-            and raw.get('kind') in ('PROVEN_PRE_EFFECT_NO_START','ORIGINAL_SEALED_KNOWN_OUTCOME')
+            and raw.get('kind') in ('PROVEN_PRE_EFFECT_NO_START','ORIGINAL_SEALED_KNOWN_OUTCOME','STOPPED_PREFIX_EFFECTS_COMPATIBLE_H1')
             and type(raw.get('outputs')) is dict,'invalid reconciliation evidence')
+    if raw['kind']=='STOPPED_PREFIX_EFFECTS_COMPATIBLE_H1':
+        local=sys.modules.get('repeatable_dev_local')
+        require(local is not None,'H1 manifest-bound local verifier unavailable')
+        local.h1_resolution_shape(path,start,entry,raw)
     return value
 
 
@@ -281,13 +285,15 @@ def historical_records(p):
 def check_history(coordinator, reconciled):
     """Require every independently recorded ID and qualified prior effect."""
     require(type(reconciled) is dict, "missing history reconciliation")
-    actual={}
+    actual={};h1=False
     for rid,entry in ledger_inventory(coordinator).items():
         path=coordinator/'runs'/rid;start=read_start(path)
         end=read(path/'terminal.json') if 'TERMINAL' in entry else None
         evidence=reconciled.get(rid)
         if 'RECONCILED' in entry:
             resolved=resolution_record(path,start,entry)
+            if resolved['raw']['kind']=='STOPPED_PREFIX_EFFECTS_COMPATIBLE_H1':
+                h1=True
             require(evidence=={'terminal_sha256':digest(end) if end is not None else None,
                                'effects_sha256':digest(resolved['raw']),
                                'reconciliation_sha256':digest(resolved)},'reconciliation evidence drift')
@@ -299,6 +305,11 @@ def check_history(coordinator, reconciled):
                     and evidence['terminal_sha256']==digest(end) and is_digest(evidence['effects_sha256']), 'prior effects not reconciled')
         actual[rid]=evidence
     require(actual==reconciled,'history inventory mismatch')
+    if h1:
+        local=sys.modules.get('repeatable_dev_local')
+        require(local is not None,'H1 full history verifier unavailable')
+        return local.h1_checked_history(coordinator,reconciled)
+    return None
 
 
 @contextmanager
@@ -769,7 +780,14 @@ def new_run(coordinator, session, run_id, reconciled, current_inputs_sha256,
         session_sha = valid_session(session, coordinator, now)
         require(is_digest(preflight_sha256) and current_inputs_sha256 == session["inputs_sha256"],
                 "current input/preflight mismatch")
-        check_history(coordinator, reconciled)
+        h1=check_history(coordinator, reconciled)
+        if h1 is not None:
+            require(verify_current is not None and type(preflight_value) is dict
+                    and digest(preflight_value)==preflight_sha256
+                    and preflight_value.get('reconciled')==reconciled
+                    and preflight_value.get('prior_outputs')==h1['outputs']
+                    and preflight_value.get('inputs_sha256')==current_inputs_sha256,
+                    'H1 requires bound full preflight, not a caller-supplied history map')
         # Repeat read-only live validation while holding the physical lock,
         # before creating the run ID or writing any record. A failed diagnostic
         # must not leave a consumed/unknown run. The adapter must not mutate
@@ -779,7 +797,7 @@ def new_run(coordinator, session, run_id, reconciled, current_inputs_sha256,
             now = int(time.time())
             require(valid_session(session, coordinator, now) == session_sha,
                     "session drift during preflight")
-            check_history(coordinator, reconciled)
+            require(check_history(coordinator, reconciled)==h1,'history changed under lock')
         require(run_id not in ledger_inventory(coordinator),'duplicate run ID')
         path = coordinator / "runs" / run_id
         path.mkdir(mode=0o700)
@@ -791,6 +809,7 @@ def new_run(coordinator, session, run_id, reconciled, current_inputs_sha256,
         save(path / "start.json", start)
         run = Run(path, start, domain)
         run.lock_fd = lock_fd  # inherited only by the exact bound phase worker
+        run.h1_prior_sample = h1['sample'] if h1 is not None else None
         if preflight_value is not None:
             require(digest(preflight_value)==preflight_sha256,'preflight bytes drift')
             save(path/'preflight.json',{'binding':run.binding(),'raw':preflight_value})

@@ -6,6 +6,7 @@ live execution here is future, personally initiated; tests trap subprocess.
 """
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import math
 import json
@@ -18,6 +19,7 @@ import stat
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 
 import repeatable_dev_control as c
 import repeatable_dev_fixtures as f
@@ -1099,6 +1101,265 @@ def h1_archive_sample(path,pre):
     return result
 
 
+H1_GRANT = 'H1_RECONCILIATION_ONLY_V1'
+H1_DECISION = 'APPROVED_H1_NON_NATIVE_DISPOSITION'
+H1_SCOPE_FIELDS = frozenset({
+    'design_blob','design_sha256','run_id','product_head','product_tree',
+    'original_start_sha256','original_terminal_sha256','old_ledger_sha256',
+    'old_bundle_sha256','old_bundle_path','old_package_sha256',
+    'new_package_root','new_package_sha256','inputs_sha256','uid','host_sha256',
+    'coordinator','domain','issued_epoch','expires_epoch',
+})
+H1_QUALIFICATION_FIELDS = frozenset({'kind','scope_sha256','design_blob','inputs_sha256',
+    'external_head','external_tree','external_index_sha256','package_sha256','standards','spec'})
+H1_OWNER_FIELDS = frozenset({'decision','scope_sha256','qualification_sha256',
+    'trusted_toolchain_sha256','risk_accepted','approval_ref'})
+H1_RESOLUTION_FIELDS = frozenset({
+    'kind','original_start_sha256','original_terminal_sha256','original_preflight_sha256',
+    'inputs_sha256','old_bundle_sha256','old_package_sha256','grant_path','grant_sha256',
+    'grant','observed_epoch','domain','proof','proof_sha256','outputs','output_sample','operator_note',
+})
+H1_NOTE_PREFIX = 'H1_CURRENT_FACTS_CONFIRMED: '
+H1_PR_URL = 'https://github.com/chinanjjohn2012/mac-file-gateway/pull/119'
+
+
+def h1_private_child(prepared,value):
+    c.require(type(value) is str,'H1 private path field')
+    p=Path(value)
+    c.require(p.parent==prepared and str(p)==value and p.is_absolute()
+              and '..' not in p.parts and p.resolve(strict=True)==p,'H1 private path drift')
+    return p
+
+
+def h1_grant_context(prepared,coordinator,path,start,grant_path,grant_sha,when,*,live_package=None):
+    """Disjoint reconciliation-only authority. Historic checks use record time."""
+    c.require(coordinator==prepared/'rev15-control' and path==coordinator/'runs'/H1_RUN,
+              'H1 resource/run mismatch')
+    grant_path=h1_private_child(prepared,str(grant_path))
+    grant,receipt=h1_json(grant_path)
+    c.require(receipt['bytes']['sha256']==grant_sha and set(grant)=={'kind','scope','inputs','qualification','owner'}
+              and grant['kind']==H1_GRANT,'H1 exact purpose-bound authority required')
+    scope=grant['scope'];qualification=grant['qualification'];owner=grant['owner']
+    c.require(type(scope) is dict and set(scope)==H1_SCOPE_FIELDS
+              and type(qualification) is dict and set(qualification)==H1_QUALIFICATION_FIELDS
+              and type(owner) is dict and set(owner)==H1_OWNER_FIELDS,'H1 strict authority schema')
+    fixed={'design_blob':H1_DESIGN,'design_sha256':H1_DESIGN_SHA,'run_id':H1_RUN,
+           'product_head':c.HEAD,'product_tree':c.TREE,'original_start_sha256':H1_ORIGINAL['start.json'],
+           'original_terminal_sha256':H1_ORIGINAL['terminal.json'],'old_ledger_sha256':H1_OLD_LEDGER,
+           'old_bundle_sha256':H1_OLD_BUNDLE,'old_package_sha256':H1_OLD_PACKAGE,
+           'coordinator':str(coordinator),'domain':c.domain_identity(coordinator)}
+    c.require(all(scope[k]==v for k,v in fixed.items())
+              and type(scope['uid']) is int and scope['uid']==os.getuid()==os.geteuid()!=0
+              and os.getgid()==os.getegid() and c.is_digest(scope['host_sha256'])
+              and type(when) is int and type(scope['issued_epoch']) is int and type(scope['expires_epoch']) is int
+              and start['started_epoch']<=scope['issued_epoch']<=when and when+300<=scope['expires_epoch'],
+              'H1 scope, host/domain or time mismatch')
+    old_path=h1_private_child(prepared,scope['old_bundle_path'])
+    old,old_package,old_rows=h1_original_bundle(prepared,coordinator,path,start,old_path)
+    package=h1_private_child(prepared,scope['new_package_root'])
+    package_sha=scope['new_package_sha256']
+    c.require(package!=old_package and c.is_digest(package_sha) and package_sha!=H1_OLD_PACKAGE
+              and len({grant_path,old_path,old_package,package})==4,'H1 distinct immutable control package required')
+    if live_package is not None:
+        c.require(live_package==(package,package_sha),'H1 executing package mismatch')
+    new_rows=h1_package(package,package_sha)
+    for name in H1_PACKAGE_FILES:
+        if name.startswith('clients/'):
+            c.require(new_rows[name]==old_rows[name],'H1 original client drift')
+    inputs=grant['inputs']
+    expected=dict(old['inputs'],package_sha256=package_sha,six_path=str(package/'clients/observe_dev003_six_rev15.py'))
+    c.require(inputs==expected and scope['inputs_sha256']==c.digest(inputs)
+              and scope['uid']==old['session']['uid'] and scope['host_sha256']==old['session']['host_sha256']
+              and scope['domain']==old['session']['coordinator_identity'],'H1 old/new input transition mismatch')
+    scope_sha=c.digest(scope);profile=verify_trusted_profile(inputs)
+    def ref(value,kind):
+        return type(value) is str and re.fullmatch(re.escape(H1_PR_URL)+r'#'+kind+r'-[1-9][0-9]*',value) is not None
+    c.require(qualification['kind']=='H1_EXACT_CODE_AND_INPUT_QUALIFICATION'
+              and qualification['scope_sha256']==scope_sha and qualification['design_blob']==H1_DESIGN
+              and qualification['inputs_sha256']==scope['inputs_sha256']
+              and qualification['package_sha256']==package_sha
+              and all(type(qualification[k]) is str and re.fullmatch(r'[0-9a-f]{40}',qualification[k])
+                      for k in ('external_head','external_tree'))
+              and c.is_digest(qualification['external_index_sha256'])
+              and ref(qualification['standards'],'pullrequestreview') and ref(qualification['spec'],'pullrequestreview')
+              and qualification['standards']!=qualification['spec']
+              and owner['decision']==H1_DECISION and owner['risk_accepted'] is True
+              and owner['scope_sha256']==scope_sha and owner['qualification_sha256']==c.digest(qualification)
+              and owner['trusted_toolchain_sha256']==c.digest(profile)
+              and ref(owner['approval_ref'],'issuecomment'),'H1 separate exact Owner/code qualification required')
+    return grant,old,old_package,old_rows
+
+
+def h1_current_inputs(prepared,coordinator,grant,old,package,bundle_path):
+    scope=grant['scope'];inputs=grant['inputs']
+    c.require(c.digest(host_identity())==scope['host_sha256']
+              and c.domain_identity(coordinator)==scope['domain'],'H1 actual host/domain drift')
+    check_environment(inputs['path_env'])
+    minimum=inputs['minimum_free_bytes']
+    c.require(type(minimum) is int and minimum>=1024**3 and shutil.disk_usage(prepared).free>=minimum,
+              'H1 disk gate')
+    c.require(legacy_inventory(prepared)==old['legacy']['inventory']
+              and verify_source(prepared/'source')==inputs['source_manifest_sha256'],'H1 retained source/legacy drift')
+    paths=verify_pins(inputs,prepared,package,bundle_path)
+    c.require(hash_file(prepared/'private/mvp-exec-tools.json')==inputs['tools_sha256']
+              and hash_file(prepared/'workspace/py-direct/expected-venv.json')==inputs['expected_venv_sha256'],
+              'H1 config drift')
+    c.require(Path(sys.executable)==paths['base_python']
+              and sys.version.split()[0]==inputs['trusted_toolchain']['installations']['base_python']['version'],
+              'H1 exact trusted base interpreter required')
+
+
+@contextmanager
+def h1_owner_locks(path,start):
+    """Existing locks only, no product constructor or create/truncate."""
+    binding=c.run_binding(start);held=[]
+    try:
+        targets={}
+        for rel in ('private','mixed/private'):
+            name='first-install-'+rel.replace('/','-')+'-identity.json'
+            targets[path/rel/'exec-state/owner.lock']=history_record(path,name,binding)['identity']['lock']
+        backup=path/'mixed/workspace/.gateway-backups/.lock'
+        targets[backup]=c.file_identity(backup)
+        for p,identity in targets.items():
+            fd=c.open_private(p,os.O_RDWR)
+            held.append((p,fd,identity))
+            fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            s=os.fstat(fd)
+            c.require([s.st_dev,s.st_ino]==identity==c.file_identity(p),'H1 existing owner lock identity drift')
+        def check():
+            for p,fd,identity in held:
+                s=os.fstat(fd)
+                c.require([s.st_dev,s.st_ino]==identity==c.file_identity(p),'H1 held lock drift')
+        yield check
+    finally:
+        for _,fd,_ in reversed(held):
+            os.close(fd)
+
+
+def h1_factual_note(value):
+    c.require(type(value) is str and value.startswith(H1_NOTE_PREFIX)
+              and 20<=len(value[len(H1_NOTE_PREFIX):].strip()) and len(value)<=2000
+              and not any(ord(x)<32 for x in value),'H1 explicit current factual confirmation required')
+    return value
+
+
+def h1_resolution_shape(path,start,entry,raw):
+    end=c.read(path/'terminal.json')
+    c.require(path.name==H1_RUN and set(entry)=={'START','EFFECTS','TERMINAL','RECONCILED'}
+              and end['terminal']=='UNKNOWN' and end['phase']=='MIXED'
+              and set(raw)==H1_RESOLUTION_FIELDS and raw['kind']==H1_KIND
+              and raw['original_start_sha256']==c.digest(start)==H1_ORIGINAL['start.json']
+              and raw['original_terminal_sha256']==c.digest(end)==H1_ORIGINAL['terminal.json']
+              and raw['original_preflight_sha256']==start['preflight_sha256']
+              and raw['inputs_sha256']==start['inputs_sha256']
+              and raw['old_bundle_sha256']==H1_OLD_BUNDLE and raw['old_package_sha256']==H1_OLD_PACKAGE
+              and raw['domain']==c.domain_identity(path.parent.parent)
+              and type(raw['grant_path']) is str and type(raw['grant']) is dict
+              and raw['grant_sha256']==c.digest(raw['grant'])
+              and type(raw['proof']) is dict and raw['proof_sha256']==c.digest(raw['proof'])
+              and type(raw['observed_epoch']) is int
+              and type(raw['outputs']) is dict and type(raw['output_sample']) is dict,
+              'H1 invalid reconciliation record')
+    h1_factual_note(raw['operator_note'])
+
+
+def h1_validate_output_sample(outputs,sample,inputs,build):
+    limits=f.generated_paths(*inputs['runtime'],o1=True)
+    c.require(set(outputs)==set(sample)<=set(limits)
+              and type(build) is dict and build.get('path')=='go-project/bin/app'
+              and outputs.get('go-project/bin/app')=={'sha256':build.get('sha256'),'size':build.get('size')},
+              'H1 shared output/build evidence mismatch')
+    for name,item in sample.items():
+        value=outputs[name]
+        c.require(type(item) is dict and set(item)=={'bytes','identity','mode'}
+                  and type(value) is dict and set(value)=={'sha256','size'} and item['bytes']==value
+                  and c.is_digest(value['sha256']) and type(value['size']) is int and 0<=value['size']<=limits[name]
+                  and type(item['identity']) is list and len(item['identity'])==2
+                  and all(type(x) is int and x>=0 for x in item['identity'])
+                  and type(item['mode']) is int and 0<=item['mode']<=0o777 and not item['mode']&0o022,
+                  'H1 invalid output identity sample')
+
+
+def h1_check_resolution(coordinator,path,start,entry,raw):
+    h1_resolution_shape(path,start,entry,raw)
+    prepared=coordinator.parent
+    grant,old,old_package,old_rows=h1_grant_context(prepared,coordinator,path,start,
+        Path(raw['grant_path']),raw['grant_sha256'],raw['observed_epoch'])
+    c.require(grant==raw['grant'] and grant['scope']['domain']==raw['domain'],'H1 retained authority drift')
+    proof=h1_stopped_prefix(path,start,entry,old_package,old_rows,resolved=True)
+    c.require(proof==raw['proof'],'H1 retained original prefix/physical evidence drift')
+    build=history_record(path,'MCP-S6.json',c.run_binding(start))['build_output']
+    h1_validate_output_sample(raw['outputs'],raw['output_sample'],grant['inputs'],build)
+    return grant['inputs'],raw['outputs'],raw['output_sample']
+
+
+def reconcile_h1(prepared,coordinator,run_id,grant_path,grant_sha,package,package_sha):
+    """One exact historical disposition, never a native/run session."""
+    c.require(run_id==H1_RUN and sys.stdin.isatty(),'H1 exact personal initiation required')
+    c.dir_identity(prepared)
+    with c.coordinator_lock(coordinator) as domain:
+        entries=c.ledger_inventory(coordinator)
+        c.require(list(entries)==[H1_RUN] and set(entries[run_id])=={'START','EFFECTS','TERMINAL'},
+                  'H1 not sole unresolved history or already attempted')
+        entry=entries[run_id];path=coordinator/'runs'/run_id;start=c.read_start(path)
+        with h1_owner_locks(path,start) as locks_current:
+            def current():
+                locks_current()
+                when=int(time.time())
+                grant,old,old_package,old_rows=h1_grant_context(prepared,coordinator,path,start,
+                    grant_path,grant_sha,when,live_package=(package,package_sha))
+                h1_current_inputs(prepared,coordinator,grant,old,package,grant_path)
+                c.require(c.ledger_inventory(coordinator)==entries,'H1 original ledger drift')
+                proof=h1_stopped_prefix(path,start,entry,old_package,old_rows)
+                build=history_record(path,'MCP-S6.json',c.run_binding(start))['build_output']
+                outputs,sample=h1_output_sample(prepared,grant['inputs'],expected_build=build)
+                h1_validate_output_sample(outputs,sample,grant['inputs'],build)
+                locks_current()
+                c.require(int(time.time())+300<=grant['scope']['expires_epoch'],'H1 authority expired')
+                return grant,proof,outputs,sample
+            first=current()
+            factual=h1_factual_note(note('Confirm actual bounded prior effects, original child/worker exits, '
+                'Gateway and Tunnel stopped, current inputs unchanged, no unresolved effects or interference, '
+                'continuing reconciliation-only consent. Enter H1_CURRENT_FACTS_CONFIRMED: followed by actual '
+                'factual note (or stop): '))
+            c.require(current()==first,'H1 evidence drift after confirmation')
+            grant,proof,outputs,sample=first
+            when=int(time.time());c.require(when+300<=grant['scope']['expires_epoch'],'H1 authority expired')
+            raw={'kind':H1_KIND,'original_start_sha256':c.digest(start),
+                 'original_terminal_sha256':H1_ORIGINAL['terminal.json'],
+                 'original_preflight_sha256':start['preflight_sha256'],'inputs_sha256':start['inputs_sha256'],
+                 'old_bundle_sha256':H1_OLD_BUNDLE,'old_package_sha256':H1_OLD_PACKAGE,
+                 'grant_path':str(grant_path),'grant_sha256':grant_sha,'grant':grant,
+                 'observed_epoch':when,'domain':domain,'proof':proof,'proof_sha256':c.digest(proof),
+                 'outputs':outputs,'output_sample':sample,'operator_note':factual}
+            value={'binding':c.run_binding(start),'raw':raw}
+            c.require(len(c.canonical_bytes(value))<=2*1024**2,'H1 resolution exceeds record limit')
+            locks_current()
+            c.require(c.ledger_inventory(coordinator)==entries and int(time.time())+300<=grant['scope']['expires_epoch'],
+                      'H1 final ledger/expiry drift')
+            # The only permitted writes. Interrupted exclusive save/append is
+            # retained as a blocking inconsistency, never repaired/replayed.
+            c.save(path/'reconciliation.json',value)
+            c.append_journal(coordinator,domain,run_id,'RECONCILED',c.digest(value),c.dir_identity(path))
+        history(coordinator,old_initial_outputs(grant,prepared))
+    return H1_KIND
+
+
+def old_initial_outputs(grant,prepared):
+    old,sample=h1_json(h1_private_child(prepared,grant['scope']['old_bundle_path']))
+    c.require(sample['bytes']['sha256']==H1_OLD_BUNDLE,'H1 old initial output authority drift')
+    return old['legacy']['initial_outputs']
+
+
+def h1_checked_history(coordinator,reconciled):
+    """Independent full H1 history proof for low-level new_run, not a map."""
+    path=coordinator/'runs'/H1_RUN
+    raw=c.read(path/'reconciliation.json')['raw']
+    actual,outputs,pending=history(coordinator,old_initial_outputs(raw['grant'],coordinator.parent),return_h1=True)
+    c.require(actual==reconciled,'H1 full history reconstruction mismatch')
+    return {'outputs':outputs,'sample':pending}
+
+
 def verified_seal(path,start,entry,end=None):
     c.require('EFFECTS' in entry and 'SEALED' in entry,'missing retained original run proof')
     proof=c.read(path/'run-proof.json');raw=proof['raw'];binding=c.run_binding(start)
@@ -1119,19 +1380,33 @@ def no_effect_proof(path,start,entry):
     return pre['prior_outputs']
 
 
-def history(coordinator, initial_outputs, *, unresolved_last=None):
+def history(coordinator, initial_outputs, *, unresolved_last=None, return_h1=False):
     """Chronological ledger plus original proof closure; no surviving-only inference."""
     entries=c.ledger_inventory(coordinator);reconciled={};outputs=initial_outputs
+    pending=None;h1_inputs=None
+    def current_pending():
+        if pending is not None:
+            c.require(h1_output_sample(coordinator.parent,h1_inputs)==(outputs,pending),'H1 current shared identity drift')
     for rid,entry in entries.items():
         p=coordinator/'runs'/rid;start=c.read_start(p);pre=original_preflight(p,start)
         c.require(pre['reconciled']==reconciled and pre['prior_outputs']==outputs,'historical ledger gap or fork')
         end=c.read(p/'terminal.json') if 'TERMINAL' in entry else None
+        if pending is not None and 'EFFECTS' in entry:
+            c.require(h1_archive_sample(p,pre)==pending,'H1 successor archive identity drift')
+            pending=None
         if rid==unresolved_last:
             c.require(rid==next(reversed(entries)) and 'RECONCILED' not in entry
                       and (end is None or end['terminal']=='UNKNOWN'),'not the unresolved last run')
+            current_pending()
             return reconciled,outputs
         if 'RECONCILED' in entry:
             resolution=c.resolution_record(p,start,entry);raw=resolution['raw']
+            if raw['kind']==H1_KIND:
+                c.require(rid==H1_RUN and not reconciled and pending is None,'H1 history position mismatch')
+                h1_inputs,outputs,pending=h1_check_resolution(coordinator,p,start,entry,raw)
+                reconciled[rid]={'terminal_sha256':c.digest(end),'effects_sha256':c.digest(raw),
+                                 'reconciliation_sha256':c.digest(resolution)}
+                continue
             c.require(raw.get('original_preflight_sha256')==start['preflight_sha256']
                       and raw.get('inputs_sha256')==start['inputs_sha256']
                       and c.is_digest(raw.get('reconciliation_session_sha256'))
@@ -1151,7 +1426,8 @@ def history(coordinator, initial_outputs, *, unresolved_last=None):
             reconciled[rid]={'terminal_sha256':c.digest(end),'effects_sha256':c.digest(post)}
             outputs=post['outputs']
     c.require(unresolved_last is None,'unresolved run not found')
-    return reconciled,outputs
+    current_pending()
+    return (reconciled,outputs,pending) if return_h1 else (reconciled,outputs)
 
 
 def reconcile_prior(adapter,run_id):

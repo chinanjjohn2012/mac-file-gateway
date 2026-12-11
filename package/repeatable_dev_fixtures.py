@@ -135,6 +135,17 @@ def preserve_outputs(control, workspace, expected_venv_sha, runtime, prior_outpu
     actual = inspect_workspace(workspace, expected_venv_sha, runtime,o1=o1)
     generated = generated_paths(*runtime,o1=o1)
     require(type(prior_outputs) is dict and actual == prior_outputs, 'unreconciled generated outputs')
+    h1_sample=getattr(control,'h1_prior_sample',None)
+    def check_h1(name, data, identity):
+        if h1_sample is not None:
+            require(h1_sample.get(name)=={'bytes':data,'identity':list(identity[:2]),
+                                           'mode':stat.S_IMODE(identity[2])},
+                    'H1 shared output identity changed before preservation')
+    if h1_sample is not None:
+        require(set(h1_sample)==set(actual),'H1 shared output sample set drift')
+        for name in sorted(actual):
+            _,data,identity=file_identity(workspace/name,generated[name])
+            check_h1(name,data,identity)
     archive = control.path / 'prior-generated'
     archive.mkdir(mode=0o700)
     fsync_dir(archive.parent)
@@ -144,6 +155,7 @@ def preserve_outputs(control, workspace, expected_venv_sha, runtime, prior_outpu
         src = workspace / name
         _, observed, identity = file_identity(src, generated[name])
         require(observed == expected, 'output changed before preservation')
+        check_h1(name,observed,identity)
         dst = archive / name
         parent = archive
         for part in Path(name).parts[:-1]:
@@ -159,8 +171,9 @@ def preserve_outputs(control, workspace, expected_venv_sha, runtime, prior_outpu
         fsync_dir(dst.parent)
         src.unlink()  # only the positively preserved, exact known synthetic output
         fsync_dir(src.parent)
-        _, copied, _ = file_identity(dst, generated[name])
+        _, copied, copied_id = file_identity(dst, generated[name])
         require(copied == expected, 'preserved output mismatch')
+        check_h1(name,copied,copied_id)
     require(inspect_workspace(workspace, expected_venv_sha, runtime,o1=o1) == {}, 'generated outputs remain')
     return actual
 

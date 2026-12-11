@@ -246,6 +246,7 @@ def main(argv=None):
     sub.add_parser('diagnose')
     sub.add_parser('preflight')
     reconcile=sub.add_parser('reconcile'); reconcile.add_argument('--run-id',required=True)
+    h1=sub.add_parser('reconcile-h1'); h1.add_argument('--run-id',required=True)
     start=sub.add_parser('run'); start.add_argument('--run-id',required=True)
     child=sub.add_parser('phase'); child.add_argument('--run-id',required=True); child.add_argument('--phase',choices=('SIX','MIXED'),required=True); child.add_argument('--lock-fd',type=int,required=True)
     args=p.parse_args(argv)
@@ -264,6 +265,11 @@ def main(argv=None):
         return 0
     need(args.bundle is not None and args.bundle_sha256 is not None,'separate actual session bundle required')
     bundle=load_bundle(args.bundle,args.bundle_sha256)
+    if args.mode=='reconcile-h1':
+        need(bundle.get('kind')==local.H1_GRANT,'H1 separate reconciliation-only grant required')
+        result=local.reconcile_h1(prepared,coord,args.run_id,args.bundle,args.bundle_sha256,root,args.package_sha256)
+        print('RECONCILIATION='+result+'; ORIGINAL_TERMINAL=UNKNOWN; NATIVE=NOT_RUN; NO_REPLAY')
+        return 0
     adapter=local.LocalAdapter(prepared,coord,bundle,args.bundle_sha256,root,args.package_sha256,args.bundle)
     adapter.package_check=lambda: verify_package(root,args.package_sha256)
     if args.mode=='phase':

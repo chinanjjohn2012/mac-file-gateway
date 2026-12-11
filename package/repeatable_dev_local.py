@@ -7,6 +7,7 @@ live execution here is future, personally initiated; tests trap subprocess.
 from __future__ import annotations
 
 import hashlib
+import math
 import json
 import os
 from pathlib import Path
@@ -669,15 +670,8 @@ def mixed_physical_effects(path,terminal,phase,binding,*,historical=False):
     return actual
 
 
-def collect_run_proof(path,start,terminal,phase,*,historical=False):
-    """Verify the necessary original proof chain, not the surviving file count.
-
-    All inputs are immutable actual receipts, not generated replacement logs.
-    This is called at original completion and again on later reuse. It does
-    not execute product, reconstruct missing evidence, or attest descendants.
-    """
-    c.require(terminal in ('COMPLETED','FAILED') and phase in ('SIX','MIXED')
-              and (terminal!='COMPLETED' or phase=='MIXED'),'not a known phase terminal')
+def original_six_prefix(path,start,phase):
+    """Read-only original setup and SIX chain; never an outcome seal."""
     binding=c.run_binding(start);pre=original_preflight(path,start);files={}
     def wrapped(name):
         raw=history_record(path,name,binding);files[name]=c.digest({'binding':binding,'raw':raw});return raw
@@ -733,6 +727,19 @@ def collect_run_proof(path,start,terminal,phase,*,historical=False):
                   and worker.get('phase')==stage and type(worker.get('pid')) is int and worker['pid']>0
                   and type(proc.get('returncode')) is int and proc['returncode']==0,'historical phase execution witness mismatch')
     phase_chain('SIX',{'setup_sha256':setup_hash})
+    return binding,pre,files,six_hashes,wrapped,phase_chain
+
+
+def collect_run_proof(path,start,terminal,phase,*,historical=False):
+    """Verify the necessary original proof chain, not the surviving file count.
+
+    All inputs are immutable actual receipts, not generated replacement logs.
+    This is called at original completion and again on later reuse. It does
+    not execute product, reconstruct missing evidence, or attest descendants.
+    """
+    c.require(terminal in ('COMPLETED','FAILED') and phase in ('SIX','MIXED')
+              and (terminal!='COMPLETED' or phase=='MIXED'),'not a known phase terminal')
+    binding,pre,files,six_hashes,wrapped,phase_chain=original_six_prefix(path,start,phase)
     if phase=='MIXED':
         mixed_start=wrapped('mixed-start.json');mixed_end=wrapped('mixed-terminal.json')
         c.require(mixed_start.get('head')==c.HEAD and mixed_start.get('tree')==c.TREE
@@ -756,6 +763,340 @@ def collect_run_proof(path,start,terminal,phase,*,historical=False):
     return {'terminal':terminal,'phase':phase,'files':files,'prior_generated':archived_outputs(path,pre),
             'mixed_physical_effects':mixed_physical_effects(path,terminal,phase,binding,historical=historical),
             'evidence_sha256':evidence,'post_effects_sha256':c.digest(post)}
+
+
+# Adopted one-case H1 contract. These commitments identify the actual old
+# evidence, not permission to change history. T0 constructs a separate inert
+# fixture and patches the commitments only inside its test process.
+H1_DESIGN = 'b8df550d9109abc85d8c83302d283cc086aeb69f'
+H1_DESIGN_SHA = 'ed874e12ee54eb5e83b16d16695bbac9121be7332c9da561f25cd34c4686fce7'
+H1_RUN = 'O1-7586968115-01'
+H1_KIND = 'STOPPED_PREFIX_EFFECTS_COMPATIBLE_H1'
+H1_OLD_HEAD = 'f3540b9a915bb6930ee11abdcba26833fe0fdae0'
+H1_OLD_TREE = 'e576119a262904f1a0070310ff51c40cb92069c8'
+H1_OLD_PACKAGE = '9e13b4593a00fd90b868524e2dcc083edc01c1fb537649322566fe37ebbb10fa'
+H1_OLD_BUNDLE = '1a5280de4873d814f0f74eae44e335bca4dbcdb8d0d35581f1da45100d72e714'
+H1_OLD_LEDGER = '755ffade16b818185cdd7c392d6fb3ce505ca7258c66076f056c7dda1a3a788b'
+H1_ORIGINAL = {
+    'start.json':'5c38991e61c8fe3146eaf2b02f145cc1bd77a1b6161fbdfd49f55986660ef72a',
+    'terminal.json':'faa55747188c56fe86d0b62ac75865e2aa76e12398a6593e510770da43c0b661',
+    'mixed-terminal.json':'deb0557c1c6695ae734839a0b757ba19710581c355963eaf60bbb0b8db3915b3',
+    'mixed-before-write.json':'597946a720b6f6158f161b4fc0d17054be21fca0fd0034bac50d7db6e5012055',
+}
+H1_PACKAGE_FILES = frozenset({'repeatable_dev_entry.py','repeatable_dev_local.py',
+    'repeatable_dev_control.py','repeatable_dev_workflow.py','repeatable_dev_fixtures.py',
+    'repeatable_dev_observation.py','clients/observe_dev003_six_rev15.py',
+    'clients/observe_dev003_mixed_rev15.py'})
+
+
+def h1_sample(path,limit,*,private=False):
+    raw,data,identity=f.file_identity(path,limit)
+    mode=stat.S_IMODE(identity[2])
+    c.require(not private or mode==0o600,'H1 private file mode drift')
+    return raw,{'bytes':data,'identity':list(identity[:2]),'mode':mode}
+
+
+def h1_json(path):
+    raw,sample=h1_sample(path,2*1024**2,private=True)
+    value=json.loads(raw)
+    c.require(type(value) is dict and c.canonical_bytes(value)==raw,'noncanonical H1 record')
+    return value,sample
+
+
+def h1_package(root,expected):
+    """Verify the retained immutable package without importing its code."""
+    c.dir_identity(root);c.dir_identity(root/'clients')
+    raw,manifest=h1_sample(root/'PACKAGE.sha256',65536,private=True)
+    c.require(manifest['bytes']['sha256']==expected,'H1 package manifest drift')
+    rows={}
+    for line in raw.decode('ascii').splitlines():
+        m=re.fullmatch(r'([0-9a-f]{64})  ([a-zA-Z0-9_./-]+)',line)
+        c.require(m is not None and m[2] in H1_PACKAGE_FILES and m[2] not in rows,'H1 package row')
+        rows[m[2]]=m[1]
+    c.require(set(rows)==H1_PACKAGE_FILES
+              and {p.name for p in root.iterdir()}=={n for n in rows if '/' not in n}|{'clients','PACKAGE.sha256'}
+              and {p.name for p in (root/'clients').iterdir()}=={Path(n).name for n in rows if '/' in n},
+              'H1 package file set')
+    for name,digest in rows.items():
+        _,value=h1_sample(root/name,2*1024**2,private=True)
+        c.require(value['bytes']['sha256']==digest,'H1 package file drift')
+    return rows
+
+
+def h1_original_bundle(prepared,coordinator,path,start,bundle_path):
+    """Historical validity at original start; never a current run grant."""
+    c.require(bundle_path.parent==prepared,'H1 original bundle outside resource')
+    bundle,sample=h1_json(bundle_path)
+    c.require(sample['bytes']['sha256']==H1_OLD_BUNDLE,'H1 original bundle drift')
+    inputs=bundle['inputs'];session=bundle['session']
+    old_package=Path(inputs['six_path']).parent.parent
+    c.require(old_package.parent==prepared and inputs['six_path']==str(old_package/'clients/observe_dev003_six_rev15.py')
+              and inputs['package_sha256']==H1_OLD_PACKAGE,'H1 original source selection')
+    old_rows=h1_package(old_package,H1_OLD_PACKAGE)
+    # Constructor only checks canonical evidence and profile; no live session
+    # check or foreign execution. Validate old authority at recorded start.
+    LocalAdapter(prepared,coordinator,bundle,H1_OLD_BUNDLE,old_package,H1_OLD_PACKAGE,bundle_path)
+    pre=original_preflight(path,start)
+    c.require(c.valid_session(session,coordinator,start['started_epoch'])==start['session_sha256']
+              and start['expires_epoch']==min(start['started_epoch']+4800,session['expires_epoch'])
+              and start['inputs_sha256']==c.digest(inputs)
+              and pre['inputs']==inputs and pre['reconciled']=={}
+              and pre['prior_outputs']==bundle['legacy']['initial_outputs']
+              and pre['legacy_effects_sha256']==inputs['legacy_sha256']
+              and all(pre[k]==session[k] for k in ('host_sha256','inputs_sha256','qualification_sha256','owner_decision_sha256'))
+              and bundle['qualification']['external_head']==H1_OLD_HEAD
+              and bundle['qualification']['external_tree']==H1_OLD_TREE,
+              'H1 original approval/preflight mismatch')
+    return bundle,old_package,old_rows
+
+
+def h1_original_ledger(coordinator,entry,*,resolved=False):
+    domain=c.domain_identity(coordinator)
+    rows=c.journal_rows(coordinator,domain)
+    kinds=['START','EFFECTS','TERMINAL']
+    c.require(len(rows)>=3 and [r['kind'] for r in rows[:3]]==kinds
+              and all(r['run_id']==H1_RUN for r in rows[:3])
+              and hashlib.sha256(b''.join(c.canonical_bytes(r) for r in rows[:3])).hexdigest()==H1_OLD_LEDGER
+              and all(entry.get(r['kind'])==r for r in rows[:3])
+              and set(entry)==set(kinds)|({'RECONCILED'} if resolved else set()),
+              'H1 original ledger prefix drift')
+    if resolved:
+        c.require(len(rows)>=4 and rows[3]==entry['RECONCILED'],'H1 resolution ledger order')
+    else:
+        c.require(len(rows)==3,'H1 not sole unresolved history')
+    return domain
+
+
+class H1ReadOnlyView:
+    """The unchanged original SIX oracle needs only these read operations."""
+    def __init__(self,path,start):
+        self.path=path;self.start=start;self.identity=c.dir_identity(path)
+    def binding(self):
+        return c.run_binding(self.start)
+    def check_records(self):
+        c.require(c.dir_identity(self.path)==self.identity and c.read_start(self.path)==self.start,
+                  'H1 original run drift')
+    def six_hashes(self):
+        self.check_records()
+        return {name:c.digest({'binding':self.binding(),'raw':history_record(self.path,name,self.binding())})
+                for name in c.SIX_FILES}
+
+
+def h1_setup_witnesses(path,pre,binding):
+    inputs=pre['inputs'];pins=inputs['pins'];source=Path(inputs['prepared_root'])/'source'
+    root=path/'mixed/workspace'
+    expected={
+        'g05':([pins['base_python']['path'],'-B','-I','-S','tools/g05_ci_admission.py','--expected-head',c.HEAD],source),
+        'git-init':([pins['git']['path'],'init','--quiet','--template='+str(path/'empty-git-template'),str(root)],root),
+    }
+    for name,rel in (('first-install-private','private'),('first-install-mixed-private','mixed/private')):
+        expected[name]=([pins['service_python']['path'],'-B','-I','-c',FIRST_INSTALL_PROGRAM,
+                         str(source),'--config-dir',str(path/rel),'--confirm-first-install','--confirm-gateway-stopped'],source)
+    for label,(argv,cwd) in expected.items():
+        record=history_record(path,label+'.command.json',binding)
+        c.require(record['argv']==argv and record['cwd']==str(cwd),'H1 original setup invocation')
+        raw,observed=h1_sample(path/(label+'.stdout'),2*1024**2,private=True)
+        c.require(observed['bytes']['sha256']==record['stdout_sha256'],'H1 original setup stdout')
+        if label=='g05':
+            needed={f'G05_CHECKED_OUT_HEAD={c.HEAD}',f'G05_CHECKED_OUT_TREE={c.TREE}',
+                'G05_HEAD_BLOB_AND_EXEC_MODE=PASS count=443','G05_TRACKED_SHA256_MANIFEST=PASS count=442',
+                'G05_REPOSITORY_ADMISSION=PASS'}
+            c.require(needed<=set(raw.decode('utf-8').splitlines()),'H1 original G05 proof')
+        elif label=='git-init':
+            c.require(raw==b'','H1 unexpected Git init output')
+        else:
+            c.require(json.loads(raw)=={'status':'first_install_provisioned','state':'exec-state',
+                      'owner_lock':'owner.lock','exec_enabled':False,'native_command_executed':False},
+                      'H1 original first-install proof')
+
+
+def h1_phase_witnesses(path,pre,binding,domain):
+    inputs=pre['inputs'];pins=inputs['pins'];profile=inputs['trusted_toolchain']
+    expected={'executable':pins['service_python']['path'],
+        'prefix':str(Path(pins['service_python']['path']).parent.parent),
+        'python_version':profile['installations']['service_python']['version'],
+        'cache_tag':inputs['runtime'][0],'pytest_version':inputs['runtime'][2],
+        'entries':{name:pins[role]['resolved'] for name,role in
+                   {'pytest':'service_pytest','httpx2':'httpx2','uvicorn':'uvicorn','mcp':'mcp'}.items()}}
+    dispatches=[]
+    for phase in ('SIX','MIXED'):
+        tag=phase.lower();d=c.read(path/(tag+'-dispatch.json'))
+        c.require(set(d)=={'binding','phase','parent_pid','lock_fd','domain','begin','until','phase_begin','entry_sha256'}
+                  and d['binding']==binding and d['phase']==phase and d['domain']==domain
+                  and type(d['parent_pid']) is int and d['parent_pid']>0
+                  and type(d['lock_fd']) is int and d['lock_fd']>=3
+                  and all(type(d[k]) in (float,int) and math.isfinite(d[k]) for k in ('begin','until','phase_begin'))
+                  and 0<=d['begin']<=d['phase_begin']<d['until']<=d['begin']+4800,
+                  'H1 original phase dispatch drift')
+        worker=history_record(path,tag+'-worker-start.json',binding)
+        w=worker['runtime_observation']
+        c.require(set(worker)=={'pid','phase','runtime_observation'} and worker['phase']==phase
+                  and type(worker['pid']) is int and worker['pid']>0 and worker['pid']!=d['parent_pid']
+                  and type(w) is dict and set(w)==set(expected)|{'loaded'}
+                  and all(w[k]==v for k,v in expected.items()) and type(w['loaded']) is list
+                  and all(type(x) is str for x in w['loaded'])
+                  and len(w['loaded'])==len(set(w['loaded'])) and set(w['loaded'])<=set(expected['entries']),
+                  'H1 original service runtime witness')
+        dispatches.append(d)
+    a,b=dispatches
+    c.require(all(a[k]==b[k] for k in ('parent_pid','lock_fd','domain','begin','until'))
+              and a['phase_begin']<=b['phase_begin'],'H1 original phase chain')
+
+
+def h1_stopped_prefix(path,start,entry,old_package,old_rows,*,resolved=False):
+    """Positive original prefix only. Never manufacture a known outcome."""
+    c.require(path.name==H1_RUN and c.read_start(path)==start,'H1 exact historical run required')
+    domain=h1_original_ledger(path.parent.parent,entry,resolved=resolved)
+    for name,expected in H1_ORIGINAL.items():
+        _,sample=h1_sample(path/name,2*1024**2,private=True)
+        c.require(sample['bytes']['sha256']==expected,'H1 original receipt commitment drift: '+name)
+    binding,pre,files,six_hashes,wrapped,phase_chain=original_six_prefix(path,start,'MIXED')
+    c.require(c.observation.is_o1(pre['inputs']),'H1 requires old O1 evidence')
+    h1_setup_witnesses(path,pre,binding);h1_phase_witnesses(path,pre,binding,domain)
+    # Both clients were manifest-bound by entry before local code runs. Match
+    # their actual loaded-file bytes to the retained old package as well.
+    six=sys.modules.get('_rev15_six');mixed=sys.modules.get('_rev15_mixed')
+    c.require(six is not None and mixed is not None,'H1 bound original client oracle unavailable')
+    for module,name in ((six,'observe_dev003_six_rev15.py'),(mixed,'observe_dev003_mixed_rev15.py')):
+        _,observed=h1_sample(Path(module.__file__),2*1024**2,private=True)
+        c.require(observed['bytes']['sha256']==old_rows['clients/'+name],'H1 loaded client source drift')
+    c.require(mixed.six_receipts(H1ReadOnlyView(path,start),vars(six),old_package/'clients/observe_dev003_six_rev15.py')
+              ==six_hashes,'H1 full original SIX oracle mismatch')
+    first=wrapped('mixed-start.json');end=wrapped('mixed-terminal.json')
+    c.require(first=={'head':c.HEAD,'tree':c.TREE,'grade':'LOCAL_DEV_OBSERVATION',
+              'expires_epoch':start['expires_epoch'],'six_receipt_hashes':six_hashes,'routes':['Direct'],
+              'scope':'S1+Git status+File write before/during/after'}
+              and end=={'terminal':'UNKNOWN','phases':[],'error_class':'ValueError','service_closed':True,
+              'overlap_witnessed':False,'native_s1':'NOT_QUALIFIED','historical_unknown_native':'NOT_RUN',
+              'descendant_cleanup':'NOT_PROVEN','source_closure':'NOT_EXHAUSTIVELY_ATTESTED','formal_acceptance':'NOT_RUN'},
+              'H1 unexpected MIXED prefix terminal')
+    phase_chain('MIXED',{'six_hashes':six_hashes})
+    terminal=c.read(path/'terminal.json')
+    c.require(terminal==dict(binding,terminal='UNKNOWN',phase='MIXED',
+              evidence_sha256=c.digest({'mixed-terminal.json':files['mixed-terminal.json']})),
+              'H1 original UNKNOWN evidence mismatch')
+    owner=wrapped('mixed-owner-before.json');git=wrapped('mixed-before-git.json')
+    previous=wrapped('mixed-before-read-before.json');wrapped('mixed-before-write.json')
+    c.require(owner.get('unavailable') is False and owner.get('closing') is False
+              and type(owner.get('running_direct_children')) is int and owner['running_direct_children']==0
+              and type(owner.get('reserved_slots')) is int and owner['reserved_slots']==0
+              and git.get('workspace')=='a' and git.get('command')=='status' and git.get('cwd')=='.'
+              and git.get('dry_run') is False and git.get('execute_started') is True
+              and git.get('repository_checked') is True and git.get('remote_checked') is False
+              and type(git.get('exit_code')) is int and git['exit_code']==0
+              and git.get('timed_out') is False and git.get('output_truncated') is False
+              and git.get('cleanup_status')=='complete'
+              and previous.get('workspace')=='a' and previous.get('path')=='py-direct/safe.txt'
+              and previous.get('file_sha256')==hashlib.sha256(b'INITIAL\n').hexdigest()
+              and previous.get('truncated') is False,'H1 original first operation proof')
+    # Exact existing BEFORE predicate: no native marker or generated cache,
+    # exactly one receipt-bound backup pair, no historical bypass.
+    view=H1ReadOnlyView(path,start)
+    LocalAdapter.verify_mixed_inputs(view_with_inputs(pre['inputs']),view,'BEFORE')
+    backup=mixed_backup_inventory(path,binding,1)
+    archive=archived_outputs(path,pre)
+    files.update({'start.json':c.digest(start),'terminal.json':c.digest(terminal)})
+    dirs={'empty-git-template','prior-generated','private','mixed'}
+    allowed=set(files)|dirs|({'reconciliation.json'} if resolved else set())
+    c.require({q.name for q in path.iterdir()}==allowed,'H1 unexpected/missing original run artifact')
+    c.require(not list((path/'empty-git-template').iterdir()) and c.dir_identity(path/'empty-git-template'),
+              'H1 unexpected Git template')
+    records={}
+    for name,digest in files.items():
+        _,item=h1_sample(path/name,2*1024**2,private=True)
+        c.require(item['bytes']['sha256']==digest,'H1 original record drift')
+        records[name]=item
+    physical=h1_physical_prefix(path,pre,binding,backup,archive)
+    return {'records':records,'physical':physical,'original_terminal':'UNKNOWN',
+            'descendant_cleanup':'NOT_PROVEN','source_closure':'NOT_EXHAUSTIVELY_ATTESTED'}
+
+
+def view_with_inputs(inputs):
+    # No live adapter construction, authority or reservation in the historical
+    # fixture checker. Only its already reviewed read-only BEFORE predicate.
+    class Inputs:
+        pass
+    value=Inputs();value.inputs=inputs
+    return value
+
+
+def h1_physical_prefix(path,pre,binding,backup,archive):
+    root=path/'mixed/workspace';git=root/'.git'
+    c.require({q.name for q in (path/'mixed').iterdir()}=={'private','workspace'},'H1 mixed resource drift')
+    result={'directories':{},'files':{},'backup':backup,'archive':archive}
+    def directory(p,names):
+        identity=c.dir_identity(p)
+        c.require({q.name for q in p.iterdir()}==set(names),'H1 unexpected physical directory entry')
+        result['directories'][str(p.relative_to(path))]=identity
+    def file(p,limit=2*1024**2,private=True):
+        raw,sample=h1_sample(p,limit,private=private)
+        result['files'][str(p.relative_to(path))]=sample
+        return raw
+    directory(path/'empty-git-template',())
+    directory(path/'mixed',('private','workspace'))
+    for rel in ('private','mixed/private'):
+        p=path/rel
+        directory(p,{'mvp-exec-tools.json','exec-state'}|({'git-state'} if rel=='mixed/private' else set()))
+        directory(p/'exec-state',{'owner.lock'})
+        c.require(file(p/'exec-state/owner.lock',0)==b'','H1 owner lock content')
+        file(p/'mvp-exec-tools.json',65536)
+        if rel=='mixed/private':
+            directory(p/'git-state',())
+    # Known empty-template, unborn local repository after status only. No
+    # unbound index, refs, objects, hooks, alternates, locks or other files.
+    directory(git,('HEAD','config','objects','refs'))
+    c.require(file(git/'HEAD',128) in (b'ref: refs/heads/master\n',b'ref: refs/heads/main\n'),
+              'H1 unexpected unborn Git HEAD')
+    file(git/'config',65536)
+    for rel,children in (('objects',('info','pack')),('objects/info',()),('objects/pack',()),
+                         ('refs',('heads','tags')),('refs/heads',()),('refs/tags',())):
+        directory(git/rel,children)
+    directory(root,('.git','.gateway-backups','py-direct'))
+    fixed={name for name in f.fixed_paths(o1=True) if name.startswith('py-direct/')}
+    fixed|={'py-direct/expected-venv.json','py-direct/test_native_overlap.py','py-direct/safe.txt'}
+    directory(root/'py-direct',{Path(n).name for n in fixed if Path(n).parent==Path('py-direct')}|{'src'})
+    directory(root/'py-direct/src',{Path(n).name for n in fixed if Path(n).parent==Path('py-direct/src')})
+    for name in sorted(fixed):
+        file(root/name)
+    directory(path/'prior-generated',{Path(n).parts[0] for n in pre['prior_outputs']})
+    archive_dirs={str(parent) for name in pre['prior_outputs'] for parent in Path(name).parents if str(parent)!='.'}
+    for rel in sorted(archive_dirs):
+        directory(path/'prior-generated'/rel,
+                  {Path(n).name for n in set(pre['prior_outputs'])|archive_dirs if Path(n).parent==Path(rel)})
+    for name in sorted(pre['prior_outputs']):
+        file(path/'prior-generated'/name,f.generated_paths(*pre['inputs']['runtime'],o1=True,historical=True)[name],private=False)
+    return result
+
+
+def h1_output_sample(prepared,inputs,*,expected_build=None):
+    """Actual bounded shared outputs; identity separate from byte-only map."""
+    workspace=prepared/'workspace';runtime=tuple(inputs['runtime'])
+    outputs=f.inspect_workspace(workspace,inputs['expected_venv_sha256'],runtime,o1=True)
+    limits=f.generated_paths(*runtime,o1=True)
+    sample={}
+    for rel,value in sorted(outputs.items()):
+        _,item=h1_sample(workspace/rel,limits[rel])
+        c.require(item['bytes']==value,'H1 shared output bytes drift')
+        sample[rel]=item
+    c.require(f.inspect_workspace(workspace,inputs['expected_venv_sha256'],runtime,o1=True)==outputs,
+              'H1 shared output inventory drift')
+    if expected_build is not None:
+        c.require(type(expected_build) is dict and expected_build.get('path')=='go-project/bin/app'
+                  and outputs.get('go-project/bin/app')=={'sha256':expected_build.get('sha256'),'size':expected_build.get('size')},
+                  'H1 final original build mismatch')
+    return outputs,sample
+
+
+def h1_archive_sample(path,pre):
+    """P3: stable type/mode/dev/inode and bytes, not mutable link/ctime."""
+    archive=archived_outputs(path,pre)
+    limits=f.generated_paths(*pre['inputs']['runtime'],o1=True,historical=True)
+    result={}
+    for name,value in archive.items():
+        _,item=h1_sample(path/'prior-generated'/name,limits[name])
+        c.require(item['bytes']==value['bytes'] and item['identity']==value['identity'],'H1 archived output drift')
+        result[name]=item
+    return result
 
 
 def verified_seal(path,start,entry,end=None):

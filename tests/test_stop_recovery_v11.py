@@ -88,3 +88,85 @@ class StopRecoveryInteraction(unittest.TestCase):
         self.assertIn('ACTION_REQUIRED', out.getvalue())
         self.assertIn('phase=MIXED', out.getvalue())
         self.assertIn('route=MIXED-native', out.getvalue())
+
+
+class StopRecoveryPrefix(unittest.TestCase):
+    """Real client bodies with existing O1 inert product and file seams.
+
+    A checkpoint receipt is a candidate only until the parent validates all
+    positive history and physical proof. Never infer qualified resource reuse.
+    """
+    def setUp(self):
+        from test_rev18_o1 import O1Tests
+        self.o = O1Tests('test_complete_and_sealed_history')
+        self.o.setUp()
+        self.addCleanup(self.o.doCleanups)
+        self.b, self.client = self.o.b, self.o.client
+        original = self.b.six['run']
+        def run(control, prepared, **kwargs):
+            control.stop_recovery_v11 = True
+            control.diagnostics_v11 = True
+            return original(control, prepared, **kwargs)
+        self.b.six['run'] = run
+
+    def decline(self, route, case):
+        from repeatable_dev_control import read
+        original = self.client.admit
+        def admit(actual_route, actual_case):
+            if (actual_route, actual_case[0]) == (route, case):
+                raise six.AdmissionDeclined('STOP')
+            original(actual_route, actual_case)
+        with patch.object(six, 'operator_admission', side_effect=admit):
+            self.b.execute()
+        return self.client.run_path()
+
+    def test_decline_at_zero_keeps_positive_stop_candidate_and_no_intent(self):
+        from repeatable_dev_control import read
+        path = self.decline('Direct', 'S1')
+        raw = read(path/'six-stop.json')['raw']
+        self.assertEqual(raw['count'], 0)
+        self.assertEqual(raw['next_index'], 1)
+        self.assertEqual(raw['reason'], 'STOP')
+        self.assertFalse(list(path.glob('six-intent-*.json')))
+        self.assertFalse(any(x[0] == 'exec' for x in self.client.calls))
+        self.assertFalse((path/'mixed-entry.json').exists())
+        self.assertNotEqual(read(path/'terminal.json')['terminal'], 'COMPLETED')
+
+    def test_mid_prefix_binds_original_qualified_role_and_intent(self):
+        import repeatable_dev_control as c
+        path = self.decline('REST', 'S1')
+        stop = c.read(path/'six-stop.json')['raw']
+        self.assertEqual(stop['count'], 1)
+        self.assertEqual(stop['next_index'], 2)
+        self.assertEqual(len(list(path.glob('six-intent-*.json'))), 1)
+        intent = c.read(path/'six-intent-01.json')['raw']
+        self.assertEqual(intent['request'], six.arguments(six.CASES[0]))
+        self.assertEqual(intent['prior_prefix_sha256'], c.digest({}))
+        self.assertEqual(stop['prefix_sha256'], c.digest({
+            'six-intent-01.json': c.digest(c.read(path/'six-intent-01.json')),
+            'Direct-S1.json': c.digest(c.read(path/'Direct-S1.json')),
+            'child-role-Direct-S1.json': c.digest(c.read(path/'child-role-Direct-S1.json')),
+        }))
+        self.assertEqual([x for x in self.client.calls if x[0] == 'exec'], [('exec', 'Direct', 'S1')])
+
+    def test_intent_write_failure_never_invokes_request(self):
+        import repeatable_dev_control as c
+        original = c.save
+        def save(path, value):
+            if path.name == 'six-intent-01.json':
+                raise OSError('inert exclusive intent write failure')
+            return original(path, value)
+        with patch.object(c, 'save', side_effect=save):
+            self.assertEqual(self.b.execute(), 'UNKNOWN')
+        self.assertFalse(any(x[0] == 'exec' for x in self.client.calls))
+        self.assertFalse((self.client.run_path()/'six-stop.json').exists())
+
+    def test_unqualified_role_does_not_advance_or_emit_stop(self):
+        self.o.bad = 'Direct-S1.json'
+        self.o.mode = 'missing'
+        self.assertEqual(self.b.execute(), 'UNKNOWN')
+        path = self.client.run_path()
+        self.assertTrue((path/'six-intent-01.json').exists())
+        self.assertFalse((path/'six-intent-02.json').exists())
+        self.assertFalse((path/'six-stop.json').exists())
+        self.assertFalse((path/'mixed-entry.json').exists())

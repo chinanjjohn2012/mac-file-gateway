@@ -223,7 +223,8 @@ def run(control, prepared_root: Path, *, six: dict, six_path: Path):
     need(private_bytes(workspace / SAFE, 64) == b"INITIAL\n"
          and not os.path.lexists(workspace / STARTED)
          and not os.path.lexists(workspace / SAW), "MIXED fixture not fresh")
-    six["labelled_admission"](control, "MIXED", S1)
+    print(six["action_label"](control, "MIXED", S1), flush=True)
+    six["operator_admission"]("MIXED", S1)
     check_budget("INITIAL")
     os.umask(0o077)
     save(reports / "mixed-start.json", {"head": HEAD, "tree": TREE,
@@ -258,7 +259,8 @@ def run(control, prepared_root: Path, *, six: dict, six_path: Path):
         git_file(service, workspace, reports, save, "before", "INITIAL\n", "BEFORE\n", check_budget)
         phases.append("before")
         stage, group = "ADMISSION", "MIXED-native"
-        six["labelled_admission"](control, "MIXED-native", S1)
+        print(six["action_label"](control, "MIXED-native", S1), flush=True)
+        six["operator_admission"]("MIXED-native", S1)
         check_budget("BEFORE")
         control.begin_child_observation("mixed-native-s1.json")
         def native():
@@ -333,7 +335,8 @@ def run(control, prepared_root: Path, *, six: dict, six_path: Path):
                 need(six["observed_success"](result, S1, phase="MIXED")
                      and private_bytes(workspace / SAW, 64) == b"SAW_DURING\n", "Native overlap not witnessed")
                 stage, group = "ADMISSION", "MIXED-after"
-                six["labelled_admission"](control, "MIXED-after", S1)
+                print(six["action_label"](control, "MIXED-after", S1), flush=True)
+                six["operator_admission"]("MIXED-after", S1)
                 stage = "GROUP_AFTER"
                 git_file(service, workspace, reports, save, "after", "DURING\n", "AFTER\n", check_budget)
                 phases.append("after")

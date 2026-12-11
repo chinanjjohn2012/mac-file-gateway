@@ -34,6 +34,7 @@ class H1Tests(unittest.TestCase):
         o=O1Tests('test_complete_and_sealed_history')
         o.setUp();self.addCleanup(o.doCleanups)
         self.o=o;self.b=o.b;self.a=o.h.a;self.client=o.client
+        self.b.check_immutable=self.a.check_immutable  # same inert installed-input seam
         self.root=self.b.prepared
         self.coord=self.root/'rev15-control'
         self.b.coord.rename(self.coord);self.b.coord=self.coord;self.a.coordinator=self.coord
@@ -432,3 +433,74 @@ class H1Tests(unittest.TestCase):
         with self.assertRaises(ValueError):
             l.reconcile_h1(self.root,self.coord,'r2',self.grant_path,self.grant_sha,self.newpkg,self.new_sha)
         self.assertEqual((self.coord/c.JOURNAL).read_bytes(),self.original_ledger)
+
+    def unresolved_pre_effect_successor(self):
+        self.legal();rec,_=self.successor()
+        pre=copy.deepcopy(self.b.live)
+        with c.new_run(self.coord,self.b.session,'r2',rec,self.b.session['inputs_sha256'],c.digest(pre),
+                       verify_current=lambda:c.digest(pre),preflight_value=pre) as control:
+            control.finish('UNKNOWN','a'*64)
+        return self.coord/'runs/r2'
+
+    def legacy_confirmation_refusal(self,drift):
+        path=self.unresolved_pre_effect_successor()
+        ledger=(self.coord/c.JOURNAL).read_bytes()
+        terminal=(path/'terminal.json').read_bytes()
+        def changed(prompt):
+            drift()
+            return self.facts
+        with patch.object(l,'note',side_effect=changed),self.assertRaises((ValueError,OSError)):
+            l.reconcile_prior(self.a,'r2')
+        self.assertFalse((path/'reconciliation.json').exists())
+        self.assertEqual((self.coord/c.JOURNAL).read_bytes(),ledger)
+        self.assertEqual((path/'terminal.json').read_bytes(),terminal)
+        self.assertEqual(c.read(self.path/'terminal.json'),self.end)
+        self.assertEqual(self.client.calls,self.calls)
+
+    def test_b_h1_001_legacy_confirmation_same_byte_inode(self):
+        self.legacy_confirmation_refusal(lambda:self.replace_same_bytes(self.output))
+
+    def test_b_h1_001_legacy_confirmation_old_grant_loss(self):
+        self.legacy_confirmation_refusal(lambda:self.grant_path.unlink())
+
+    def successor_start_refusal(self,drift):
+        self.legal();self.successor()
+        previous=(self.coord/c.JOURNAL).read_bytes()
+        original=self.b.bind_run
+        def changed(control,current):
+            original(control,current)
+            drift()
+        with patch.object(self.b,'bind_run',side_effect=changed),self.assertRaises((ValueError,OSError)):
+            self.b.execute('r2')
+        path=self.coord/'runs/r2'
+        self.assertTrue((path/'start.json').is_file())
+        self.assertFalse((path/'effect-intent.json').exists())
+        self.assertFalse((path/'prior-generated').exists())
+        self.assertFalse((path/'terminal.json').exists())
+        rows=c.journal_rows(self.coord,c.domain_identity(self.coord))
+        self.assertTrue((self.coord/c.JOURNAL).read_bytes().startswith(previous))
+        self.assertEqual([(r['run_id'],r['kind']) for r in rows[-2:]],
+                         [('r1','RECONCILED'),('r2','START')])
+        self.assertEqual(c.read(self.path/'terminal.json'),self.end)
+        self.assertEqual(self.client.calls,self.calls)
+
+    def test_c_h1_001_old_lock_busy_after_start(self):
+        fd=c.open_private(self.path/'mixed/private/exec-state/owner.lock',os.O_RDWR)
+        try:
+            self.successor_start_refusal(lambda:fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB))
+        finally:
+            os.close(fd)
+
+    def test_c_h1_001_old_grant_lost_after_start(self):
+        self.successor_start_refusal(lambda:self.grant_path.unlink())
+
+    def test_c_h1_001_old_receipt_drift_after_start(self):
+        self.successor_start_refusal(lambda:(self.path/'g05.stdout').write_bytes(b'changed inert evidence'))
+
+    def test_c_h1_001_current_immutable_check_after_start(self):
+        changed=[False]
+        def current():
+            if changed[0]:
+                raise ValueError('synthetic current selected input drift')
+        with patch.object(self.b,'check_immutable',side_effect=current):
+            self.successor_start_refusal(lambda:changed.__setitem__(0,True))

@@ -1003,8 +1003,8 @@ def h1_stopped_prefix(path,start,entry,old_package,old_rows,*,resolved=False):
     dirs={'empty-git-template','prior-generated','private','mixed'}
     allowed=set(files)|dirs|({'reconciliation.json'} if resolved else set())
     c.require({q.name for q in path.iterdir()}==allowed,'H1 unexpected/missing original run artifact')
-    c.require(not list((path/'empty-git-template').iterdir()) and c.dir_identity(path/'empty-git-template'),
-              'H1 unexpected Git template')
+    c.dir_identity(path/'empty-git-template')
+    c.require(not list((path/'empty-git-template').iterdir()),'H1 unexpected Git template')
     records={}
     for name,digest in files.items():
         _,item=h1_sample(path/name,2*1024**2,private=True)
@@ -1288,7 +1288,11 @@ def h1_check_resolution(coordinator,path,start,entry,raw):
     grant,old,old_package,old_rows=h1_grant_context(prepared,coordinator,path,start,
         Path(raw['grant_path']),raw['grant_sha256'],raw['observed_epoch'])
     c.require(grant==raw['grant'] and grant['scope']['domain']==raw['domain'],'H1 retained authority drift')
-    proof=h1_stopped_prefix(path,start,entry,old_package,old_rows,resolved=True)
+    # The original private states are never reused. If a cooperating user
+    # holds any of their original locks, current reuse remains blocked.
+    with h1_owner_locks(path,start) as locks_current:
+        proof=h1_stopped_prefix(path,start,entry,old_package,old_rows,resolved=True)
+        locks_current()
     c.require(proof==raw['proof'],'H1 retained original prefix/physical evidence drift')
     build=history_record(path,'MCP-S6.json',c.run_binding(start))['build_output']
     h1_validate_output_sample(raw['outputs'],raw['output_sample'],grant['inputs'],build)

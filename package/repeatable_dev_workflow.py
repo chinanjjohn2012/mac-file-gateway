@@ -7,7 +7,7 @@ host, start processes, or turn diagnostic output into admission authority.
 from __future__ import annotations
 
 from repeatable_dev_control import digest, is_digest, new_run, qualified_phase_role_hashes, read, require, save
-from repeatable_dev_fixtures import fresh_layout, inspect_workspace, preserve_outputs
+from repeatable_dev_fixtures import check_h1_outputs, fresh_layout, inspect_workspace, preserve_outputs
 from repeatable_dev_observation import is_o1
 
 
@@ -233,6 +233,8 @@ def execute(coordinator, session, run_id, prepared_root, expected_venv_sha,
                 adapter.bind_run(control, current)
             require(inspect_workspace(prepared_root / "workspace", expected_venv_sha, runtime,o1=is_o1(current['inputs']))
                     == current["prior_outputs"], "unexpected generated outputs")
+            check_h1_outputs(control,prepared_root / "workspace",runtime,current["prior_outputs"],
+                             o1=is_o1(current['inputs']))
             control.reserve()
             control.begin_effects()
             preserve_outputs(control, prepared_root / "workspace", expected_venv_sha,

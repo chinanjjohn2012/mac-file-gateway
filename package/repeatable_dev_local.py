@@ -845,6 +845,8 @@ def h1_original_bundle(prepared,coordinator,path,start,bundle_path):
               and pre['inputs']==inputs and pre['reconciled']=={}
               and pre['prior_outputs']==bundle['legacy']['initial_outputs']
               and pre['legacy_effects_sha256']==inputs['legacy_sha256']
+              and pre['live_checks_sha256']==c.digest({'note':history_record(path,'operator-note.json',c.run_binding(start))['note'],
+                                                       'reconciled':pre['reconciled']})
               and all(pre[k]==session[k] for k in ('host_sha256','inputs_sha256','qualification_sha256','owner_decision_sha256'))
               and bundle['qualification']['external_head']==H1_OLD_HEAD
               and bundle['qualification']['external_tree']==H1_OLD_TREE,

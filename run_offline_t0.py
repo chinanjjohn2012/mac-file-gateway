@@ -51,7 +51,7 @@ def verify_index():
 
 
 def main():
-    if len(sys.argv) != 2 or sys.argv[1] not in ('legacy','new','o1'):
+    if len(sys.argv) != 2 or sys.argv[1] not in ('legacy','new','o1','h1'):
         raise SystemExit('select legacy or new T0 suite')
     if sys.platform != 'linux' or os.getuid() != os.geteuid() or os.geteuid() == 0 or not (sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode):
         raise SystemExit('nonroot isolated Linux Python -I -S -B required')
@@ -68,7 +68,7 @@ def main():
     print('PROCESS_NETWORK_AUDIT_TRAP=ACTIVE',flush=True)
     sys.path[:0]=[str(ROOT/'tests'),str(ROOT/'package')]
     label=sys.argv[1]
-    names, count=(LEGACY,78) if label=='legacy' else ((NEW,70) if label=='new' else (('test_rev18_o1.O1Tests',),48))
+    names, count=(LEGACY,78) if label=='legacy' else ((NEW,70) if label=='new' else ((('test_rev18_o1.O1Tests',),48) if label=='o1' else (('test_rev18_h1.H1Tests',),28)))
     suite=unittest.defaultTestLoader.loadTestsFromNames(names)
     actual=suite.countTestCases()
     print('EXPECTED_TEST_COUNT='+str(count)+' DISCOVERED='+str(actual),flush=True)

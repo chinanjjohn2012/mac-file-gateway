@@ -22,3 +22,18 @@ or present. The actual effectful UNKNOWN remains unresolved; neither this
 repair nor a successful T0 result may reconcile, replay, clear or rewrite it.
 No new actual session, state initialization, native run or formal acceptance
 is authorized by this development candidate.
+
+## H1 development (adopted exact design b8df550d9109abc85d8c83302d283cc086aeb69f)
+
+Original effectful UNKNOWN remains unchanged. H1 dedicated reconciliation-only
+entry requires the exact old run/ledger/bundle/package commitments, original
+setup and full SIX/O1 and stopped MIXED prefix, closed private/Git/backup
+inventory, current shared output identities, existing locks, purpose-bound
+new grant, current inputs and personal facts. Only exclusive resolution plus
+one ledger append is the future authorized operation. Normal session modes
+reject this grant. Later history reconstructs proof, checks actual retained
+authority and immutable prefix; P3 carries stable bytes/mode/device/inode to
+the first successor archive and rejects an absent full preflight. The H1
+offline suite uses only synthetic stopped-prefix files and inert host/tool/
+product/transport seams. Existing baseline suites unchanged. No actual
+placement, grant, disposition, native run, product release or formal PASS.

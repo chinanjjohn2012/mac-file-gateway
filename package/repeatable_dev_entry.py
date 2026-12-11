@@ -250,6 +250,10 @@ def main(argv=None):
     sub.add_parser('preflight')
     reconcile=sub.add_parser('reconcile'); reconcile.add_argument('--run-id',required=True)
     h1=sub.add_parser('reconcile-h1'); h1.add_argument('--run-id',required=True)
+    s0q=sub.add_parser('qualify-s0-h')
+    s0q.add_argument('--operation-evidence',required=True,type=Path)
+    s0q.add_argument('--operation-sha256',required=True)
+    s0=sub.add_parser('reconcile-s0-h'); s0.add_argument('--run-id',required=True)
     start=sub.add_parser('run'); start.add_argument('--run-id',required=True)
     child=sub.add_parser('phase'); child.add_argument('--run-id',required=True); child.add_argument('--phase',choices=('SIX','MIXED'),required=True); child.add_argument('--lock-fd',type=int,required=True)
     args=p.parse_args(argv)
@@ -271,6 +275,18 @@ def main(argv=None):
     if args.mode=='reconcile-h1':
         need(bundle.get('kind')==local.H1_GRANT,'H1 separate reconciliation-only grant required')
         result=local.reconcile_h1(prepared,coord,args.run_id,args.bundle,args.bundle_sha256,root,args.package_sha256)
+        print('RECONCILIATION='+result+'; ORIGINAL_TERMINAL=UNKNOWN; NATIVE=NOT_RUN; NO_REPLAY')
+        return 0
+    if args.mode=='qualify-s0-h':
+        need(set(bundle)=={'session','inputs','owner','qualification','legacy'},'exact original normal bundle required')
+        candidate=local.s0_h_qualify(coord,args.bundle,args.bundle_sha256,args.operation_evidence,args.operation_sha256,root,args.package_sha256)
+        print('S0_H_QUALIFICATION_CANDIDATE_ONLY SHA256='+candidate['candidate_sha256']+
+              ' FACTS_SHA256='+candidate['facts_sha256']+' OBSERVED_EPOCH='+str(candidate['observed_epoch'])+
+              ' NATIVE=NOT_RUN NO_WRITE')
+        return 0
+    if args.mode=='reconcile-s0-h':
+        need(bundle.get('kind')==local.S0_H_GRANT,'S0-H separate disposition-only grant required')
+        result=local.reconcile_s0_h(prepared,coord,args.run_id,args.bundle,args.bundle_sha256,root,args.package_sha256)
         print('RECONCILIATION='+result+'; ORIGINAL_TERMINAL=UNKNOWN; NATIVE=NOT_RUN; NO_REPLAY')
         return 0
     adapter=local.LocalAdapter(prepared,coord,bundle,args.bundle_sha256,root,args.package_sha256,args.bundle)

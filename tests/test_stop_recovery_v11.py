@@ -313,3 +313,159 @@ class StopRecoverySettlement(unittest.TestCase):
         # Test-only same-byte replacement; never actual original history.
         old=witness.with_name('old-inode');witness.rename(old);self.c.save(witness,raw)
         with self.assertRaises(ValueError):self.check()
+
+
+class StopRecoveryS0H(unittest.TestCase):
+    """Exact-shaped second interrupted run; all state and observations inert."""
+    def setUp(self):
+        import copy
+        import os
+        import time
+        from pathlib import Path
+        import repeatable_dev_control as c
+        import repeatable_dev_local as l
+        import repeatable_dev_fixtures as f
+        from test_rev18_h1 import H1Tests
+        self.c,self.l,self.f=c,l,f
+        h=H1Tests('test_exact_positive_disposition_only_two_writes');h.setUp();self.addCleanup(h.doCleanups)
+        self.h=h;self.root=h.root;self.coord=h.coord
+        # Complete the 11-file synthetic H1 output sample without actual execution.
+        workspace=self.root/'workspace'
+        generated=f.generated_paths(*h.b.runtime,o1=True)
+        for name in sorted(n for n in generated if n!='go-project/bin/app')[:10]:
+            p=workspace/name;p.parent.mkdir(mode=0o700,parents=True,exist_ok=True);f.write_new(p,b'inert historical cache')
+        h.legal();rec,outputs=h.successor()
+        self.assertEqual(len(outputs),11)
+        self.old_path=self.root/'s0-original-bundle.json'
+        inputs=copy.deepcopy(h.b.inputs)
+        q=dict(h.old['qualification'],external_head=l.S0_H_OLD_HEAD,external_tree=l.S0_H_OLD_TREE,
+               external_index_sha256=l.S0_H_OLD_INDEX,package_sha256=h.new_sha,inputs_sha256=c.digest(inputs))
+        h.b.session.update(qualification_sha256=c.digest(q),inputs_sha256=c.digest(inputs))
+        owner=dict(h.old['owner'],approval_ref=l.S0_H_OLD_APPROVAL,qualification_sha256=c.digest(q),
+                   inputs_sha256=c.digest(inputs),expires_epoch=h.b.session['expires_epoch'])
+        h.b.session['owner_decision_sha256']=c.digest(owner)
+        h.b.live.update({k:h.b.session[k] for k in ('inputs_sha256','qualification_sha256','owner_decision_sha256')})
+        h.b.live['live_checks_sha256']=c.digest({'note':h.a.note,'reconciled':rec})
+        self.old={'session':copy.deepcopy(h.b.session),'inputs':inputs,'owner':owner,'qualification':q,'legacy':h.old['legacy']}
+        c.save(self.old_path,self.old);self.old_sha=c.digest(self.old)
+        def interrupted(service,case):
+            # Synthetic admission and lost response. No real child.
+            raise ExceptionGroup('inert lost response',[RuntimeError('inert original outcome unknown')])
+        self.h.client.o1_launch=interrupted
+        self.assertEqual(h.b.execute('r2'),'UNKNOWN')
+        self.path=self.coord/'runs/r2';start=c.read_start(self.path)
+        self.terminal=c.read(self.path/'terminal.json')
+        self.ledger=(self.coord/c.JOURNAL).read_bytes()
+        self.calls=list(h.client.calls)
+        self.assertIn(('exec','Direct','S1'),self.calls)
+        self.assertEqual(c.read(self.path/'client-terminal.json')['raw']['observed_success_count'],0)
+        summary={'start':c.digest(start),'effects':c.digest(c.read(self.path/'effect-intent.json')),
+                 'terminal':c.digest(self.terminal),'client_terminal':c.digest(c.read(self.path/'client-terminal.json')),
+                 'six_process':c.digest(c.read(self.path/'six-process.json')),'bundle':self.old_sha,
+                 'h1_resolution':c.digest(c.read(h.path/'reconciliation.json')),
+                 'archive_sample':c.digest(l.h1_archive_sample(self.path,l.original_preflight(self.path,start)))}
+        h.patch(l,'S0_H_RUN','r2');h.patch(l,'S0_H_OLD_PACKAGE',h.new_sha);h.patch(l,'S0_H_SUMMARY',c.digest(summary))
+        rows=l.h1_package(h.newpkg,h.new_sha)
+        h.patch(l,'H1_ORIGINAL_CLIENT_SHA256',{n:v for n,v in rows.items() if n.startswith('clients/')})
+        self.package=self.root/'stop-control';self.package.mkdir(mode=0o700);(self.package/'clients').mkdir(mode=0o700)
+        rows=[]
+        for name in sorted(l.H1_PACKAGE_FILES):
+            raw=(h.newpkg/name).read_bytes()
+            if name=='repeatable_dev_local.py':raw+=b'\n# synthetic next package identity\n'
+            f.write_new(self.package/name,raw)
+            import hashlib
+            rows.append(hashlib.sha256(raw).hexdigest()+'  '+name)
+        raw=('\n'.join(rows)+'\n').encode();f.write_new(self.package/'PACKAGE.sha256',raw)
+        self.package_sha=hashlib.sha256(raw).hexdigest()
+        self.evidence_path=self.root/'operation-evidence.json';self.grant_path=self.root/'s0-grant.json'
+        proof=l.s0_h_original_prefix(self.coord,self.old_path)
+        self.assertEqual(proof['actual_qualification'],'BLOCKED_ORIGINAL_OPERATION_UNRESOLVED')
+        binding=l.s0_h_operation_binding(self.coord,proof)
+        now=int(time.time())
+        # Positive synthetic firsthand completion evidence is separate from
+        # the indistinguishable zero-receipt inventory; no actual claim.
+        payload={'observer':'inert original observer','method':'DIRECT_ORIGINAL_CHILD_WAIT_OBSERVATION',
+            'source':'Inert contemporaneous observation of exact original synthetic child wait',
+            'facts':'Inert observation of the same original simulated request child normal exit',
+            'limits':'Synthetic direct child only; no historical success or descendant assertion.',
+            'scope_confirmed':True,'contradictory_facts':[],'child_pid':binding['worker_pid']+100,
+            'worker_pid':binding['worker_pid'],'route':'Direct','case':'S1',
+            'argv':binding['expected_child_argv'],'cwd':binding['expected_child_cwd'],
+            'wait_method':'ORIGINAL_DIRECT_CHILD_EXIT_OBSERVED','exit_code':0,'admission':'ADMITTED'}
+        self.evidence={'schema':l.S0_H_OPERATION_SCHEMA,'binding':binding,
+            'variant':'ORIGINAL_OPERATION_CESSATION_OBSERVED','provenance':'FIRSTHAND_ATTESTATION',
+            'event_interval':[start['started_epoch'],start['started_epoch']],'collected_epoch':now,
+            'payload':payload,'retained_record':None}
+        self.facts=l.S0_H_NOTE_PREFIX+'Inert observed original-operation settlement and actual current facts.'
+        h.patch(l,'note',lambda prompt:self.facts)
+
+    def put_evidence(self):
+        c=self.c
+        if self.evidence_path.exists():self.evidence_path.write_bytes(c.canonical_bytes(self.evidence))
+        else:c.save(self.evidence_path,self.evidence)
+        return c.digest(self.evidence)
+
+    def qualify(self):
+        return self.l.s0_h_qualify(self.coord,self.old_path,self.old_sha,self.evidence_path,
+            self.c.digest(self.evidence),self.package,self.package_sha)
+
+    def make_grant(self):
+        import time
+        c,l=self.c,self.l
+        self.put_evidence();candidate=self.qualify()
+        now=int(time.time())
+        scope=dict(candidate['scope'],new_external={'head':'e'*40,'tree':'f'*40,'index_sha256':'1'*64},
+                   qualified_epoch=candidate['observed_epoch'],issued_epoch=now,expires_epoch=now+3600)
+        inputs=dict(self.old['inputs'],package_sha256=self.package_sha,six_path=str(self.package/'clients/observe_dev003_six_rev15.py'))
+        q={'kind':'S0_H_EXACT_CODE_AND_INPUT_QUALIFICATION','scope_sha256':c.digest(scope),
+           'candidate_sha256':candidate['candidate_sha256'],'candidate_ref':l.H1_PR_URL+'#issuecomment-123',
+           'design_blob':l.S0_H_DESIGN,'inputs_sha256':scope['inputs_sha256'],'package_sha256':self.package_sha,
+           'external':scope['new_external'],'operation_sha256':scope['operation_sha256'],
+           'standards':l.H1_PR_URL+'#pullrequestreview-123','spec':l.H1_PR_URL+'#pullrequestreview-124'}
+        owner={'decision':l.S0_H_DECISION,'scope_sha256':c.digest(scope),'qualification_sha256':c.digest(q),
+               'operation_sha256':scope['operation_sha256'],'trusted_toolchain_sha256':c.digest(l.verify_trusted_profile(inputs)),
+               'risk_accepted':True,'historical_launch_uncertainty_accepted':True,'approval_ref':l.H1_PR_URL+'#issuecomment-124'}
+        self.grant={'kind':l.S0_H_GRANT,'scope':scope,'inputs':inputs,'qualification':q,'owner':owner}
+        c.save(self.grant_path,self.grant)
+
+    def reconcile(self):
+        return self.l.reconcile_s0_h(self.root,self.coord,'r2',self.grant_path,self.c.digest(self.grant),self.package,self.package_sha)
+
+    def untouched(self):
+        self.assertEqual(self.c.read(self.path/'terminal.json'),self.terminal)
+        self.assertFalse((self.path/'reconciliation.json').exists())
+        self.assertEqual((self.coord/self.c.JOURNAL).read_bytes(),self.ledger)
+        self.assertEqual(self.h.client.calls,self.calls)
+
+    def test_lost_response_no_operation_evidence_stays_unresolved(self):
+        with self.assertRaises((ValueError,OSError)):self.qualify()
+        self.untouched()
+        self.evidence['payload']['wait_method']='PHASE_WORKER_RETURNED';self.put_evidence()
+        with self.assertRaises(ValueError):self.qualify()
+        self.untouched()
+
+    def test_exact_positive_settlement_and_append_only_history(self):
+        c,l=self.c,self.l
+        self.make_grant();self.assertEqual(self.reconcile(),l.S0_H_KIND)
+        self.assertEqual(c.read(self.path/'terminal.json'),self.terminal)
+        self.assertEqual(self.h.client.calls,self.calls)
+        self.assertTrue((self.coord/c.JOURNAL).read_bytes().startswith(self.ledger))
+        rows=c.journal_rows(self.coord,c.domain_identity(self.coord))
+        self.assertEqual([r['kind'] for r in rows[-4:]],['START','EFFECTS','TERMINAL','RECONCILED'])
+        rec,outputs,sample=l.history(self.coord,{},return_h1=True)
+        self.assertEqual(set(rec),{'r1','r2'});self.assertEqual(outputs,{});self.assertEqual(sample,{})
+        with self.assertRaises(ValueError):self.reconcile()
+
+    def test_changed_original_evidence_during_note_preserves_original(self):
+        self.make_grant()
+        def drift(prompt):
+            self.evidence['payload']['facts']='Synthetic changed original observation after first sample.'
+            self.put_evidence()
+            return self.facts
+        with patch.object(self.l,'note',side_effect=drift), self.assertRaises(ValueError):self.reconcile()
+        self.untouched()
+
+    def test_generic_note_does_not_fix_missing_original_observation(self):
+        self.evidence['payload']['scope_confirmed']=False;self.put_evidence()
+        with self.assertRaises(ValueError):self.qualify()
+        self.untouched()

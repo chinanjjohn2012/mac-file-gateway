@@ -1676,6 +1676,225 @@ def s0_h_validate_operation(coordinator,proof,evidence_path,evidence_sha,when):
     return value,sample
 
 
+S0_H_DESIGN_SHA='38161c6e4b6ae4b464ea09605aa401b4df0db8d54e778f006059c48c69c46520'
+S0_H_GRANT='S0_H_RECONCILIATION_ONLY_V1'
+S0_H_DECISION='APPROVED_S0_H_NON_NATIVE_DISPOSITION'
+S0_H_KIND='STOPPED_SIX_ZERO_COMPATIBLE_S0_H'
+S0_H_NOTE_PREFIX='S0_H_CURRENT_FACTS_CONFIRMED: '
+
+
+def stop_ref(value,kind):
+    return type(value) is str and re.fullmatch(re.escape(H1_PR_URL)+r'#'+kind+r'-[1-9][0-9]*',value) is not None
+
+
+def stop_external_identity(value):
+    return (type(value) is dict and set(value)=={'head','tree','index_sha256'}
+            and all(type(value[k]) is str and re.fullmatch(r'[0-9a-f]{40}',value[k]) for k in ('head','tree'))
+            and c.is_digest(value['index_sha256']))
+
+
+def stop_package_sample(package,package_sha):
+    rows=h1_package(package,package_sha)
+    result={'root':c.dir_identity(package),'clients':c.dir_identity(package/'clients'),'files':{}}
+    for name,digest in dict(rows,**{'PACKAGE.sha256':package_sha}).items():
+        _,sample=h1_sample(package/name,2*1024**2,private=True)
+        c.require(sample['bytes']['sha256']==digest,'stop package source drift')
+        result['files'][name]=sample
+    return result
+
+
+def s0_h_candidate_locked(coordinator,domain,entries,hlocks,locks,old_path,old_sha,operation_path,operation_sha,
+                          package,package_sha,when,*,resolved=False):
+    """Reconstruct the complete exact original proof and separate new inputs."""
+    prepared=coordinator.parent
+    old_path=h1_private_child(prepared,str(old_path));operation_path=h1_private_child(prepared,str(operation_path))
+    package=h1_private_child(prepared,str(package))
+    proof=s0_h_prefix_locked(coordinator,old_path,domain,entries,hlocks,locks,resolved=resolved)
+    old,old_sample=h1_json(old_path)
+    c.require(old_sample==proof['old_bundle_sample'] and old_sample['bytes']['sha256']==old_sha,
+              'S0-H original bundle binding drift')
+    old_package=Path(old['inputs']['six_path']).parent.parent
+    predecessor=c.read(coordinator/'runs'/H1_RUN/'reconciliation.json')['raw']['grant']['scope']
+    c.require(package!=old_package and package!=Path(predecessor['old_bundle_path'])
+              and package_sha!=S0_H_OLD_PACKAGE and package_sha!=H1_OLD_PACKAGE
+              and len({old_path,operation_path,package,old_package})==4,
+              'S0-H separate new immutable package required')
+    package_sample=stop_package_sample(package,package_sha)
+    inputs=dict(old['inputs'],package_sha256=package_sha,six_path=str(package/'clients/observe_dev003_six_rev15.py'))
+    operation,operation_sample=s0_h_validate_operation(coordinator,proof,operation_path,operation_sha,when)
+    if operation['retained_record'] is not None:
+        c.require(Path(operation['retained_record']['path']) not in (old_path,package,old_package,operation_path),
+                  'S0-H retained original witness alias')
+    start=c.read_start(coordinator/'runs'/S0_H_RUN)
+    scope={'design_blob':S0_H_DESIGN,'design_sha256':S0_H_DESIGN_SHA,'run_id':S0_H_RUN,
+           'product_base':'be9796bf8040014454a5b24bc3f694421758cdce',
+           'product_head':c.HEAD,'product_tree':c.TREE,
+           'old_external':{'head':S0_H_OLD_HEAD,'tree':S0_H_OLD_TREE,'index_sha256':S0_H_OLD_INDEX},
+           'old_package_sha256':S0_H_OLD_PACKAGE,'old_bundle_path':str(old_path),'old_bundle_sha256':old_sha,
+           'original_start_sha256':c.digest(start),'original_terminal_sha256':proof['records']['terminal.json']['bytes']['sha256'],
+           'original_preflight_sha256':start['preflight_sha256'],'old_inputs_sha256':start['inputs_sha256'],
+           'old_ledger_sha256':proof['old_ledger_sha256'],'summary_sha256':proof['summary_sha256'],
+           'h1_resolution_sha256':proof['h1_resolution_sha256'],'resource_sha256':c.digest(proof['resource']),
+           'new_package_root':str(package),'new_package_sha256':package_sha,'package_sample_sha256':c.digest(package_sample),
+           'inputs_sha256':c.digest(inputs),'domain':domain,'coordinator':str(coordinator),
+           'uid':old['session']['uid'],'host_sha256':old['session']['host_sha256'],
+           'proof_sha256':c.digest(proof),'outputs_sha256':c.digest(proof['outputs']),
+           'output_sample_sha256':c.digest(proof['output_sample']),
+           'operation_path':str(operation_path),'operation_sha256':operation_sha,
+           'operation_sample_sha256':c.digest(operation_sample)}
+    c.require(scope['uid']==os.getuid()==os.geteuid()!=0 and os.getgid()==os.getegid()
+              and verify_trusted_profile(inputs)==verify_trusted_profile(old['inputs']),
+              'S0-H original owner/profile drift')
+    if not resolved:
+        h1_current_inputs(prepared,coordinator,{'scope':scope,'inputs':inputs},old,package,operation_path)
+    hlocks();locks()
+    c.require(c.ledger_inventory(coordinator)==entries and c.domain_identity(coordinator)==domain,
+              'S0-H candidate ledger/domain drift')
+    return {'scope':scope,'inputs':inputs,'proof':proof,'operation':operation,
+            'operation_sample':operation_sample,'package_sample':package_sample}
+
+
+def s0_h_current_facts(value):
+    c.require(s0_h_fact(value,20,2000) and value.startswith(S0_H_NOTE_PREFIX)
+              and s0_h_fact(value[len(S0_H_NOTE_PREFIX):],20,1800),
+              'S0-H explicit current personal facts required')
+    return value
+
+
+def s0_h_qualify(coordinator,old_path,old_sha,operation_path,operation_sha,package,package_sha):
+    """Read-only candidate evidence; never issues a grant or modifies history."""
+    c.require(sys.stdin.isatty(),'S0-H personal qualification required')
+    with c.coordinator_lock(coordinator) as domain:
+        with s0_h_locks(coordinator,domain) as (entries,hlocks,locks):
+            def sample():
+                return s0_h_candidate_locked(coordinator,domain,entries,hlocks,locks,old_path,old_sha,
+                    operation_path,operation_sha,package,package_sha,int(time.time()))
+            first=sample()
+            factual=s0_h_current_facts(note('Record actual current facts about original operation settlement, '
+                'worker/listener cessation, Gateway/Tunnel stopped, protected inputs and no unresolved interference. '
+                'No supplied conclusions. Start the factual record with S0_H_CURRENT_FACTS_CONFIRMED: (or stop): '))
+            c.require(sample()==first,'S0-H qualification drift after current facts')
+            # Return only scope commitments to caller; raw evidence remains local.
+            return {'status':'S0_H_QUALIFICATION_CANDIDATE_ONLY','scope':first['scope'],
+                    'candidate_sha256':c.digest(first['scope']),'facts_sha256':c.digest(factual),
+                    'observed_epoch':int(time.time())}
+
+
+def s0_h_grant_context(coordinator,domain,entries,hlocks,locks,grant_path,grant_sha,when,*,live_package=None,resolved=False):
+    prepared=coordinator.parent
+    grant_path=h1_private_child(prepared,str(grant_path))
+    grant,grant_sample=h1_json(grant_path)
+    c.require(grant_sample['bytes']['sha256']==grant_sha and set(grant)=={'kind','scope','inputs','qualification','owner'}
+              and grant['kind']==S0_H_GRANT,'S0-H separate exact purpose-bound grant required')
+    scope=grant['scope'];q=grant['qualification'];owner=grant['owner']
+    c.require(type(scope) is dict and type(q) is dict and type(owner) is dict,'S0-H invalid authority structure')
+    package=Path(scope['new_package_root']);package_sha=scope['new_package_sha256']
+    c.require(live_package is None or live_package==(package,package_sha),'S0-H executing package drift')
+    candidate=s0_h_candidate_locked(coordinator,domain,entries,hlocks,locks,Path(scope['old_bundle_path']),scope['old_bundle_sha256'],
+        Path(scope['operation_path']),scope['operation_sha256'],package,package_sha,when,resolved=resolved)
+    base=candidate['scope'];operation=candidate['operation']
+    c.require(set(scope)==set(base)|{'new_external','qualified_epoch','issued_epoch','expires_epoch'}
+              and all(scope[k]==v for k,v in base.items()) and grant['inputs']==candidate['inputs']
+              and stop_external_identity(scope['new_external']) and scope['new_external']!=scope['old_external']
+              and grant_path not in (package,Path(scope['old_bundle_path']),Path(scope['operation_path']))
+              and all(type(scope[k]) is int for k in ('qualified_epoch','issued_epoch','expires_epoch'))
+              and operation['collected_epoch']<=scope['qualified_epoch']<=scope['issued_epoch']<=when
+              and when+300<=scope['expires_epoch'],'S0-H original/current scope or authority time mismatch')
+    scope_sha=c.digest(scope)
+    c.require(set(q)=={'kind','scope_sha256','candidate_sha256','candidate_ref','design_blob','inputs_sha256',
+                       'package_sha256','external','operation_sha256','standards','spec'}
+              and q['kind']=='S0_H_EXACT_CODE_AND_INPUT_QUALIFICATION' and q['scope_sha256']==scope_sha
+              and q['candidate_sha256']==c.digest(base) and q['design_blob']==S0_H_DESIGN
+              and q['inputs_sha256']==scope['inputs_sha256'] and q['package_sha256']==package_sha
+              and q['external']==scope['new_external'] and q['operation_sha256']==scope['operation_sha256']
+              and stop_ref(q['candidate_ref'],'issuecomment')
+              and all(stop_ref(q[k],'pullrequestreview') for k in ('standards','spec')) and q['standards']!=q['spec']
+              and not {q['standards'],q['spec']} & {H1_PR_URL+'#pullrequestreview-6302552241',H1_PR_URL+'#pullrequestreview-6302934274'},
+              'S0-H actual exact-code and original-operation qualification required')
+    c.require(set(owner)=={'decision','scope_sha256','qualification_sha256','operation_sha256',
+                          'trusted_toolchain_sha256','risk_accepted','historical_launch_uncertainty_accepted','approval_ref'}
+              and owner['decision']==S0_H_DECISION and owner['scope_sha256']==scope_sha
+              and owner['qualification_sha256']==c.digest(q) and owner['operation_sha256']==scope['operation_sha256']
+              and owner['trusted_toolchain_sha256']==c.digest(verify_trusted_profile(grant['inputs']))
+              and owner['risk_accepted'] is True and owner['historical_launch_uncertainty_accepted'] is True
+              and stop_ref(owner['approval_ref'],'issuecomment')
+              and owner['approval_ref'] not in (q['candidate_ref'],S0_H_OLD_APPROVAL,H1_PR_URL+'#issuecomment-7628474519'),
+              'S0-H separate actual disposition approval required')
+    hlocks();locks()
+    return grant,grant_sample,candidate
+
+
+def s0_h_resolution_shape(path,start,entry,raw):
+    terminal=c.read(path/'terminal.json')
+    c.require(path.name==S0_H_RUN and set(entry)=={'START','EFFECTS','TERMINAL','RECONCILED'}
+              and terminal['terminal']=='UNKNOWN' and terminal['phase']=='SIX'
+              and set(raw)=={'kind','original_start_sha256','original_terminal_sha256','original_preflight_sha256',
+                  'inputs_sha256','grant_path','grant_sha256','grant','grant_sample','observed_epoch',
+                  'proof','proof_sha256','operation','operation_sample','outputs','output_sample','operator_note'}
+              and raw['kind']==S0_H_KIND and raw['original_start_sha256']==c.digest(start)
+              and raw['original_terminal_sha256']==c.digest(terminal)
+              and raw['original_preflight_sha256']==start['preflight_sha256'] and raw['inputs_sha256']==start['inputs_sha256']
+              and type(raw['grant_path']) is str and type(raw['grant']) is dict
+              and raw['grant_sha256']==c.digest(raw['grant'])
+              and type(raw['grant_sample']) is dict and raw['grant_sample']['bytes']['sha256']==raw['grant_sha256']
+              and type(raw['observed_epoch']) is int and type(raw['proof']) is dict
+              and raw['proof_sha256']==c.digest(raw['proof']) and type(raw['operation']) is dict
+              and type(raw['operation_sample']) is dict
+              and type(raw['outputs']) is dict and raw['outputs']=={} and type(raw['output_sample']) is dict and raw['output_sample']=={},
+              'S0-H invalid resolution shape')
+    s0_h_current_facts(raw['operator_note'])
+
+
+def s0_h_check_resolution(coordinator,path,start,entry,raw):
+    s0_h_resolution_shape(path,start,entry,raw)
+    domain=c.domain_identity(coordinator)
+    with s0_h_locks(coordinator,domain,resolved=True) as (entries,hlocks,locks):
+        grant,sample,candidate=s0_h_grant_context(coordinator,domain,entries,hlocks,locks,
+            Path(raw['grant_path']),raw['grant_sha256'],raw['observed_epoch'],resolved=True)
+        c.require(grant==raw['grant'] and sample==raw['grant_sample'] and candidate['proof']==raw['proof']
+                  and candidate['operation']==raw['operation'] and candidate['operation_sample']==raw['operation_sample'],
+                  'S0-H retained original proof/operation/authority drift')
+        hlocks();locks()
+    return grant['inputs'],raw['outputs'],raw['output_sample']
+
+
+def reconcile_s0_h(prepared,coordinator,run_id,grant_path,grant_sha,package,package_sha):
+    """Exactly one historical non-native disposition. Original UNKNOWN stays."""
+    c.require(run_id==S0_H_RUN and prepared==coordinator.parent and sys.stdin.isatty(),
+              'S0-H exact personal initiation required')
+    with c.coordinator_lock(coordinator) as domain:
+        with s0_h_locks(coordinator,domain) as (entries,hlocks,locks):
+            def sample():
+                return s0_h_grant_context(coordinator,domain,entries,hlocks,locks,grant_path,grant_sha,
+                    int(time.time()),live_package=(package,package_sha))
+            first=sample()
+            factual=s0_h_current_facts(note('Record actual original-operation settlement evidence and current '
+                'absence of unresolved interference, stopped Gateway/Tunnel and continuing disposition-only consent. '
+                'Start the actual factual record with S0_H_CURRENT_FACTS_CONFIRMED: (or stop): '))
+            c.require(sample()==first,'S0-H evidence drift after personal confirmation')
+            grant,grant_sample,candidate=first
+            path=coordinator/'runs'/run_id;start=c.read_start(path);when=int(time.time())
+            raw={'kind':S0_H_KIND,'original_start_sha256':c.digest(start),
+                 'original_terminal_sha256':candidate['scope']['original_terminal_sha256'],
+                 'original_preflight_sha256':start['preflight_sha256'],'inputs_sha256':start['inputs_sha256'],
+                 'grant_path':str(grant_path),'grant_sha256':grant_sha,'grant':grant,'grant_sample':grant_sample,
+                 'observed_epoch':when,'proof':candidate['proof'],'proof_sha256':c.digest(candidate['proof']),
+                 'operation':candidate['operation'],'operation_sample':candidate['operation_sample'],
+                 'outputs':{},'output_sample':{},'operator_note':factual}
+            value={'binding':c.run_binding(start),'raw':raw}
+            hlocks();locks()
+            c.require(c.ledger_inventory(coordinator)==entries and c.domain_identity(coordinator)==domain
+                      and when+300<=grant['scope']['expires_epoch'] and int(time.time())+300<=grant['scope']['expires_epoch']
+                      and len(c.canonical_bytes(value))<=2*1024**2,'S0-H final ledger/expiry/record gate')
+            # Only these two authorized append operations; no retry on torn
+            # evidence. Actual invocation requires a separate exact Owner grant.
+            c.save(path/'reconciliation.json',value)
+            c.append_journal(coordinator,domain,run_id,'RECONCILED',c.digest(value),c.dir_identity(path))
+        hraw=c.read(coordinator/'runs'/H1_RUN/'reconciliation.json')['raw']
+        history(coordinator,old_initial_outputs(hraw['grant'],prepared))
+    return S0_H_KIND
+
+
 def old_initial_outputs(grant,prepared):
     old,sample=h1_json(h1_private_child(prepared,grant['scope']['old_bundle_path']))
     c.require(sample['bytes']['sha256']==H1_OLD_BUNDLE,'H1 old initial output authority drift')
@@ -1757,6 +1976,13 @@ def history(coordinator, initial_outputs, *, unresolved_last=None, return_h1=Fal
             if raw['kind']==H1_KIND:
                 c.require(rid==H1_RUN and not reconciled and pending is None,'H1 history position mismatch')
                 h1_inputs,outputs,pending=h1_check_resolution(coordinator,p,start,entry,raw)
+                reconciled[rid]={'terminal_sha256':c.digest(end),'effects_sha256':c.digest(raw),
+                                 'reconciliation_sha256':c.digest(resolution)}
+                continue
+            if raw['kind']==S0_H_KIND:
+                c.require(rid==S0_H_RUN and set(reconciled)=={H1_RUN} and pending is None,
+                          'S0-H history position mismatch')
+                h1_inputs,outputs,pending=s0_h_check_resolution(coordinator,p,start,entry,raw)
                 reconciled[rid]={'terminal_sha256':c.digest(end),'effects_sha256':c.digest(raw),
                                  'reconciliation_sha256':c.digest(resolution)}
                 continue

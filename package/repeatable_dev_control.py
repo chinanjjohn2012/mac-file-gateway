@@ -228,12 +228,16 @@ def resolution_record(path,start,entry):
     raw=value['raw']
     require(raw.get('original_terminal_sha256')==(digest(end) if end is not None else None)
             and raw.get('original_start_sha256')==digest(start)
-            and raw.get('kind') in ('PROVEN_PRE_EFFECT_NO_START','ORIGINAL_SEALED_KNOWN_OUTCOME','STOPPED_PREFIX_EFFECTS_COMPATIBLE_H1')
+            and raw.get('kind') in ('PROVEN_PRE_EFFECT_NO_START','ORIGINAL_SEALED_KNOWN_OUTCOME','STOPPED_PREFIX_EFFECTS_COMPATIBLE_H1','STOPPED_SIX_ZERO_COMPATIBLE_S0_H')
             and type(raw.get('outputs')) is dict,'invalid reconciliation evidence')
     if raw['kind']=='STOPPED_PREFIX_EFFECTS_COMPATIBLE_H1':
         local=sys.modules.get('repeatable_dev_local')
         require(local is not None,'H1 manifest-bound local verifier unavailable')
         local.h1_resolution_shape(path,start,entry,raw)
+    elif raw['kind']=='STOPPED_SIX_ZERO_COMPATIBLE_S0_H':
+        local=sys.modules.get('repeatable_dev_local')
+        require(local is not None,'S0-H manifest-bound local verifier unavailable')
+        local.s0_h_resolution_shape(path,start,entry,raw)
     return value
 
 
@@ -292,7 +296,7 @@ def check_history(coordinator, reconciled):
         evidence=reconciled.get(rid)
         if 'RECONCILED' in entry:
             resolved=resolution_record(path,start,entry)
-            if resolved['raw']['kind']=='STOPPED_PREFIX_EFFECTS_COMPATIBLE_H1':
+            if resolved['raw']['kind'] in ('STOPPED_PREFIX_EFFECTS_COMPATIBLE_H1','STOPPED_SIX_ZERO_COMPATIBLE_S0_H'):
                 h1=True
             require(evidence=={'terminal_sha256':digest(end) if end is not None else None,
                                'effects_sha256':digest(resolved['raw']),

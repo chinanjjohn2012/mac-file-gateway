@@ -484,3 +484,112 @@ class StopRecoveryS0H(unittest.TestCase):
         self.evidence['payload']['scope_confirmed']=False;self.put_evidence()
         with self.assertRaises(ValueError):self.qualify()
         self.untouched()
+
+
+class StopRecoveryLive(unittest.TestCase):
+    """Real parent stop code with complete synthetic O1 setup and prior H1."""
+    def setUp(self):
+        import copy
+        from test_rev18_h1 import H1Tests
+        import repeatable_dev_control as c
+        import repeatable_dev_local as l
+        self.c,self.l=c,l
+        h=H1Tests('test_exact_positive_disposition_only_two_writes');h.setUp();self.addCleanup(h.doCleanups)
+        self.h=h;self.b=h.b;self.a=h.a;self.client=h.client
+        h.legal();h.successor()
+        inputs=h.b.inputs
+        q=dict(h.old['qualification'],package_sha256=h.new_sha,inputs_sha256=c.digest(inputs),
+               external_head='e'*40,external_tree='f'*40,external_index_sha256='1'*64,
+               stop_recovery_design=l.S0_H_DESIGN,record_known_stop=True,
+               standards=l.H1_PR_URL+'#pullrequestreview-201',spec=l.H1_PR_URL+'#pullrequestreview-202')
+        session=h.b.session
+        session.update(inputs_sha256=c.digest(inputs),qualification_sha256=c.digest(q))
+        owner=dict(h.old['owner'],inputs_sha256=c.digest(inputs),qualification_sha256=c.digest(q),
+                   expires_epoch=session['expires_epoch'],approval_ref=l.H1_PR_URL+'#issuecomment-201',
+                   stop_recovery_design=l.S0_H_DESIGN,record_known_stop=True)
+        session['owner_decision_sha256']=c.digest(owner)
+        bundle={'session':session,'inputs':inputs,'owner':owner,'qualification':q,'legacy':h.old['legacy']}
+        self.bundle_path=h.root/'stop-normal-bundle.json';c.save(self.bundle_path,bundle)
+        # Preserve the existing inert setup/dispatch seams, use the real adapter
+        # for preflight, history, original session, physical proof and sealing.
+        old_note=self.a.note
+        self.a.__dict__.pop('check_immutable',None)
+        l.LocalAdapter.__init__(self.a,h.root,h.coord,bundle,c.digest(bundle),h.newpkg,h.new_sha,self.bundle_path)
+        self.a.note=old_note
+        self.a.enable_stop_recovery()
+        self.b.stop_recovery_authorized=True
+        for name in ('preflight','bind_run','g05','initialize_git','first_install','before_phase',
+                     'after_phases','after_failure','after_stop','before_mixed_checkpoint','check_immutable'):
+            setattr(self.b,name,getattr(self.a,name))
+        self.facts=l.STOP_NOTE_PREFIX+'Inert actual current closed state and compatible synthetic effect observation.'
+        self.decline_at=('Direct','S1');self.mutate=None
+        def admit(route,case):
+            if (route,case[0])==self.decline_at:
+                raise six.AdmissionDeclined('STOP')
+            self.client.admit(route,case)
+        h.patch(six,'operator_admission',admit)
+        def note(prompt):
+            if 'STOP_CURRENT_FACTS_CONFIRMED:' in prompt:
+                if self.mutate is not None:self.mutate()
+                return self.facts
+            return old_note
+        h.patch(l,'note',note)
+        self.path=h.coord/'runs/r2'
+
+    def execute(self):
+        return self.b.execute('r2')
+
+    def assert_known(self,count):
+        c,l=self.c,self.l
+        self.assertEqual(self.execute(),l.STOP_KIND)
+        self.assertEqual(c.read(self.path/'terminal.json')['terminal'],l.STOP_KIND)
+        self.assertEqual(c.read(self.path/'run-proof.json')['raw']['original']['count'],count)
+        self.assertFalse((self.path/'mixed-entry.json').exists())
+        rec,outputs,sample=l.history(self.h.coord,{},return_h1=True)
+        self.assertEqual(set(rec),{'r1','r2'})
+        self.assertEqual(outputs,c.read(self.path/'post-effects.json')['raw']['outputs'])
+        self.assertEqual(sample,c.read(self.path/'post-effects.json')['raw']['output_sample'])
+        return outputs,sample
+
+    def unresolved(self):
+        with self.assertRaises((ValueError,OSError,RuntimeError,KeyError)):
+            self.execute()
+        for name in ('post-effects.json','run-proof.json','terminal.json','mixed-entry.json'):
+            self.assertFalse((self.path/name).exists(),name)
+
+    def test_live_zero_stop_and_empty_sample(self):
+        self.assertEqual(self.assert_known(0),({},{}))
+
+    def test_live_mid_prefix(self):
+        self.decline_at=('REST','S1')
+        self.assert_known(1)
+
+    def test_after18_before_mixed(self):
+        self.decline_at=('SIX-to-MIXED','S1')
+        outputs,sample=self.assert_known(18)
+        self.assertIn('go-project/bin/app',outputs)
+        self.assertEqual(outputs['go-project/bin/app'],sample['go-project/bin/app']['bytes'])
+
+    def test_pre_first_failure(self):
+        self.decline_at=None;self.client.bad_status=True
+        self.assertEqual(self.assert_known(0),({},{}))
+
+    def test_final_empty_map_drift_refused(self):
+        self.mutate=lambda:(self.h.root/'workspace/go-project/bin/app').write_bytes(b'inert unexpected output')
+        self.unresolved()
+
+    def test_final_same_byte_inode_replacement_refused(self):
+        self.decline_at=('SIX-to-MIXED','S1')
+        def mutate():
+            p=self.h.root/'workspace/go-project/bin/app'
+            raw=p.read_bytes();p.rename(p.with_name('old-app-inode'));p.write_bytes(raw)
+        self.mutate=mutate
+        self.unresolved()
+
+    def test_final_lost_predecessor_grant_refused(self):
+        self.mutate=lambda:self.h.grant_path.unlink()
+        self.unresolved()
+
+    def test_final_authority_file_drift_refused(self):
+        self.mutate=lambda:self.bundle_path.write_bytes(b'{}\n')
+        self.unresolved()

@@ -1508,12 +1508,13 @@ def s0_h_prefix_locked(coordinator,old_bundle_path,domain,entries,hlocks,locks,*
               and pre['live_checks_sha256']==c.digest({'note':history_record(path,'operator-note.json',binding)['note'],
                                                       'reconciled':previous}),
               'S0-H original normal authority drift')
+    original_six,_=h1_client_oracles(package,rows)
     first=history_record(path,'client-start.json',binding)
     expected_first={'head':c.HEAD,'tree':c.TREE,'grade':'LOCAL_DEV_OBSERVATION',
         'expires_epoch':start['expires_epoch'],'case_ids':['S1','S2','S3','S4','S5','S6'],
         'routes':['Direct','REST','MCP'],'expected_s3_input_sha256':{
-            'Pipfile':f.FIXED['py-pipenv/Pipfile'],'Pipfile.lock':f.FIXED['py-pipenv/Pipfile.lock'],
-            'test_fixture.py':f.FIXED['py-pipenv/test_fixture.py']},
+            'Pipfile':original_six['S3_PIPFILE_SHA256'],'Pipfile.lock':original_six['S3_LOCK_SHA256'],
+            'test_fixture.py':original_six['S3_FIXTURE_SHA256']},
         's3':'PLANNED_NOT_RUN','mixed':'NOT_RUN','actual_native_authority':'EXTERNAL_OWNER_DECISION_REQUIRED'}
     end=history_record(path,'client-terminal.json',binding)
     expected_end={'terminal':'UNKNOWN','observed_success_count':0,'expected':18,
@@ -1895,6 +1896,279 @@ def reconcile_s0_h(prepared,coordinator,run_id,grant_path,grant_sha,package,pack
     return S0_H_KIND
 
 
+STOP_KIND='STOPPED_AT_SIX_CHECKPOINT'
+STOP_NOTE_PREFIX='STOP_CURRENT_FACTS_CONFIRMED: '
+
+
+def require_stop_normal_authority(bundle):
+    """New normal packages require explicit known-stop permission, never H1/S0-H."""
+    c.require(type(bundle) is dict and set(bundle)=={'session','inputs','owner','qualification','legacy'},
+              'stop normal session envelope required')
+    owner=bundle['owner'];q=bundle['qualification'];session=bundle['session']
+    c.require(owner.get('decision')=='APPROVED_LOCAL_DEV_REPEATABLE_SESSION'
+              and owner.get('stop_recovery_design')==S0_H_DESIGN and owner.get('record_known_stop') is True
+              and q.get('stop_recovery_design')==S0_H_DESIGN and q.get('record_known_stop') is True
+              and c.digest(owner)==session['owner_decision_sha256'] and c.digest(q)==session['qualification_sha256']
+              and stop_external_identity({'head':q.get('external_head'),'tree':q.get('external_tree'),
+                                           'index_sha256':q.get('external_index_sha256')})
+              and all(stop_ref(q.get(k),'pullrequestreview') for k in ('standards','spec'))
+              and q['standards']!=q['spec']
+              and not {q['standards'],q['spec']} & {H1_PR_URL+'#pullrequestreview-6302552241',
+                  H1_PR_URL+'#pullrequestreview-6302934274',H1_PR_URL+'#pullrequestreview-6294434657',
+                  H1_PR_URL+'#pullrequestreview-6294432884'}
+              and stop_ref(owner.get('approval_ref'),'issuecomment')
+              and owner['approval_ref'] not in (S0_H_OLD_APPROVAL,H1_PR_URL+'#issuecomment-7628474519'),
+              'new exact-code qualification and explicit known-stop Owner consent required')
+
+
+def stop_bundle_context(coordinator,path,start,bundle_path,bundle_sha,when):
+    """Historical authority is checked at the original event, never rearmed."""
+    prepared=coordinator.parent;bundle_path=h1_private_child(prepared,str(bundle_path))
+    bundle,bundle_sample=h1_json(bundle_path)
+    c.require(bundle_sample['bytes']['sha256']==bundle_sha,'stop retained bundle bytes drift')
+    require_stop_normal_authority(bundle)
+    inputs=bundle['inputs'];session=bundle['session'];package=Path(inputs['six_path']).parent.parent
+    package=h1_private_child(prepared,str(package));package_sha=inputs['package_sha256']
+    c.require(inputs['six_path']==str(package/'clients/observe_dev003_six_rev15.py')
+              and package_sha not in (H1_OLD_PACKAGE,S0_H_OLD_PACKAGE),'stop exact new package required')
+    package_sample=stop_package_sample(package,package_sha)
+    LocalAdapter(prepared,coordinator,bundle,bundle_sha,package,package_sha,bundle_path)
+    pre=original_preflight(path,start)
+    c.require(type(when) is int and start['started_epoch']<=when and when+300<=start['expires_epoch']
+              and c.valid_session(session,coordinator,start['started_epoch'])==start['session_sha256']
+              and c.valid_session(session,coordinator,when)==start['session_sha256']
+              and start['expires_epoch']==min(start['started_epoch']+4800,session['expires_epoch'])
+              and pre['inputs']==inputs and pre['legacy_effects_sha256']==inputs['legacy_sha256']
+              and all(pre[k]==session[k] for k in ('host_sha256','inputs_sha256','qualification_sha256','owner_decision_sha256'))
+              and pre['live_checks_sha256']==c.digest({'note':history_record(path,'operator-note.json',c.run_binding(start))['note'],
+                                                       'reconciled':pre['reconciled']}),
+              'stop original session/preflight authority mismatch')
+    return bundle,{'bundle_path':str(bundle_path),'bundle_sha256':bundle_sha,'bundle_sample':bundle_sample,
+                   'package_sample':package_sample}
+
+
+def stop_session_context(path,start,when):
+    raw=history_record(path,'stop-session.json',c.run_binding(start))
+    c.require(set(raw)=={'bundle_path','bundle_sha256','bundle_sample','package_sample'},'invalid stop session record')
+    bundle,actual=stop_bundle_context(path.parent.parent,path,start,Path(raw['bundle_path']),raw['bundle_sha256'],when)
+    c.require(raw==actual,'stop original session/package identity drift')
+    return bundle,actual
+
+
+def stop_client_oracles(bundle,session_record):
+    """Use the actual manifest-bound reviewed current stop client version.
+
+    A different future controller version must retain a qualified historical
+    oracle before reuse. No arbitrary caller-selected code is executed.
+    """
+    modules=[]
+    for mod,rel in (('_rev15_six','clients/observe_dev003_six_rev15.py'),
+                    ('_rev15_mixed','clients/observe_dev003_mixed_rev15.py')):
+        module=sys.modules.get(mod)
+        c.require(module is not None,'stop manifest-bound client unavailable')
+        _,sample=h1_sample(Path(module.__file__),2*1024**2,private=True)
+        expected=session_record['package_sample']['files'][rel]['bytes']['sha256']
+        c.require(sample['bytes']['sha256']==expected,'stop historical client version unavailable')
+        modules.append(vars(module))
+    six,mixed=modules
+    c.require(six.get('STOP_RECOVERY_CONTRACT')==S0_H_DESIGN
+              and mixed['SIX_SHA256']==session_record['package_sample']['files']['clients/observe_dev003_six_rev15.py']['bytes']['sha256'],
+              'stop reviewed client contract binding drift')
+    return six,mixed
+
+
+def validate_diagnostic_record(path,start,phase,terminal_name,oracle):
+    binding=c.run_binding(start);name=phase.lower()+'-diagnostic.json'
+    raw=history_record(path,name,binding)
+    cats=raw.get('categories')
+    allowed={'RuntimeError','ValueError','EOFError','TimeoutError','OSError','PermissionError','FileNotFoundError',
+             'TypeError','KeyError','AssertionError','KeyboardInterrupt','ExceptionGroup','BaseExceptionGroup','OTHER'}
+    c.require(set(raw)=={'schema','phase','stage','code','route','case','last_verified_six_row','categories',
+                        'truncated','unavailable','terminal_sha256'}
+              and raw['schema']=='STOP_RECOVERY_DIAGNOSTIC_V1' and raw['phase']==phase
+              and raw['stage'] in oracle['DIAGNOSTIC_STAGES'][phase] and raw['code']==phase+'_'+raw['stage']+'_ERROR'
+              and type(raw['last_verified_six_row']) is int and 0<=raw['last_verified_six_row']<=18
+              and type(cats) is list and len(cats)<=16 and all(type(v) is str and v in allowed for v in cats)
+              and type(raw['truncated']) is bool and type(raw['unavailable']) is bool
+              and (bool(cats) or raw['truncated'] or raw['unavailable'])
+              and (raw['route'] is None)==(raw['case'] is None)
+              and (raw['route'] is None or (raw['route'] in (oracle['SIX_ROUTES'] if phase=='SIX' else oracle['MIXED_GATES'])
+                  and raw['case'] in ([v[0] for v in oracle['CASES']] if phase=='SIX' else ['S1'])))
+              and raw['terminal_sha256']==c.digest(c.read(path/terminal_name)),
+              'stop bounded diagnostic record drift')
+    return raw
+
+
+def stop_original_proof(path,start,when,*,post=None,extra=()):
+    """Complete positive closed SIX checkpoint, never an UNKNOWN promotion."""
+    binding,pre,files,physical,archive=initial_six_setup(path,start)
+    bundle,session_record=stop_session_context(path,start,when)
+    six,mixed=stop_client_oracles(bundle,session_record)
+    view=H1ReadOnlyView(path,start)
+    first=history_record(path,'client-start.json',binding)
+    expected={'head':c.HEAD,'tree':c.TREE,'grade':'LOCAL_DEV_OBSERVATION','expires_epoch':start['expires_epoch'],
+              'case_ids':[case[0] for case in six['CASES']],'routes':list(six['SIX_ROUTES']),
+              'expected_s3_input_sha256':{'Pipfile':six['S3_PIPFILE_SHA256'],'Pipfile.lock':six['S3_LOCK_SHA256'],
+                  'test_fixture.py':six['S3_FIXTURE_SHA256']},'s3':'PLANNED_NOT_RUN','mixed':'NOT_RUN',
+              'actual_native_authority':'EXTERNAL_OWNER_DECISION_REQUIRED','stop_recovery_contract':S0_H_DESIGN}
+    c.require(first==expected,'stop exact client-start witness drift')
+    stop=history_record(path,'six-stop.json',binding);count=stop.get('count')
+    c.require(type(count) is int and 0<=count<=18,'stop invalid qualified count')
+    prefix=six['verified_prefix'](view,count)
+    base={'schema':'SIX_STOP_CANDIDATE_V1','phase':'SIX','count':count,'next_index':count+1,'prefix_sha256':c.digest(prefix)}
+    diagnostic=None
+    if count==18:
+        c.require(stop==dict(base,stage='BEFORE_MIXED',reason='STOP',route=None,case=None),'stop invalid after-SIX gate')
+        c.require(mixed['six_receipts'](view,six,Path(bundle['inputs']['six_path']))==view.six_hashes(),
+                  'stop complete SIX oracle drift')
+    elif stop.get('reason')=='PRE_REQUEST_FAILURE':
+        c.require(count==0 and stop.get('stage') in six['PRE_FIRST_STAGES'],'stop not a pre-first request stage')
+        diagnostic=validate_diagnostic_record(path,start,'SIX','client-terminal.json',six)
+        c.require(diagnostic['stage']==stop['stage'] and diagnostic['last_verified_six_row']==0
+                  and diagnostic['route'] is None and not diagnostic['unavailable']
+                  and stop==dict(base,stage=stop['stage'],reason='PRE_REQUEST_FAILURE',route=None,case=None,
+                      diagnostic_sha256=c.digest({k:v for k,v in diagnostic.items() if k!='terminal_sha256'})),
+                  'stop pre-request diagnostic/positive branch drift')
+        files['six-diagnostic.json']=c.digest(c.read(path/'six-diagnostic.json'))
+    else:
+        route,case=six['SIX_ORDER'][count]
+        c.require(stop.get('reason') in ('STOP','NON_CONTINUE','EOF')
+                  and stop==dict(base,stage='ADMISSION',reason=stop['reason'],route=route,case=case[0]),
+                  'stop invalid literal gate decline')
+    end=history_record(path,'client-terminal.json',binding)
+    expected_end={'terminal':'COMPLETED' if count==18 else 'STOP_CANDIDATE','observed_success_count':count,
+                  'expected':18,'s3_observed_success_count':max(0,min(3,count-6)),
+                  's3':'OBSERVED_SUCCESS' if count>=9 else 'NOT_COMPLETE','mixed':'NOT_RUN',
+                  'error_class':None,'listener_stopped':True,'service_closed':True,'context_exit_ok':True,
+                  'descendant_cleanup':'NOT_PROVEN','source_closure':'NOT_EXHAUSTIVELY_ATTESTED','formal_acceptance':'NOT_RUN'}
+    if diagnostic is not None:
+        c.require(end.get('error_class') in {'RuntimeError','ValueError','EOFError','TimeoutError','OSError','PermissionError',
+                    'FileNotFoundError','TypeError','KeyError','AssertionError','ExceptionGroup','OTHER'},
+                  'stop missing pre-request error category')
+        expected_end['error_class']=end['error_class']
+    c.require(end==expected_end,'stop original context/listener/service close not established')
+    files.update(prefix)
+    for name in ('start.json','client-start.json','client-terminal.json','six-stop.json','stop-session.json'):
+        files[name]=c.digest(c.read(path/name))
+    dirs={'empty-git-template','prior-generated','private','mixed'}
+    c.require({p.name for p in path.iterdir()}==set(files)|dirs|set(extra),'stop unexpected or missing original artifact')
+    samples={}
+    for name,digest in files.items():
+        _,sample=h1_sample(path/name,2*1024**2,private=True)
+        c.require(sample['bytes']['sha256']==digest,'stop original record bytes drift')
+        samples[name]=sample
+    build=None
+    if count>=16:
+        route,case=six['SIX_ORDER'][count-1]
+        build=history_record(path,f'{route}-{case[0]}.json',binding)['build_output']
+    if post is None:
+        outputs,sample=h1_output_sample(path.parent.parent.parent,bundle['inputs'])
+    else:
+        outputs,sample=post['outputs'],post['output_sample']
+    validate_stop_output_sample(outputs,sample,bundle['inputs'],count,build)
+    shared={'prepared':c.dir_identity(path.parent.parent.parent),
+            'workspace':c.dir_identity(path.parent.parent.parent/'workspace'),
+            'direct_project':c.dir_identity(path.parent.parent.parent/'workspace/py-direct'),
+            'pipenv_project':c.dir_identity(path.parent.parent.parent/'workspace/py-pipenv'),
+            'go_project':c.dir_identity(path.parent.parent.parent/'workspace/go-project'),
+            'source':c.dir_identity(path.parent.parent.parent/'source')}
+    return {'count':count,'records':samples,'physical':physical,'prior_archive_sample':archive,
+            'prefix':prefix,'stop':stop,'session_record':session_record,'shared':shared,
+            'outputs':outputs,'output_sample':sample,'prior_effects_sha256':start['prior_effects_sha256']}
+
+
+def stop_current_facts(value):
+    c.require(s0_h_fact(value,20,2000) and value.startswith(STOP_NOTE_PREFIX)
+              and s0_h_fact(value[len(STOP_NOTE_PREFIX):],20,1800),
+              'stop actual current factual confirmation required')
+    return value
+
+
+def stop_proof_value(binding,original,post):
+    return {'binding':binding,'raw':{'terminal':STOP_KIND,'phase':'SIX','original':original,
+                'evidence_sha256':c.digest(original),'post_effects_sha256':c.digest(post)}}
+
+
+def verify_stop_seal(path,start,entry,end=None,*,held=None):
+    """Historical positive stop; physical identity continuity is checked by history."""
+    c.require('EFFECTS' in entry and 'SEALED' in entry,'stop retained original seal missing')
+    binding=c.run_binding(start);post=history_record(path,'post-effects.json',binding)
+    c.require(set(post)=={'terminal','outputs','output_sample','operator_note','observed_epoch','original_sha256'}
+              and post['terminal']==STOP_KIND and type(post['observed_epoch']) is int,
+              'stop original post-effects shape')
+    stop_current_facts(post['operator_note'])
+    def sample(locks):
+        locks()
+        extra={'post-effects.json','run-proof.json'}
+        if 'TERMINAL' in entry:extra.add('terminal.json')
+        if 'RECONCILED' in entry:extra.add('reconciliation.json')
+        original=stop_original_proof(path,start,post['observed_epoch'],post=post,extra=extra)
+        proof=c.read(path/'run-proof.json')
+        c.require(post['original_sha256']==c.digest(original)
+                  and proof==stop_proof_value(binding,original,post)
+                  and entry['SEALED']['record_sha256']==c.digest(proof),'stop retained original proof drift')
+        if end is not None:
+            c.require(end==dict(binding,terminal=STOP_KIND,phase='SIX',
+                     evidence_sha256=c.digest(original),effects_sha256=c.digest(post),proof_sha256=c.digest(proof)),
+                     'stop original terminal/proof drift')
+        locks()
+        return proof,post
+    if held is not None:return sample(held)
+    with h1_owner_locks(path,start,include_backup=False) as locks:
+        return sample(locks)
+
+
+def stop_live_seal(adapter,control):
+    """Two complete samples under existing coordinator and run owner locks."""
+    c.require(getattr(adapter,'stop_recovery_authorized',False) and getattr(control,'stop_recovery_v11',False)
+              and control.phase=='SIX','stop new normal authority required')
+    coordinator=adapter.coordinator;path=control.path;start=control.start
+    entries=c.ledger_inventory(coordinator)
+    c.require(start['run_id']==next(reversed(entries),None) and set(entries[start['run_id']])=={'START','EFFECTS'},
+              'stop live ledger not exact START/EFFECTS')
+    def held_coordinator():
+        control.check_records()
+        st=os.fstat(control.lock_fd)
+        c.require([st.st_dev,st.st_ino]==control.domain['lock']==c.file_identity(coordinator/'owner.lock'),
+                  'stop coordinator lock identity drift')
+        fcntl.flock(control.lock_fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    with h1_owner_locks(path,start,include_backup=False) as locks:
+        def sample(when):
+            held_coordinator();locks();control.reserve()
+            adapter.check_immutable()
+            require_stop_normal_authority(adapter.bundle)
+            pre=original_preflight(path,start)
+            previous,outputs,pending=history(coordinator,adapter.bundle['legacy']['initial_outputs'],
+                                               unresolved_last=start['run_id'],return_h1=True)
+            c.require(previous==pre['reconciled'] and outputs==pre['prior_outputs'] and pending is None
+                      and c.ledger_inventory(coordinator)==entries,'stop predecessor history/archive drift')
+            value=stop_original_proof(path,start,when)
+            sr=value['session_record']
+            c.require(sr['bundle_path']==str(adapter.bundle_path) and sr['bundle_sha256']==adapter.bundle_sha
+                      and c.digest(adapter.session)==start['session_sha256'],'stop live/original authority drift')
+            held_coordinator();locks();control.reserve()
+            c.require(c.ledger_inventory(coordinator)==entries,'stop final ledger drift')
+            return value
+        first=sample(int(time.time()))
+        factual=stop_current_facts(note(f"run={start['run_id']} phase=SIX: Record actual current no-interference facts, "
+            "original close and compatible current generated effects, current consent and any unknowns. "
+            "Begin the factual record with STOP_CURRENT_FACTS_CONFIRMED: (or stop): "))
+        when=int(time.time())
+        second=sample(when)
+        c.require(second==first,'stop full proof/physical sample drift after confirmation')
+        post={'terminal':STOP_KIND,'outputs':second['outputs'],'output_sample':second['output_sample'],
+              'operator_note':factual,'observed_epoch':when,'original_sha256':c.digest(second)}
+        proof=stop_proof_value(control.binding(),second,post)
+        held_coordinator();locks();control.reserve()
+        c.require(c.ledger_inventory(coordinator)==entries and len(c.canonical_bytes(proof))<=2*1024**2
+                  and len(c.canonical_bytes(post))<=2*1024**2,'stop final seal gate')
+        control._stop_seal_expected=(c.digest(proof),c.digest(post),c.digest(second))
+        c.save(path/'post-effects.json',{'binding':control.binding(),'raw':post})
+        control.seal_proof(proof)
+        control.finish(STOP_KIND,c.digest(second))
+    return STOP_KIND
+
+
 def old_initial_outputs(grant,prepared):
     old,sample=h1_json(h1_private_child(prepared,grant['scope']['old_bundle_path']))
     c.require(sample['bytes']['sha256']==H1_OLD_BUNDLE,'H1 old initial output authority drift')
@@ -1903,8 +2177,16 @@ def old_initial_outputs(grant,prepared):
 
 def h1_checked_history(coordinator,reconciled,*,active=None):
     """Full H1 proof, optionally excluding only the bound live START."""
-    path=coordinator/'runs'/H1_RUN
-    raw=c.read(path/'reconciliation.json')['raw']
+    if H1_RUN in reconciled:
+        raw=c.read(coordinator/'runs'/H1_RUN/'reconciliation.json')['raw']
+        initial=old_initial_outputs(raw['grant'],coordinator.parent)
+    else:
+        entries=c.ledger_inventory(coordinator)
+        first=next((coordinator/'runs'/rid for rid,entry in entries.items() if rid in reconciled
+                    and 'SEALED' in entry and c.read(coordinator/'runs'/rid/'run-proof.json')['raw'].get('terminal')==STOP_KIND),None)
+        c.require(first is not None,'strict stop history has no original session')
+        bundle,_=stop_session_context(first,c.read_start(first),c.read_start(first)['started_epoch'])
+        initial=bundle['legacy']['initial_outputs']
     rid=None
     if active is not None:
         active.check_records()
@@ -1922,8 +2204,7 @@ def h1_checked_history(coordinator,reconciled,*,active=None):
         c.require(pre['reconciled']==reconciled
                   and no_effect_proof(active.path,active.start,entries[rid])==pre['prior_outputs'],
                   'H1 active pre-effect proof drift')
-    actual,outputs,pending=history(coordinator,old_initial_outputs(raw['grant'],coordinator.parent),
-                                  unresolved_last=rid,return_h1=True)
+    actual,outputs,pending=history(coordinator,initial,unresolved_last=rid,return_h1=True)
     c.require(actual==reconciled,'H1 full history reconstruction mismatch')
     if active is not None:
         active.check_records()
@@ -1935,6 +2216,8 @@ def h1_checked_history(coordinator,reconciled,*,active=None):
 def verified_seal(path,start,entry,end=None):
     c.require('EFFECTS' in entry and 'SEALED' in entry,'missing retained original run proof')
     proof=c.read(path/'run-proof.json');raw=proof['raw'];binding=c.run_binding(start)
+    if raw.get('terminal')==STOP_KIND:
+        return verify_stop_seal(path,start,entry,end)
     c.require(proof=={'binding':binding,'raw':collect_run_proof(path,start,raw['terminal'],raw['phase'],historical=True)},'historical sealed proof drift')
     if end is not None:
         c.require(end.get('proof_sha256')==c.digest(proof) and end.get('effects_sha256')==raw['post_effects_sha256']
@@ -1946,6 +2229,8 @@ def verified_seal(path,start,entry,end=None):
 def no_effect_proof(path,start,entry):
     c.require('EFFECTS' not in entry and 'SEALED' not in entry,'prior effects may have started')
     allowed={'start.json','preflight.json','operator-note.json','terminal.json','reconciliation.json'}
+    if os.path.lexists(path/'stop-session.json'):
+        stop_session_context(path,start,start['started_epoch']);allowed.add('stop-session.json')
     c.require({q.name for q in path.iterdir()}<=allowed,'unexpected pre-effect evidence')
     pre=original_preflight(path,start)
     if os.path.lexists(path/'operator-note.json'):history_record(path,'operator-note.json',c.run_binding(start))
@@ -1995,15 +2280,19 @@ def history(coordinator, initial_outputs, *, unresolved_last=None, return_h1=Fal
             else:
                 proof,post=verified_seal(p,start,entry)
                 c.require(end is None and raw.get('proof_sha256')==c.digest(proof) and raw['outputs']==post['outputs'],'sealed outcome reconciliation drift')
+                if post.get('terminal')==STOP_KIND:
+                    h1_inputs=pre['inputs'];pending=post['output_sample']
             reconciled[rid]={'terminal_sha256':c.digest(end) if end is not None else None,
                 'effects_sha256':c.digest(raw),'reconciliation_sha256':c.digest(resolution)}
             outputs=raw['outputs']
         else:
             if end is None:raise FileNotFoundError('unresolved historical run')
-            c.require(end['terminal'] in ('COMPLETED','FAILED'),'unknown historical run')
+            c.require(end['terminal'] in ('COMPLETED','FAILED',STOP_KIND),'unknown historical run')
             proof,post=verified_seal(p,start,entry,end)
             reconciled[rid]={'terminal_sha256':c.digest(end),'effects_sha256':c.digest(post)}
             outputs=post['outputs']
+            if end['terminal']==STOP_KIND:
+                h1_inputs=pre['inputs'];pending=post['output_sample']
     c.require(unresolved_last is None,'unresolved run not found')
     current_pending()
     return (reconciled,outputs,pending) if return_h1 else (reconciled,outputs)
@@ -2121,7 +2410,19 @@ class LocalAdapter:
         self.bundle_path=bundle_path
         self.note=None; self.paths=None; self.control=None; self.package_check=None
 
+    def enable_stop_recovery(self):
+        require_stop_normal_authority(self.bundle)
+        path=h1_private_child(self.prepared,str(self.bundle_path))
+        value,sample=h1_json(path)
+        c.require(value==self.bundle and sample['bytes']['sha256']==self.bundle_sha,'stop actual normal bundle drift')
+        self.stop_authority_sample=sample
+        self.stop_recovery_authorized=True
+
     def check_immutable(self):
+        if getattr(self,'stop_recovery_authorized',False):
+            require_stop_normal_authority(self.bundle)
+            value,sample=h1_json(h1_private_child(self.prepared,str(self.bundle_path)))
+            c.require(value==self.bundle and sample==self.stop_authority_sample,'stop actual normal authority drift')
         c.require(c.digest(self.bundle)==self.bundle_sha and self.inputs is self.bundle['inputs']
                   and self.session is self.bundle['session'] and c.digest(self.inputs)==self.session['inputs_sha256'],
                   'private input/session envelope drift')
@@ -2152,6 +2453,27 @@ class LocalAdapter:
     def bind_run(self, control, current):
         self.control=control
         c.save(control.path/'operator-note.json',{'binding':control.binding(),'raw':{'note':self.note}})
+        if getattr(self,'stop_recovery_authorized',False):
+            _,record=stop_bundle_context(self.coordinator,control.path,control.start,self.bundle_path,self.bundle_sha,
+                                         control.start['started_epoch'])
+            c.save(control.path/'stop-session.json',{'binding':control.binding(),'raw':record})
+
+    def before_mixed_checkpoint(self,control,six):
+        c.require(getattr(self,'stop_recovery_authorized',False) and control.phase=='SIX',
+                  'stop checkpoint requires new normal authority')
+        print(f"ACTION_REQUIRED run={control.start['run_id']} phase=SIX row=18/18 checkpoint=BEFORE_MIXED",flush=True)
+        try:
+            six['operator_admission']('SIX-to-MIXED',six['CASES'][0])
+        except six['AdmissionDeclined'] as exc:
+            # Only the explicit after-18 STOP is a known checkpoint candidate.
+            c.require(exc.category=='STOP','explicit STOP required at after-SIX checkpoint')
+            self.check_immutable();control.reserve();six['record_before_mixed_stop'](control)
+            return False
+        self.check_immutable();control.reserve()
+        return True
+
+    def after_stop(self,control):
+        return stop_live_seal(self,control)
 
     def command(self, control, label, argv, cwd, env=None):
         control.reserve()

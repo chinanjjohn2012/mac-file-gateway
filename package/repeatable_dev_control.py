@@ -281,8 +281,10 @@ def historical_records(p):
             and start["run_id"] == p.name and end["run_id"] == p.name
             and end["start_sha256"] == digest(start) and end["session_sha256"] == start["session_sha256"]
             and end["phase"] in CAPS and is_digest(end["evidence_sha256"])
-            and end["terminal"] in ("COMPLETED", "FAILED", "UNKNOWN")
-            and (end["terminal"] != "COMPLETED" or end["phase"] == "MIXED"), "invalid terminal record")
+            and end["terminal"] in ("COMPLETED", "FAILED", "UNKNOWN", "STOPPED_AT_SIX_CHECKPOINT")
+            and (end["terminal"] != "COMPLETED" or end["phase"] == "MIXED")
+            and (end["terminal"]!="STOPPED_AT_SIX_CHECKPOINT" or
+                 (end["phase"]=="SIX" and set(end)==end_keys|{'effects_sha256','proof_sha256'})), "invalid terminal record")
     return start, end
 
 
@@ -298,13 +300,16 @@ def check_history(coordinator, reconciled):
             resolved=resolution_record(path,start,entry)
             if resolved['raw']['kind'] in ('STOPPED_PREFIX_EFFECTS_COMPATIBLE_H1','STOPPED_SIX_ZERO_COMPATIBLE_S0_H'):
                 h1=True
+            if resolved['raw']['kind']=='ORIGINAL_SEALED_KNOWN_OUTCOME' and 'SEALED' in entry:
+                if read(path/'run-proof.json')['raw'].get('terminal')=='STOPPED_AT_SIX_CHECKPOINT':h1=True
             require(evidence=={'terminal_sha256':digest(end) if end is not None else None,
                                'effects_sha256':digest(resolved['raw']),
                                'reconciliation_sha256':digest(resolved)},'reconciliation evidence drift')
         else:
             # Missing terminal is deliberately unresolved, not reusable.
             if end is None:raise FileNotFoundError('unresolved historical run')
-            require(end['terminal'] in ('COMPLETED','FAILED'), 'unknown historical run')
+            require(end['terminal'] in ('COMPLETED','FAILED','STOPPED_AT_SIX_CHECKPOINT'), 'unknown historical run')
+            if end['terminal']=='STOPPED_AT_SIX_CHECKPOINT':h1=True
             require(type(evidence) is dict and set(evidence)=={'terminal_sha256','effects_sha256'}
                     and evidence['terminal_sha256']==digest(end) and is_digest(evidence['effects_sha256']), 'prior effects not reconciled')
         actual[rid]=evidence
@@ -740,8 +745,16 @@ class Run:
 
     def finish(self, terminal, evidence_sha256):
         self.check_records()
-        require(terminal in ("COMPLETED", "FAILED", "UNKNOWN")
+        require(terminal in ("COMPLETED", "FAILED", "UNKNOWN", "STOPPED_AT_SIX_CHECKPOINT")
                 and is_digest(evidence_sha256), "terminal evidence required")
+        if terminal=="STOPPED_AT_SIX_CHECKPOINT":
+            self.reserve()
+            require(self.phase=="SIX" and getattr(self,'stop_recovery_v11',False),'wrong known stop phase/authority')
+            proof=read(self.path/'run-proof.json');post=read(self.path/'post-effects.json')
+            require(getattr(self,'_stop_seal_expected',None)==(digest(proof),digest(post['raw']),evidence_sha256)
+                    and proof['raw']['terminal']==terminal and post['raw']['terminal']==terminal
+                    and ledger_inventory(self.path.parent.parent)[self.start['run_id']]['SEALED']['record_sha256']==digest(proof),
+                    'known stop requires the exact live double-sampled seal')
         if terminal == "COMPLETED":
             self.reserve(0)
             require(self.phase == "MIXED", "incomplete phases")

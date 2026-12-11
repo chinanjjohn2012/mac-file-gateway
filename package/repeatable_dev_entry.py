@@ -230,6 +230,7 @@ def worker(c,adapter,root,args,six,mixed):
     # New runtime diagnostics only; old historical receipt predicates remain
     # unchanged. This is not consent to record a known controlled stop.
     control.diagnostics_v11=True
+    control.stop_recovery_v11=getattr(adapter,'stop_recovery_authorized',False)
     if phase=='SIX':
         six.run(control,adapter.prepared)
     else:
@@ -291,6 +292,10 @@ def main(argv=None):
         return 0
     adapter=local.LocalAdapter(prepared,coord,bundle,args.bundle_sha256,root,args.package_sha256,args.bundle)
     adapter.package_check=lambda: verify_package(root,args.package_sha256)
+    # New normal live entry never implicitly converts an old grant. The old
+    # historical constructors and purpose-separated reconciliation stay disjoint.
+    if args.mode in ('run','phase','preflight'):
+        adapter.enable_stop_recovery()
     if args.mode=='phase':
         worker(c,adapter,root,args,six,mixed); return 0
     adapter.check_immutable()
@@ -314,7 +319,7 @@ def main(argv=None):
     mixed_ns['run']=lambda control,prepared_root,**kw: dispatch(control,adapter,root,args.package_sha256,args.bundle,args.bundle_sha256,'MIXED')
     result=workflow.execute(coord,adapter.session,args.run_id,prepared,adapter.inputs['expected_venv_sha256'],adapter.inputs['tools_sha256'],tuple(adapter.inputs['runtime']),adapter,six_ns,mixed_ns,root/'clients/observe_dev003_six_rev15.py')
     print('DEV_OBSERVATION='+result)
-    return 0 if result=='COMPLETED' else 2
+    return 0 if result=='COMPLETED' else (3 if result==local.STOP_KIND else 2)
 
 
 if __name__=='__main__':

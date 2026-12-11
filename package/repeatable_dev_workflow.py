@@ -232,6 +232,9 @@ def execute(coordinator, session, run_id, prepared_root, expected_venv_sha,
             current = live
             if hasattr(adapter, "bind_run"):
                 adapter.bind_run(control, current)
+            if getattr(adapter,'stop_recovery_authorized',False):
+                control.stop_recovery_v11=True
+                control.diagnostics_v11=True
             require(inspect_workspace(prepared_root / "workspace", expected_venv_sha, runtime,o1=is_o1(current['inputs']))
                     == current["prior_outputs"], "unexpected generated outputs")
             check_h1_outputs(control,prepared_root / "workspace",runtime,current["prior_outputs"],
@@ -256,6 +259,8 @@ def execute(coordinator, session, run_id, prepared_root, expected_venv_sha,
                                     "setup_sha256": digest({"g05": g05, "git": git, "install": init})})
             six["run"](control, prepared_root)
             terminal = raw_record(control, "client-terminal.json")
+            if terminal.get('terminal')=='STOP_CANDIDATE' and getattr(adapter,'stop_recovery_authorized',False):
+                return adapter.after_stop(control)
             if terminal.get("terminal") != "COMPLETED":
                 known = ordinary_six_failure(control, six)
                 if known and is_o1(current['inputs']):
@@ -270,6 +275,10 @@ def execute(coordinator, session, run_id, prepared_root, expected_venv_sha,
             # The original full oracle, not only a count, qualifies MIXED.
             hashes = mixed["six_receipts"](control, six, six_path)
             require(hashes == control.six_hashes(), "SIX predecessor drift")
+            if getattr(adapter,'stop_recovery_authorized',False):
+                if not adapter.before_mixed_checkpoint(control,six):
+                    require(mixed["six_receipts"](control,six,six_path)==hashes,"SIX checkpoint predecessor drift")
+                    return adapter.after_stop(control)
             adapter.before_phase(control, "MIXED")
             require(mixed["six_receipts"](control, six, six_path) == hashes, "SIX changed before MIXED")
             control.advance("MIXED", {"binding": control.binding(), "six_hashes": hashes})

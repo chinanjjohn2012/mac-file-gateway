@@ -337,6 +337,104 @@ def save_diagnostic(control, value, terminal_name):
     control.check_records()
 
 
+STOP_RECOVERY_CONTRACT = "bb3414131f31ec7063914beba73d59eaffb48d47"
+SIX_ORDER = tuple((route,case) for case in CASES for route in SIX_ROUTES)
+
+
+def intent_name(index):
+    return f"six-intent-{index:02d}.json"
+
+
+def intent_record(index, route, case, prefix):
+    from repeatable_dev_control import digest
+    if type(index) is not int or not 1 <= index <= 18 or SIX_ORDER[index-1] != (route,case):
+        raise ValueError("SIX intent position mismatch")
+    return {"schema":"SIX_REQUEST_INTENT_V1", "phase":"SIX", "index":index,
+            "route":route, "case":case[0], "request":arguments(case),
+            "prior_prefix_sha256":digest(prefix)}
+
+
+def verified_prefix(control, count):
+    """Read exact contiguous successful SIX receipts, intents and O1 proofs.
+
+    A prefix is not an outcome. The caller must separately verify authority,
+    setup, closure, physical effects, original history and the final live note.
+    """
+    import repeatable_dev_control as c
+    c.require(type(count) is int and 0 <= count <= 18, "invalid SIX prefix count")
+    control.check_records()
+    inputs=c.child_role_inputs(control.path,control.start,historical=True)
+    c.require(c.observation.is_o1(inputs), "known stop requires exact O1 inputs")
+    binding=control.binding()
+    rows=SIX_ORDER[:count]
+    names={f"{route}-{case[0]}.json" for route,case in rows}
+    roles={"child-role-"+name for name in names if c.child_roles(name)}
+    intents={intent_name(i) for i in range(1,count+1)}
+    actual={p.name for p in control.path.iterdir()}
+    c.require({n for n in actual if n.startswith("six-intent-")}==intents
+              and {n for n in actual if n.startswith(("Direct-","REST-","MCP-"))}==names
+              and {n for n in actual if n.startswith(("child-role-Direct-","child-role-REST-","child-role-MCP-"))}==roles,
+              "SIX prefix intent/receipt/role inventory mismatch")
+    prefix={}
+    for index,(route,case) in enumerate(rows,1):
+        name=f"{route}-{case[0]}.json"
+        intent=intent_name(index)
+        row=c.read(control.path/intent)
+        c.require(row=={"binding":binding,"raw":intent_record(index,route,case,prefix)},
+                  "SIX intent/prefix binding mismatch")
+        prefix[intent]=c.digest(row)
+        row=c.read(control.path/name)
+        c.require(type(row) is dict and set(row)=={"binding","raw"} and row["binding"]==binding
+                  and type(row["raw"]) is dict, "SIX original receipt binding missing")
+        raw=row["raw"]
+        c.require(raw.get("route")==route and raw.get("case")==case[0]
+                  and raw.get("source_head")==HEAD and raw.get("source_tree")==TREE
+                  and raw.get("request")==arguments(case) and raw.get("observed_success") is True
+                  and observed_success(raw.get("result"),case,phase="SIX"), "unqualified SIX original receipt")
+        build=raw.get("build_output")
+        if case[0]=="S6":
+            c.require(type(build) is dict and set(build)=={"path","size","sha256"}
+                      and build["path"]=="go-project/bin/app" and type(build["size"]) is int
+                      and 0<build["size"]<=64*1024*1024 and c.is_digest(build["sha256"]),
+                      "missing SIX original build witness")
+        else:
+            c.require(build is None,"unexpected SIX build witness")
+        prefix[name]=c.digest(row)
+        if c.child_roles(name):
+            prefix["child-role-"+name]=c.qualified_child_role_hash(control.path,control.start,inputs,name)
+    control.check_records()
+    return prefix
+
+
+def record_intent(control, route, case, index):
+    """Exclusive durable intent, immediately before a single native invocation."""
+    if not getattr(control,"stop_recovery_v11",False):
+        return
+    import repeatable_dev_control as c
+    c.require(control.phase=="SIX","wrong intent phase")
+    prefix=verified_prefix(control,index-1)
+    control.reserve()
+    c.save(control.path/intent_name(index),
+           {"binding":control.binding(),"raw":intent_record(index,route,case,prefix)})
+    # A failed post-write check leaves a conservative unmatched intent.
+    control.reserve()
+
+
+def record_gate_stop(control, count, route, case, reason):
+    """Record an actual live decline; not a known terminal or reusable proof."""
+    import repeatable_dev_control as c
+    c.require(getattr(control,"stop_recovery_v11",False) and control.phase=="SIX"
+              and type(count) is int and 0<=count<18 and SIX_ORDER[count]==(route,case)
+              and reason in ("STOP","NON_CONTINUE","EOF"),"invalid checkpoint gate")
+    prefix=verified_prefix(control,count)
+    control.reserve()
+    c.save(control.path/"six-stop.json",{"binding":control.binding(),"raw":{
+        "schema":"SIX_STOP_CANDIDATE_V1","phase":"SIX","stage":"ADMISSION",
+        "reason":reason,"count":count,"next_index":count+1,
+        "route":route,"case":case[0],"prefix_sha256":c.digest(prefix)}})
+    control.reserve()
+
+
 def run(control, prepared_root: Path) -> None:
     # The independently qualified outer controller must hold the common
     # resource lock from before setup through both phases; no standalone use.
@@ -362,7 +460,8 @@ def run(control, prepared_root: Path) -> None:
         "case_ids": [c[0] for c in CASES], "routes": ["Direct", "REST", "MCP"],
         "expected_s3_input_sha256": {"Pipfile": S3_PIPFILE_SHA256,
             "Pipfile.lock": S3_LOCK_SHA256, "test_fixture.py": S3_FIXTURE_SHA256},
-        "s3": "PLANNED_NOT_RUN", "mixed": "NOT_RUN", "actual_native_authority": "EXTERNAL_OWNER_DECISION_REQUIRED"})
+        "s3": "PLANNED_NOT_RUN", "mixed": "NOT_RUN", "actual_native_authority": "EXTERNAL_OWNER_DECISION_REQUIRED",
+        **({"stop_recovery_contract":STOP_RECOVERY_CONTRACT} if getattr(control,"stop_recovery_v11",False) else {})})
     control.reserve()
     service = None
     server = None
@@ -375,13 +474,20 @@ def run(control, prepared_root: Path) -> None:
     stage = "CLIENT_SETUP"
     route_at = case_at = None
     diagnostic = None
+    stopped = False
     token = secrets.token_urlsafe(32)  # fresh synthetic local-only token; never print
 
-    def admit_next(route: str, case: tuple) -> None:
+    def admit_next(route: str, case: tuple) -> bool:
         # Manual stop without a signal; recheck deadline/readiness AFTER input.
-        nonlocal stage, route_at, case_at
+        nonlocal stage, route_at, case_at, stopped
         stage, route_at, case_at = "ADMISSION", route, case[0]
-        labelled_admission(control, route, case, row=results + 1)
+        decline = None
+        try:
+            labelled_admission(control, route, case, row=results + 1)
+        except AdmissionDeclined as exc:
+            if not getattr(control,"stop_recovery_v11",False):
+                raise
+            decline = exc.category
         if hasattr(control,"admission_check"):
             control.admission_check()
         control.reserve()
@@ -397,6 +503,11 @@ def run(control, prepared_root: Path) -> None:
                 raise RuntimeError("Build parents not established")
             with build_parent_fds(prepared_root, build_parent_ids):
                 pass
+        if decline is not None:
+            record_gate_stop(control,results,route,case,decline)
+            stopped = True
+            return False
+        return True
 
     def record(route: str, case: tuple, result: dict) -> None:
         nonlocal results, terminal, stage
@@ -450,17 +561,23 @@ def run(control, prepared_root: Path) -> None:
                             or rest_info.json() != service.info()):
                         raise RuntimeError("Same-service REST/MCP status mismatch")
                     for case in CASES:
-                        admit_next("Direct", case)
+                        if not admit_next("Direct", case):
+                            stage = "PHASE_CLOSE"
+                            return
                         args = arguments(case)
                         control.begin_child_observation(f"Direct-{case[0]}.json")
+                        record_intent(control,"Direct",case,results+1)
                         stage = "REQUEST_IN_FLIGHT"
                         # Same ordinary service, actual native worker, not fake.
                         value = service.invoke_exec("a", args["cwd"], args["argv"],
                             timeout_seconds=120, dry_run=False)
                         control.finish_child_observation(f"Direct-{case[0]}.json")
                         record("Direct", case, value)
-                        admit_next("REST", case)
+                        if not admit_next("REST", case):
+                            stage = "PHASE_CLOSE"
+                            return
                         control.begin_child_observation(f"REST-{case[0]}.json")
+                        record_intent(control,"REST",case,results+1)
                         stage = "REQUEST_IN_FLIGHT"
                         response = await http.post("/run", json=args)
                         control.finish_child_observation(f"REST-{case[0]}.json")
@@ -469,8 +586,11 @@ def run(control, prepared_root: Path) -> None:
                                 "http_status": response.status_code, "body": response.text})
                             raise RuntimeError("REST refused or failed; stop")
                         record("REST", case, response.json())
-                        admit_next("MCP", case)
+                        if not admit_next("MCP", case):
+                            stage = "PHASE_CLOSE"
+                            return
                         control.begin_child_observation(f"MCP-{case[0]}.json")
+                        record_intent(control,"MCP",case,results+1)
                         stage = "REQUEST_IN_FLIGHT"
                         reply = await session.call_tool("run_command", args)
                         control.finish_child_observation(f"MCP-{case[0]}.json")
@@ -519,7 +639,7 @@ def run(control, prepared_root: Path) -> None:
                 raise RuntimeError("Test listener failed to start")
             time.sleep(0.05)
         asyncio.run(exercise())
-        terminal = "COMPLETED" if results == 18 else "FAILED"
+        terminal = "STOP_CANDIDATE" if stopped else ("COMPLETED" if results == 18 else "FAILED")
     except BaseException as exc:
         # No new requests, no replay, no signal, no reset. An ambiguous
         # transport/child outcome remains UNKNOWN; preserve private receipts.

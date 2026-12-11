@@ -19,7 +19,7 @@ import time
 
 HEAD = "033827f02aa63ea39bac962bab80d17d58760caa"
 TREE = "102cdd23d1fdaf2889761fd146cde67c9f851965"
-SIX_SHA256 = "4078f2d1d7ea7d6a91056a3e3dba5f499cb26215ec2bd5e1869d6426571c4271"
+SIX_SHA256 = "486c11390be4ea6be9d54e56c1f20bfd1a4bbb46d415249f59c13c81529e92c7"
 ROUTES = ("Direct", "REST", "MCP")
 S1 = ("S1", "py-direct", ("python", "-m", "pytest", "-q"))
 SAFE = "py-direct/safe.txt"
@@ -127,6 +127,14 @@ def six_receipts(control, six: dict, six_path: Path):
                 need(build is None, "Unexpected build receipt")
             hashes[name] = raw_hash
     need(hashes == control.six_hashes(), "SIX receipt inventory mismatch")
+    if "stop_recovery_contract" in start:
+        need(start["stop_recovery_contract"]==six["STOP_RECOVERY_CONTRACT"],
+             "unknown SIX intent contract")
+        six["verified_prefix"](control,18)
+    else:
+        need(not getattr(control,"stop_recovery_v11",False)
+             and not any(p.name.startswith("six-intent-") for p in reports.iterdir()),
+             "missing SIX intent contract")
     return hashes
 
 

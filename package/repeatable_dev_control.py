@@ -524,6 +524,10 @@ class Run:
         """Durable intent before any fixture/state/foreign action, parent only."""
         self.reserve()
         require(self.phase=='SETUP','wrong effect-intent phase')
+        h1_admission=getattr(self,'h1_pre_effect_check',None)
+        if h1_admission is not None:
+            h1_admission()
+            self.reserve()
         value={'binding':self.binding(),'kind':'BEFORE_ANY_EFFECT'}
         save(self.path/'effect-intent.json',value)
         append_journal(self.path.parent.parent,self.domain,self.start['run_id'],'EFFECTS',digest(value),self.path_id)
@@ -767,7 +771,8 @@ class Run:
 
 @contextmanager
 def new_run(coordinator, session, run_id, reconciled, current_inputs_sha256,
-            preflight_sha256, *, verify_current=None, preflight_value=None):
+            preflight_sha256, *, verify_current=None, preflight_value=None,
+            verify_before_effects=None):
     """Record exclusive per-run state before any future foreign action.
 
     A qualified adapter must bind live host/input/consent/qualification and
@@ -814,6 +819,21 @@ def new_run(coordinator, session, run_id, reconciled, current_inputs_sha256,
             require(digest(preflight_value)==preflight_sha256,'preflight bytes drift')
             save(path/'preflight.json',{'binding':run.binding(),'raw':preflight_value})
         append_journal(coordinator,domain,run_id,'START',digest(start),run.path_id)
+        if h1 is not None:
+            # Only this live run's START can be excluded from the historical
+            # scan. Its saved preflight and every predecessor are rechecked
+            # under this same coordinator before writing EFFECTS.
+            def check_before_effects():
+                require(verify_before_effects is not None,'H1 current input verifier required before effects')
+                require(valid_session(session,coordinator,int(time.time()))==session_sha,
+                        'H1 session drift before effects')
+                verify_before_effects()
+                local=sys.modules.get('repeatable_dev_local')
+                require(local is not None and local.h1_checked_history(coordinator,reconciled,active=run)==h1,
+                        'H1 prior proof/identity drift before effects')
+                require(valid_session(session,coordinator,int(time.time()))==session_sha,
+                        'H1 session drift during pre-effect check')
+            run.h1_pre_effect_check=check_before_effects
         try:
             yield run
         finally:

@@ -225,7 +225,8 @@ def execute(coordinator, session, run_id, prepared_root, expected_venv_sha,
         return check_preflight()[1]
 
     with new_run(coordinator, session, run_id, live["reconciled"],
-                 live["inputs_sha256"], preflight_sha, verify_current=verify_current, preflight_value=live) as control:
+                 live["inputs_sha256"], preflight_sha, verify_current=verify_current, preflight_value=live,
+                 verify_before_effects=getattr(adapter,"check_immutable",None)) as control:
         try:
             control.reserve()
             current = live

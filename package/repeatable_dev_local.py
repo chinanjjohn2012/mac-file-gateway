@@ -1357,12 +1357,34 @@ def old_initial_outputs(grant,prepared):
     return old['legacy']['initial_outputs']
 
 
-def h1_checked_history(coordinator,reconciled):
-    """Independent full H1 history proof for low-level new_run, not a map."""
+def h1_checked_history(coordinator,reconciled,*,active=None):
+    """Full H1 proof, optionally excluding only the bound live START."""
     path=coordinator/'runs'/H1_RUN
     raw=c.read(path/'reconciliation.json')['raw']
-    actual,outputs,pending=history(coordinator,old_initial_outputs(raw['grant'],coordinator.parent),return_h1=True)
+    rid=None
+    if active is not None:
+        active.check_records()
+        rid=active.start['run_id']
+        entries=c.ledger_inventory(coordinator)
+        c.require(active.path==coordinator/'runs'/rid and active.phase=='SETUP'
+                  and active.domain==c.domain_identity(coordinator)
+                  and rid!=H1_RUN and rid==next(reversed(entries),None)
+                  and set(entries[rid])=={'START'}
+                  and entries[rid]['START']['record_sha256']==active.start_hash
+                  and entries[rid]['START']['run_identity']==active.path_id
+                  and active.start['prior_effects_sha256']==c.digest(reconciled),
+                  'H1 expected exact active START only')
+        pre=original_preflight(active.path,active.start)
+        c.require(pre['reconciled']==reconciled
+                  and no_effect_proof(active.path,active.start,entries[rid])==pre['prior_outputs'],
+                  'H1 active pre-effect proof drift')
+    actual,outputs,pending=history(coordinator,old_initial_outputs(raw['grant'],coordinator.parent),
+                                  unresolved_last=rid,return_h1=True)
     c.require(actual==reconciled,'H1 full history reconstruction mismatch')
+    if active is not None:
+        active.check_records()
+        c.require(c.ledger_inventory(coordinator)==entries and outputs==pre['prior_outputs'],
+                  'H1 active START/history drift')
     return {'outputs':outputs,'sample':pending}
 
 
@@ -1404,7 +1426,7 @@ def history(coordinator, initial_outputs, *, unresolved_last=None, return_h1=Fal
             c.require(rid==next(reversed(entries)) and 'RECONCILED' not in entry
                       and (end is None or end['terminal']=='UNKNOWN'),'not the unresolved last run')
             current_pending()
-            return reconciled,outputs
+            return (reconciled,outputs,pending) if return_h1 else (reconciled,outputs)
         if 'RECONCILED' in entry:
             resolution=c.resolution_record(p,start,entry);raw=resolution['raw']
             if raw['kind']==H1_KIND:
@@ -1448,20 +1470,35 @@ def reconcile_prior(adapter,run_id):
     coordinator=adapter.coordinator
     with c.coordinator_lock(coordinator) as domain:
         adapter.check_immutable();entries=c.ledger_inventory(coordinator)
-        _,previous=history(coordinator,adapter.bundle['legacy']['initial_outputs'],unresolved_last=run_id)
+        initial=adapter.bundle['legacy']['initial_outputs']
+        before_history=history(coordinator,initial,unresolved_last=run_id,return_h1=True)
+        _,previous,_=before_history
         entry=entries[run_id];path=coordinator/'runs'/run_id;start=c.read_start(path)
         end=c.read(path/'terminal.json') if 'TERMINAL' in entry else None
+        session_sha=c.valid_session(adapter.session,coordinator,int(time.time()))
         c.require(start['inputs_sha256']==adapter.session['inputs_sha256'],'changed reconciliation inputs')
-        if 'EFFECTS' not in entry:
-            outputs=no_effect_proof(path,start,entry);kind='PROVEN_PRE_EFFECT_NO_START';proof_sha=None
-            c.require(outputs==previous,'prior effects mismatch')
-        else:
+        def original_proof():
+            if 'EFFECTS' not in entry:
+                outputs=no_effect_proof(path,start,entry)
+                c.require(outputs==previous,'prior effects mismatch')
+                return outputs,'PROVEN_PRE_EFFECT_NO_START',None
             c.require(end is None,'unknown effectful terminal not automatically reconciled')
-            proof,post=verified_seal(path,start,entry);outputs=post['outputs'];kind='ORIGINAL_SEALED_KNOWN_OUTCOME';proof_sha=c.digest(proof)
+            proof,post=verified_seal(path,start,entry)
+            return post['outputs'],'ORIGINAL_SEALED_KNOWN_OUTCOME',c.digest(proof)
+        outputs,kind,proof_sha=original_proof()
         def check_outputs():
             adapter.check_immutable()
             current=f.inspect_workspace(adapter.prepared/'workspace',adapter.inputs['expected_venv_sha256'],tuple(adapter.inputs['runtime']),o1=c.observation.is_o1(adapter.inputs))
             c.require(current==outputs and c.ledger_inventory(coordinator)==entries,'current effects/ledger drift')
+            # Reconstruct the full prior chain and the original target proof
+            # again before either append. A byte-only map cannot carry H1's
+            # pending physical identity across a pre-effect resolution.
+            c.require(history(coordinator,initial,unresolved_last=run_id,return_h1=True)==before_history
+                      and original_proof()==(outputs,kind,proof_sha),
+                      'current historical proof/identity drift')
+            c.require(c.ledger_inventory(coordinator)==entries
+                      and c.valid_session(adapter.session,coordinator,int(time.time()))==session_sha,
+                      'current reconciliation ledger/authority drift')
         check_outputs()
         factual=note('Record actual positive original reconciliation facts and current absence of interference (or stop): ')
         check_outputs()

@@ -227,10 +227,19 @@ def worker(c,adapter,root,args,six,mixed):
         observe_service_runtime(adapter)
         control.reserve()
     control.admission_check=admission
-    # New runtime diagnostics only; old historical receipt predicates remain
-    # unchanged. This is not consent to record a known controlled stop.
     control.diagnostics_v11=True
     control.stop_recovery_v11=getattr(adapter,'stop_recovery_authorized',False)
+    if control.stop_recovery_v11:
+        local=__import__('repeatable_dev_local')
+        original_bundle,session_record=local.stop_session_context(run,start,int(time.time()))
+        need(original_bundle==adapter.bundle and session_record['bundle_path']==str(adapter.bundle_path),
+             'wrong worker original stop session')
+        old_admission=control.admission_check
+        def bound_admission(fresh=False,mixed_stage=None):
+            need(local.stop_session_context(run,start,int(time.time()))==(original_bundle,session_record),
+                 'original stop session drift before request')
+            old_admission(fresh=fresh,mixed_stage=mixed_stage)
+        control.admission_check=bound_admission
     if phase=='SIX':
         six.run(control,adapter.prepared)
     else:
@@ -312,6 +321,8 @@ def main(argv=None):
         need(fixtures.inspect_workspace(prepared/'workspace',adapter.inputs['expected_venv_sha256'],tuple(adapter.inputs['runtime']),o1=c.observation.is_o1(adapter.inputs))==live['prior_outputs'],'unreconciled fixture output')
         print('PREFLIGHT_CANDIDATE_ONLY; NATIVE=NOT_RUN; NO_RUN_RECORD_CREATED')
         return 0
+    need(c.ID.fullmatch(args.run_id) is not None,'invalid requested run ID')
+    adapter.requested_run_id=args.run_id
     need(sys.stdin.isatty(),'personal initiation required')
     need(input(f"ACTION_REQUIRED run={args.run_id} phase=SETUP: only for the exact separately qualified and currently authorized session. Literal CONTINUE or STOP; other text/empty/EOF does not admit: ")=='CONTINUE','operator stopped')
     six_ns=dict(vars(six)); mixed_ns=dict(vars(mixed))
@@ -325,7 +336,9 @@ def main(argv=None):
 if __name__=='__main__':
     try:
         raise SystemExit(main())
-    except (OSError,ValueError,KeyError,RuntimeError) as exc:
-        # Avoid leaking private paths/values into generic shared transcripts.
-        print('STOP_PRESERVE: '+type(exc).__name__,file=sys.stderr)
+    except (OSError,ValueError,KeyError,RuntimeError,EOFError,ExceptionGroup) as exc:
+        # Never expose an arbitrary subclass name, message or traceback.
+        category=next((kind.__name__ for kind in (OSError,ValueError,KeyError,RuntimeError,EOFError,
+            FileNotFoundError,PermissionError,TimeoutError,ExceptionGroup) if type(exc) is kind),'OTHER')
+        print('STOP_PRESERVE: '+category,file=sys.stderr)
         raise SystemExit(2)

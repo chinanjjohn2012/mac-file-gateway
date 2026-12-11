@@ -748,6 +748,37 @@ def collect_run_proof(path,start,terminal,phase,*,historical=False):
     c.require(terminal in ('COMPLETED','FAILED') and phase in ('SIX','MIXED')
               and (terminal!='COMPLETED' or phase=='MIXED'),'not a known phase terminal')
     binding,pre,files,six_hashes,wrapped,phase_chain=original_six_prefix(path,start,phase)
+    # Additional evidence only for explicitly authorized V1.1 ordinary runs.
+    # Retained old known outcomes keep the identical original proof shape.
+    first=history_record(path,'client-start.json',binding)
+    if 'stop_recovery_contract' in first:
+        c.require(first['stop_recovery_contract']==S0_H_DESIGN,'unknown ordinary SIX intent contract')
+        bundle,session_record=stop_session_context(path,start,start['started_epoch'])
+        six,mixed=stop_client_oracles(bundle,session_record)
+        view=H1ReadOnlyView(path,start)
+        six_end=history_record(path,'client-terminal.json',binding)
+        if phase=='MIXED':
+            c.require(mixed['six_receipts'](view,six,Path(bundle['inputs']['six_path']))==six_hashes
+                      and six_end.get('service_closed') is True and six_end.get('context_exit_ok') is True
+                      and not os.path.lexists(path/'six-diagnostic.json'),'ordinary completed SIX intent/close drift')
+            files.update(six['verified_prefix'](view,18))
+        else:
+            from repeatable_dev_workflow import ordinary_six_failure
+            c.require(ordinary_six_failure(view,six) and six_end.get('service_closed') is True,
+                      'ordinary SIX nonzero oracle drift')
+            count=six_end['observed_success_count']
+            files.update(six['verified_prefix'](view,count,failed_next=True))
+            diagnostic=validate_diagnostic_record(path,start,'SIX','client-terminal.json',six)
+            route,case=six['SIX_ORDER'][count]
+            c.require(diagnostic['stage']=='RECEIPT_ROLE_QUALIFICATION'
+                      and diagnostic['route']==route and diagnostic['case']==case[0]
+                      and diagnostic['last_verified_six_row']==count,
+                      'ordinary nonzero diagnostic drift')
+            files['six-diagnostic.json']=c.digest(c.read(path/'six-diagnostic.json'))
+        files['stop-session.json']=c.digest(c.read(path/'stop-session.json'))
+        c.require(not any(os.path.lexists(path/n) for n in ('six-stop.json','mixed-diagnostic.json',
+                    'mixed-diagnostic-unresolved.json','six-diagnostic-unresolved.json')),
+                  'unexpected ordinary stop/exception evidence')
     if phase=='MIXED':
         mixed_start=wrapped('mixed-start.json');mixed_end=wrapped('mixed-terminal.json')
         c.require(mixed_start.get('head')==c.HEAD and mixed_start.get('tree')==c.TREE
@@ -2298,6 +2329,48 @@ def history(coordinator, initial_outputs, *, unresolved_last=None, return_h1=Fal
     return (reconciled,outputs,pending) if return_h1 else (reconciled,outputs)
 
 
+def reconcile_sealed_stop_locked(adapter,run_id,domain,entries,before_history,session_sha):
+    """Existing sealed-known recovery, with the new stop physical sample.
+
+    No promotion of an actual UNKNOWN terminal; no new seal or terminal.
+    Caller holds original coordinator lock throughout.
+    """
+    coordinator=adapter.coordinator;path=coordinator/'runs'/run_id;start=c.read_start(path);entry=entries[run_id]
+    c.require('TERMINAL' not in entry and set(entry)=={'START','EFFECTS','SEALED'},
+              'sealed stop recovery requires original missing terminal')
+    adapter.enable_stop_recovery()
+    initial=adapter.bundle['legacy']['initial_outputs']
+    with h1_owner_locks(path,start,include_backup=False) as locks:
+        def sample():
+            locks();adapter.check_immutable()
+            proof,post=verify_stop_seal(path,start,entry,held=locks)
+            c.require(h1_output_sample(adapter.prepared,adapter.inputs)==(post['outputs'],post['output_sample'])
+                      and history(coordinator,initial,unresolved_last=run_id,return_h1=True)==before_history
+                      and c.ledger_inventory(coordinator)==entries and c.domain_identity(coordinator)==domain
+                      and c.valid_session(adapter.session,coordinator,int(time.time()))==session_sha,
+                      'sealed stop original proof/current sample or authority drift')
+            locks()
+            return proof,post
+        first=sample()
+        factual=stop_current_facts(note(f"run={run_id} phase=SIX: Record actual current compatible sealed stop effects, "
+            "original closure, no unresolved interference and continuing reconciliation consent. "
+            "Begin with STOP_CURRENT_FACTS_CONFIRMED: (or stop): "))
+        c.require(sample()==first,'sealed stop proof/identity drift after facts')
+        proof,post=first
+        value={'binding':c.run_binding(start),'raw':{'kind':'ORIGINAL_SEALED_KNOWN_OUTCOME',
+            'original_terminal_sha256':None,'original_start_sha256':c.digest(start),
+            'original_preflight_sha256':start['preflight_sha256'],'inputs_sha256':start['inputs_sha256'],
+            'reconciliation_session_sha256':session_sha,'proof_sha256':c.digest(proof),
+            'outputs':post['outputs'],'operator_note':factual}}
+        locks()
+        c.require(c.ledger_inventory(coordinator)==entries and c.valid_session(adapter.session,coordinator,int(time.time()))==session_sha,
+                  'sealed stop final ledger/expiry drift')
+        c.save(path/'reconciliation.json',value)
+        c.append_journal(coordinator,domain,run_id,'RECONCILED',c.digest(value),c.dir_identity(path))
+    history(coordinator,initial)
+    return 'ORIGINAL_SEALED_KNOWN_OUTCOME'
+
+
 def reconcile_prior(adapter,run_id):
     """Manual append-only reconciliation of positive original proof only.
 
@@ -2317,6 +2390,9 @@ def reconcile_prior(adapter,run_id):
         end=c.read(path/'terminal.json') if 'TERMINAL' in entry else None
         session_sha=c.valid_session(adapter.session,coordinator,int(time.time()))
         c.require(start['inputs_sha256']==adapter.session['inputs_sha256'],'changed reconciliation inputs')
+        if 'SEALED' in entry and c.read(path/'run-proof.json')['raw'].get('terminal')==STOP_KIND:
+            c.require(end is None,'actual UNKNOWN cannot become a sealed stop')
+            return reconcile_sealed_stop_locked(adapter,run_id,domain,entries,before_history,session_sha)
         def original_proof():
             if 'EFFECTS' not in entry:
                 outputs=no_effect_proof(path,start,entry)
@@ -2443,7 +2519,8 @@ class LocalAdapter:
     def preflight(self):
         self.check_immutable()
         if self.note is None:
-            self.note=note('Current facts: actual prior effects compatible, no interference, continuing consent, selected runtime/Git inputs checked. Record factual note (or stop): ')
+            rid=getattr(self,'requested_run_id',None)
+            self.note=note((f"run={rid} phase=SETUP: " if rid else "phase=PREFLIGHT: ")+'Current facts: actual prior effects compatible, no interference, continuing consent, selected runtime/Git inputs checked. Record factual note (or stop): ')
         reconciled,outputs=history(self.coordinator,self.bundle['legacy']['initial_outputs'])
         return {**{k:self.session[k] for k in ('inputs_sha256','host_sha256','qualification_sha256','owner_decision_sha256')},
                 'inputs':self.inputs,'legacy_effects_sha256':self.inputs['legacy_sha256'],

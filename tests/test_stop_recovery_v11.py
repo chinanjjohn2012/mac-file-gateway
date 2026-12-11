@@ -513,6 +513,8 @@ class StopRecoveryLive(unittest.TestCase):
         # Preserve the existing inert setup/dispatch seams, use the real adapter
         # for preflight, history, original session, physical proof and sealing.
         old_note=self.a.note
+        paths=dict(self.a.paths)
+        h.patch(l,'verify_pins',lambda *a,**kw:paths)
         self.a.__dict__.pop('check_immutable',None)
         l.LocalAdapter.__init__(self.a,h.root,h.coord,bundle,c.digest(bundle),h.newpkg,h.new_sha,self.bundle_path)
         self.a.note=old_note
@@ -522,7 +524,7 @@ class StopRecoveryLive(unittest.TestCase):
                      'after_phases','after_failure','after_stop','before_mixed_checkpoint','check_immutable'):
             setattr(self.b,name,getattr(self.a,name))
         self.facts=l.STOP_NOTE_PREFIX+'Inert actual current closed state and compatible synthetic effect observation.'
-        self.decline_at=('Direct','S1');self.mutate=None
+        self.decline_at=('Direct','S1');self.mutate=None;self.final_notes=0
         def admit(route,case):
             if (route,case[0])==self.decline_at:
                 raise six.AdmissionDeclined('STOP')
@@ -530,6 +532,7 @@ class StopRecoveryLive(unittest.TestCase):
         h.patch(six,'operator_admission',admit)
         def note(prompt):
             if 'STOP_CURRENT_FACTS_CONFIRMED:' in prompt:
+                self.final_notes+=1
                 if self.mutate is not None:self.mutate()
                 return self.facts
             return old_note
@@ -554,6 +557,7 @@ class StopRecoveryLive(unittest.TestCase):
     def unresolved(self):
         with self.assertRaises((ValueError,OSError,RuntimeError,KeyError)):
             self.execute()
+        self.assertEqual(self.final_notes,1,'counterexample must reach the actual final factual note')
         for name in ('post-effects.json','run-proof.json','terminal.json','mixed-entry.json'):
             self.assertFalse((self.path/name).exists(),name)
 
@@ -582,7 +586,7 @@ class StopRecoveryLive(unittest.TestCase):
         self.decline_at=('SIX-to-MIXED','S1')
         def mutate():
             p=self.h.root/'workspace/go-project/bin/app'
-            raw=p.read_bytes();p.rename(p.with_name('old-app-inode'));p.write_bytes(raw)
+            raw=p.read_bytes();p.rename(self.h.root/'retained-old-app-inode');p.write_bytes(raw)
         self.mutate=mutate
         self.unresolved()
 
@@ -593,3 +597,79 @@ class StopRecoveryLive(unittest.TestCase):
     def test_final_authority_file_drift_refused(self):
         self.mutate=lambda:self.bundle_path.write_bytes(b'{}\n')
         self.unresolved()
+
+
+    def test_final_lost_intent_refused(self):
+        self.decline_at=('REST','S1')
+        self.mutate=lambda:(self.path/'six-intent-01.json').unlink()
+        self.unresolved()
+
+    def test_final_lost_role_refused(self):
+        self.decline_at=('REST','S1')
+        self.mutate=lambda:(self.path/'child-role-Direct-S1.json').unlink()
+        self.unresolved()
+
+    def test_final_expiry_refused(self):
+        def mutate():
+            start=self.c.read_start(self.path)
+            p=patch.object(self.l.time,'time',return_value=start['expires_epoch']+1)
+            p.start();self.addCleanup(p.stop)
+        self.mutate=mutate
+        self.unresolved()
+
+    def test_final_predecessor_lock_busy_refused(self):
+        import fcntl
+        import os
+        def mutate():
+            fd=self.c.open_private(self.h.path/'private/exec-state/owner.lock',os.O_RDWR)
+            fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            self.addCleanup(os.close,fd)
+        self.mutate=mutate
+        self.unresolved()
+
+    def test_known_stop_then_ordinary_successor_with_empty_archive(self):
+        self.assertEqual(self.assert_known(0),({},{}))
+        self.decline_at=None
+        self.assertEqual(self.b.execute('r3'),'COMPLETED')
+        r3=self.h.coord/'runs/r3'
+        self.assertEqual(list((r3/'prior-generated').iterdir()),[])
+        rec,outputs,sample=self.l.history(self.h.coord,{},return_h1=True)
+        self.assertEqual(set(rec),{'r1','r2','r3'})
+        self.assertEqual(set(outputs),{'go-project/bin/app'})
+        self.assertIsNone(sample)
+        self.assertTrue((r3/'six-intent-18.json').exists())
+        self.assertIn('six-intent-18.json',self.c.read(r3/'run-proof.json')['raw']['files'])
+
+    def test_known_stop_then_ordinary_successor_archives_same_inode(self):
+        self.decline_at=('SIX-to-MIXED','S1')
+        _,sample=self.assert_known(18)
+        self.decline_at=None
+        self.assertEqual(self.b.execute('r3'),'COMPLETED')
+        r3=self.h.coord/'runs/r3'
+        archive=self.l.h1_archive_sample(r3,self.l.original_preflight(r3,self.c.read_start(r3)))
+        self.assertEqual(archive,sample)
+        self.l.history(self.h.coord,{})
+
+    def test_new_normal_ordinary_nonzero_keeps_original_failure_oracle(self):
+        self.decline_at=None
+        self.client.failure=('MCP','S1',{'exit_code':1,'stdout':'1 failed in 0.1s'})
+        self.assertEqual(self.execute(),'FAILED')
+        proof=self.c.read(self.path/'run-proof.json')['raw']
+        self.assertEqual(proof['terminal'],'FAILED')
+        self.assertIn('six-intent-03.json',proof['files'])
+        self.assertIn('six-diagnostic.json',proof['files'])
+        self.l.history(self.h.coord,{})
+
+    def test_sealed_stop_missing_terminal_uses_existing_reconciliation(self):
+        c,l=self.c,self.l
+        finish=c.Run.finish
+        def interrupted(run,terminal,evidence):
+            if terminal==l.STOP_KIND:raise OSError('inert terminal write interruption after seal')
+            return finish(run,terminal,evidence)
+        with patch.object(c.Run,'finish',interrupted),self.assertRaises(OSError):self.execute()
+        self.assertTrue((self.path/'run-proof.json').exists())
+        self.assertFalse((self.path/'terminal.json').exists())
+        self.assertEqual(l.reconcile_prior(self.a,'r2'),'ORIGINAL_SEALED_KNOWN_OUTCOME')
+        self.assertFalse((self.path/'terminal.json').exists())
+        rec,outputs,sample=l.history(self.h.coord,{},return_h1=True)
+        self.assertEqual(set(rec),{'r1','r2'});self.assertEqual((outputs,sample),({},{}))

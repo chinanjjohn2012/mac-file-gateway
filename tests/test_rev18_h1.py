@@ -363,3 +363,72 @@ class H1Tests(unittest.TestCase):
     def test_current_selected_input_refusal(self):
         with patch.object(l,'verify_pins',side_effect=ValueError('synthetic selected tool drift')):
             self.refuse()
+
+    def test_p3_identity_drift_before_effect_intent(self):
+        self.legal();self.successor()
+        original=self.b.bind_run
+        def changed(control,current):
+            original(control,current)
+            self.replace_same_bytes(self.output)
+        with patch.object(self.b,'bind_run',side_effect=changed),self.assertRaises(ValueError):
+            self.b.execute('r2')
+        self.assertFalse((self.coord/'runs/r2/effect-intent.json').exists())
+        self.assertFalse((self.coord/'runs/r2/prior-generated').exists())
+        self.assertEqual(self.client.calls,self.calls)
+
+    def test_busy_old_lock_blocks_later_history(self):
+        self.legal()
+        fd=c.open_private(self.path/'mixed/private/exec-state/owner.lock',os.O_RDWR)
+        try:
+            fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            with self.assertRaises((ValueError,OSError)):
+                l.history(self.coord,{})
+        finally:os.close(fd)
+
+    def test_torn_ledger_append_preserved(self):
+        def interrupted(*args):
+            with (self.coord/c.JOURNAL).open('ab') as stream:
+                stream.write(b'{"partial":')
+            raise OSError('inert torn append')
+        with patch.object(c,'append_journal',side_effect=interrupted),self.assertRaises(OSError):
+            self.apply()
+        ledger=(self.coord/c.JOURNAL).read_bytes()
+        self.assertTrue(ledger.endswith(b'{"partial":'))
+        self.assertTrue((self.path/'reconciliation.json').is_file())
+        with self.assertRaises((ValueError,OSError)):self.apply()
+        self.assertEqual((self.coord/c.JOURNAL).read_bytes(),ledger)
+
+    def test_pre_effect_successor_retains_h1_sample(self):
+        self.legal();rec,_=self.successor()
+        pre=copy.deepcopy(self.b.live)
+        with c.new_run(self.coord,self.b.session,'r2',rec,self.b.session['inputs_sha256'],c.digest(pre),
+                       verify_current=lambda:c.digest(pre),preflight_value=pre) as control:
+            control.finish('UNKNOWN','a'*64)
+        self.assertEqual(l.reconcile_prior(self.a,'r2'),'PROVEN_PRE_EFFECT_NO_START')
+        self.assertEqual(set(l.history(self.coord,{})[0]),{'r1','r2'})
+        self.replace_same_bytes(self.output)
+        with self.assertRaises(ValueError):l.history(self.coord,{})
+
+    def test_h1_entry_cannot_use_normal_modes(self):
+        import repeatable_dev_observation as observation
+        with patch.object(e,'bind_modules',return_value=(c,l,w,six,mixed)),patch.object(e,'__file__',str(self.newpkg/'repeatable_dev_entry.py')):
+            common=['--package-sha256',self.new_sha,'--prepared-root',str(self.root),
+                    '--bundle',str(self.grant_path),'--bundle-sha256',self.grant_sha]
+            for command in (['preflight'],['run','--run-id','r2'],['reconcile','--run-id','r1'],
+                            ['phase','--run-id','r2','--phase','SIX','--lock-fd','3']):
+                with self.subTest(mode=command[0]),self.assertRaises(ValueError):
+                    e.main(common+command)
+        self.assertFalse((self.path/'reconciliation.json').exists())
+        self.assertEqual(self.client.calls,self.calls)
+
+    def test_lost_original_bundle_refused(self):
+        self.old_path.unlink();self.refuse()
+
+    def test_effectful_unknown_without_h1_still_refused(self):
+        with self.assertRaises(ValueError):l.history(self.coord,{})
+        self.assertFalse((self.path/'reconciliation.json').exists())
+
+    def test_wrong_h1_run_refused(self):
+        with self.assertRaises(ValueError):
+            l.reconcile_h1(self.root,self.coord,'r2',self.grant_path,self.grant_sha,self.newpkg,self.new_sha)
+        self.assertEqual((self.coord/c.JOURNAL).read_bytes(),self.original_ledger)

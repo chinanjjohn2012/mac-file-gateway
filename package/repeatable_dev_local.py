@@ -672,8 +672,8 @@ def mixed_physical_effects(path,terminal,phase,binding,*,historical=False):
     return actual
 
 
-def original_six_prefix(path,start,phase):
-    """Read-only original setup and SIX chain; never an outcome seal."""
+def original_setup_prefix(path,start):
+    """Read-only positive SETUP and SIX dispatch chain, no outcome inference."""
     binding=c.run_binding(start);pre=original_preflight(path,start);files={}
     def wrapped(name):
         raw=history_record(path,name,binding);files[name]=c.digest({'binding':binding,'raw':raw});return raw
@@ -705,6 +705,21 @@ def original_six_prefix(path,start,phase):
     git=wrapped('mixed-git-input.json')
     c.require(hash_file(path/'mixed/workspace/.git/config',65536)==git.get('config_sha256'),'historical mixed Git config drift')
     setup_hash=c.digest({'g05':setup_hashes[0],'git':setup_hashes[1],'install':setup_hashes[2:]})
+    def phase_chain(stage,expected):
+        tag=stage.lower();factual('before-'+tag+'.json')
+        entry=direct(tag+'-entry.json')
+        c.require(entry==dict({'binding':binding},**expected),'historical phase entry drift')
+        dispatch=direct(tag+'-dispatch.json'); worker=wrapped(tag+'-worker-start.json');proc=wrapped(tag+'-process.json')
+        c.require(dispatch.get('entry_sha256')==c.digest(entry) and dispatch.get('phase')==stage
+                  and worker.get('phase')==stage and type(worker.get('pid')) is int and worker['pid']>0
+                  and type(proc.get('returncode')) is int and proc['returncode']==0,'historical phase execution witness mismatch')
+    phase_chain('SIX',{'setup_sha256':setup_hash})
+    return binding,pre,files,wrapped,phase_chain
+
+
+def original_six_prefix(path,start,phase):
+    """Retained known ordinary outcome proof; no weaker zero-prefix fallback."""
+    binding,pre,files,wrapped,phase_chain=original_setup_prefix(path,start)
     six_end=wrapped('client-terminal.json');six_start=wrapped('client-start.json')
     c.require(six_start.get('head')==c.HEAD and six_start.get('tree')==c.TREE
               and six_start.get('expires_epoch')==start['expires_epoch'] and six_end.get('listener_stopped') is True,'SIX original terminal mismatch')
@@ -720,15 +735,6 @@ def original_six_prefix(path,start,phase):
     for name in six_names:wrapped(name)
     files.update(c.qualified_phase_role_hashes(path,start,'SIX',historical=True))
     six_hashes={name:files[name] for name in six_names}
-    def phase_chain(stage,expected):
-        tag=stage.lower();factual('before-'+tag+'.json')
-        entry=direct(tag+'-entry.json')
-        c.require(entry==dict({'binding':binding},**expected),'historical phase entry drift')
-        dispatch=direct(tag+'-dispatch.json'); worker=wrapped(tag+'-worker-start.json');proc=wrapped(tag+'-process.json')
-        c.require(dispatch.get('entry_sha256')==c.digest(entry) and dispatch.get('phase')==stage
-                  and worker.get('phase')==stage and type(worker.get('pid')) is int and worker['pid']>0
-                  and type(proc.get('returncode')) is int and proc['returncode']==0,'historical phase execution witness mismatch')
-    phase_chain('SIX',{'setup_sha256':setup_hash})
     return binding,pre,files,six_hashes,wrapped,phase_chain
 
 
@@ -914,7 +920,8 @@ def h1_setup_witnesses(path,pre,binding):
                       'H1 original first-install proof')
 
 
-def h1_phase_witnesses(path,pre,binding,domain):
+def h1_phase_witnesses(path,pre,binding,domain,*,phases=('SIX','MIXED')):
+    c.require(phases in (('SIX',),('SIX','MIXED')),'unsupported phase witness scope')
     inputs=pre['inputs'];pins=inputs['pins'];profile=inputs['trusted_toolchain']
     expected={'executable':pins['service_python']['path'],
         'prefix':str(Path(pins['service_python']['path']).parent.parent),
@@ -923,7 +930,7 @@ def h1_phase_witnesses(path,pre,binding,domain):
         'entries':{name:pins[role]['resolved'] for name,role in
                    {'pytest':'service_pytest','httpx2':'httpx2','uvicorn':'uvicorn','mcp':'mcp'}.items()}}
     dispatches=[]
-    for phase in ('SIX','MIXED'):
+    for phase in phases:
         tag=phase.lower();d=c.read(path/(tag+'-dispatch.json'))
         c.require(set(d)=={'binding','phase','parent_pid','lock_fd','domain','begin','until','phase_begin','entry_sha256'}
                   and d['binding']==binding and d['phase']==phase and d['domain']==domain
@@ -942,9 +949,10 @@ def h1_phase_witnesses(path,pre,binding,domain):
                   and len(w['loaded'])==len(set(w['loaded'])) and set(w['loaded'])<=set(expected['entries']),
                   'H1 original service runtime witness')
         dispatches.append(d)
-    a,b=dispatches
-    c.require(all(a[k]==b[k] for k in ('parent_pid','lock_fd','domain','begin','until'))
-              and a['phase_begin']<=b['phase_begin'],'H1 original phase chain')
+    if phases==('SIX','MIXED'):
+        a,b=dispatches
+        c.require(all(a[k]==b[k] for k in ('parent_pid','lock_fd','domain','begin','until'))
+                  and a['phase_begin']<=b['phase_begin'],'H1 original phase chain')
 
 
 H1_ORIGINAL_CLIENT_SHA256 = {
@@ -1054,7 +1062,8 @@ def view_with_inputs(inputs):
     return value
 
 
-def h1_physical_prefix(path,pre,binding,backup,archive):
+def h1_physical_prefix(path,pre,binding,backup,archive,*,initial=False):
+    c.require(type(initial) is bool and (not initial or backup=={}),'invalid initial physical prefix')
     root=path/'mixed/workspace';git=root/'.git'
     c.require({q.name for q in (path/'mixed').iterdir()}=={'private','workspace'},'H1 mixed resource drift')
     result={'directories':{},'files':{},'backup':backup,'archive':archive}
@@ -1070,11 +1079,11 @@ def h1_physical_prefix(path,pre,binding,backup,archive):
     directory(path/'mixed',('private','workspace'))
     for rel in ('private','mixed/private'):
         p=path/rel
-        directory(p,{'mvp-exec-tools.json','exec-state'}|({'git-state'} if rel=='mixed/private' else set()))
+        directory(p,{'mvp-exec-tools.json','exec-state'}|({'git-state'} if rel=='mixed/private' and not initial else set()))
         directory(p/'exec-state',{'owner.lock'})
         c.require(file(p/'exec-state/owner.lock',0)==b'','H1 owner lock content')
         file(p/'mvp-exec-tools.json',65536)
-        if rel=='mixed/private':
+        if rel=='mixed/private' and not initial:
             directory(p/'git-state',())
     # Known empty-template, unborn local repository after status only. No
     # unbound index, refs, objects, hooks, alternates, locks or other files.
@@ -1085,7 +1094,7 @@ def h1_physical_prefix(path,pre,binding,backup,archive):
     for rel,children in (('objects',('info','pack')),('objects/info',()),('objects/pack',()),
                          ('refs',('heads','tags')),('refs/heads',()),('refs/tags',())):
         directory(git/rel,children)
-    directory(root,('.git','.gateway-backups','py-direct'))
+    directory(root,('.git','py-direct') if initial else ('.git','.gateway-backups','py-direct'))
     fixed={name for name in f.fixed_paths(o1=True) if name.startswith('py-direct/')}
     fixed|={'py-direct/expected-venv.json','py-direct/test_native_overlap.py','py-direct/safe.txt'}
     directory(root/'py-direct',{Path(n).name for n in fixed if Path(n).parent==Path('py-direct')}|{'src'})
@@ -1242,7 +1251,7 @@ def h1_current_inputs(prepared,coordinator,grant,old,package,bundle_path):
 
 
 @contextmanager
-def h1_owner_locks(path,start):
+def h1_owner_locks(path,start,*,include_backup=True):
     """Existing locks only, no product constructor or create/truncate."""
     binding=c.run_binding(start);held=[]
     try:
@@ -1251,7 +1260,10 @@ def h1_owner_locks(path,start):
             name='first-install-'+rel.replace('/','-')+'-identity.json'
             targets[path/rel/'exec-state/owner.lock']=history_record(path,name,binding)['identity']['lock']
         backup=path/'mixed/workspace/.gateway-backups/.lock'
-        targets[backup]=c.file_identity(backup)
+        if include_backup:
+            targets[backup]=c.file_identity(backup)
+        else:
+            c.require(not os.path.lexists(backup.parent),'unexpected initial backup directory')
         for p,identity in targets.items():
             fd=c.open_private(p,os.O_RDWR)
             held.append((p,fd,identity))
@@ -1295,12 +1307,10 @@ def h1_resolution_shape(path,start,entry,raw):
     h1_factual_note(raw['operator_note'])
 
 
-def h1_validate_output_sample(outputs,sample,inputs,build):
+def validate_output_sample_shape(outputs,sample,inputs):
     limits=f.generated_paths(*inputs['runtime'],o1=True)
-    c.require(set(outputs)==set(sample)<=set(limits)
-              and type(build) is dict and build.get('path')=='go-project/bin/app'
-              and outputs.get('go-project/bin/app')=={'sha256':build.get('sha256'),'size':build.get('size')},
-              'H1 shared output/build evidence mismatch')
+    c.require(type(outputs) is dict and type(sample) is dict and set(outputs)==set(sample)<=set(limits),
+              'invalid output sample inventory')
     for name,item in sample.items():
         value=outputs[name]
         c.require(type(item) is dict and set(item)=={'bytes','identity','mode'}
@@ -1310,6 +1320,54 @@ def h1_validate_output_sample(outputs,sample,inputs,build):
                   and all(type(x) is int and x>=0 for x in item['identity'])
                   and type(item['mode']) is int and 0<=item['mode']<=0o777 and not item['mode']&0o022,
                   'H1 invalid output identity sample')
+
+
+def h1_validate_output_sample(outputs,sample,inputs,build):
+    validate_output_sample_shape(outputs,sample,inputs)
+    c.require(type(build) is dict and build.get('path')=='go-project/bin/app'
+              and outputs.get('go-project/bin/app')=={'sha256':build.get('sha256'),'size':build.get('size')},
+              'H1 shared output/build evidence mismatch')
+
+
+def validate_stop_output_sample(outputs,sample,inputs,count,build=None):
+    """A qualified prefix permits only case-specific bounded generated paths."""
+    validate_output_sample_shape(outputs,sample,inputs)
+    c.require(type(count) is int and 0<=count<=18,'invalid stop prefix length')
+    for name in outputs:
+        if name=='go-project/bin/app':
+            c.require(count>=16,'build output before qualified S6')
+        elif name.startswith('py-direct/'):
+            c.require(count>=1,'direct output before qualified S1')
+        elif name.startswith('py-pipenv/'):
+            c.require(count>=7,'pipenv output before qualified S3')
+        else:
+            c.require(False,'unbound stop generated output')
+    if count>=16:
+        c.require(type(build) is dict and set(build)=={'path','size','sha256'}
+                  and build['path']=='go-project/bin/app'
+                  and outputs.get(build['path'])=={'sha256':build['sha256'],'size':build['size']},
+                  'last qualified S6 build identity mismatch')
+    else:
+        c.require(build is None and 'go-project/bin/app' not in outputs,'unexpected pre-S6 build')
+
+
+def initial_six_setup(path,start):
+    """Positive original SETUP/SIX worker and untouched MIXED resources.
+
+    Read-only. This is shared by historical S0-H and prospective stop proofs;
+    no verdict or disposition is derived from this alone.
+    """
+    binding,pre,files,wrapped,_=original_setup_prefix(path,start)
+    c.require(c.observation.is_o1(pre['inputs']),'initial stop requires O1')
+    h1_setup_witnesses(path,pre,binding)
+    h1_phase_witnesses(path,pre,binding,c.domain_identity(path.parent.parent),phases=('SIX',))
+    view=H1ReadOnlyView(path,start)
+    LocalAdapter.verify_mixed_inputs(view_with_inputs(pre['inputs']),view,'INITIAL')
+    backup=mixed_backup_inventory(path,binding,0)
+    archive=archived_outputs(path,pre)
+    physical=h1_physical_prefix(path,pre,binding,backup,archive,initial=True)
+    archive_sample=h1_archive_sample(path,pre)
+    return binding,pre,files,physical,archive_sample
 
 
 def h1_check_resolution(coordinator,path,start,entry,raw):
@@ -1379,6 +1437,114 @@ def reconcile_h1(prepared,coordinator,run_id,grant_path,grant_sha,package,packag
             c.append_journal(coordinator,domain,run_id,'RECONCILED',c.digest(value),c.dir_identity(path))
         history(coordinator,old_initial_outputs(grant,prepared))
     return H1_KIND
+
+
+# Exact adopted STOP-RECOVERY-V1.1 historical case. No generic UNKNOWN path.
+S0_H_RUN='O1-7624476295-01'
+S0_H_DESIGN='bb3414131f31ec7063914beba73d59eaffb48d47'
+S0_H_OLD_HEAD='245d856f4ea8000d38706e860e41f594d734d0bb'
+S0_H_OLD_TREE='52196a59ef10584aa6af65bed3d36013e8ee7180'
+S0_H_OLD_INDEX='88e8c23029e95925f2fbbb3d17a57f2a26ffae2947c8d9bf222ee5a503383dfc'
+S0_H_OLD_PACKAGE='3fb926b8754ce7b00697c1468e9b55cd41d962241496fc27ea6af7673b5c4147'
+S0_H_SUMMARY='d20b11ac6c9b75104d379b9f3b9e36c1252af90a20f5c274f69ae03258ba2903'
+S0_H_ARCHIVE_COUNT=11
+S0_H_OLD_APPROVAL=H1_PR_URL+'#issuecomment-7624476295'
+
+
+def s0_h_original_prefix(coordinator,old_bundle_path):
+    """Read-only exact original resource proof, NOT actual disposition eligibility.
+
+    The coordinator and both sets of original locks are held simultaneously.
+    No entry, grant, record or history writes. Original-operation settlement
+    and separately qualified current-input/authority checks remain mandatory.
+    """
+    prepared=coordinator.parent
+    c.require(coordinator==prepared/'rev15-control','S0-H wrong coordinator')
+    with c.coordinator_lock(coordinator) as domain:
+        entries=c.ledger_inventory(coordinator)
+        c.require(list(entries)==[H1_RUN,S0_H_RUN]
+                  and set(entries[H1_RUN])=={'START','EFFECTS','TERMINAL','RECONCILED'}
+                  and set(entries[S0_H_RUN])=={'START','EFFECTS','TERMINAL'},'S0-H exact two-run ledger required')
+        hpath=coordinator/'runs'/H1_RUN;path=coordinator/'runs'/S0_H_RUN
+        hstart=c.read_start(hpath);start=c.read_start(path)
+        with h1_owner_locks(hpath,hstart) as hlocks, h1_owner_locks(path,start,include_backup=False) as locks:
+            hres=c.resolution_record(hpath,hstart,entries[H1_RUN]);hr=hres['raw']
+            h1_resolution_shape(hpath,hstart,entries[H1_RUN],hr)
+            hg,_,hp,hrows=h1_grant_context(prepared,coordinator,hpath,hstart,
+                Path(hr['grant_path']),hr['grant_sha256'],hr['observed_epoch'])
+            c.require(hg==hr['grant'] and hg['scope']['domain']==domain,'S0-H predecessor authority drift')
+            hproof=h1_stopped_prefix(hpath,hstart,entries[H1_RUN],hp,hrows,resolved=True)
+            c.require(hproof==hr['proof'],'S0-H predecessor original proof drift')
+            hbuild=history_record(hpath,'MCP-S6.json',c.run_binding(hstart))['build_output']
+            h1_validate_output_sample(hr['outputs'],hr['output_sample'],hg['inputs'],hbuild)
+            binding,pre,files,physical,archive_sample=initial_six_setup(path,start)
+            previous={H1_RUN:{'terminal_sha256':c.digest(c.read(hpath/'terminal.json')),
+                'effects_sha256':c.digest(hr),'reconciliation_sha256':c.digest(hres)}}
+            c.require(pre['reconciled']==previous and pre['prior_outputs']==hr['outputs']
+                      and len(archive_sample)==S0_H_ARCHIVE_COUNT and archive_sample==hr['output_sample'],
+                      'S0-H exact chronological archive identity required')
+            old_bundle_path=h1_private_child(prepared,str(old_bundle_path))
+            old,old_sample=h1_json(old_bundle_path);inputs=old['inputs'];session=old['session']
+            package=Path(inputs['six_path']).parent.parent
+            c.require(package.parent==prepared and inputs['package_sha256']==S0_H_OLD_PACKAGE
+                      and inputs['six_path']==str(package/'clients/observe_dev003_six_rev15.py')
+                      and inputs==hg['inputs'],'S0-H original fixed package/input transition')
+            rows=h1_package(package,S0_H_OLD_PACKAGE)
+            c.require(all(rows[n]==v for n,v in H1_ORIGINAL_CLIENT_SHA256.items()),'S0-H original client source drift')
+            LocalAdapter(prepared,coordinator,old,old_sample['bytes']['sha256'],package,S0_H_OLD_PACKAGE,old_bundle_path)
+            c.require(old['qualification']['external_head']==S0_H_OLD_HEAD
+                      and old['qualification']['external_tree']==S0_H_OLD_TREE
+                      and old['qualification'].get('external_index_sha256')==S0_H_OLD_INDEX
+                      and old['owner']['approval_ref']==S0_H_OLD_APPROVAL
+                      and c.valid_session(session,coordinator,start['started_epoch'])==start['session_sha256']
+                      and start['expires_epoch']==min(start['started_epoch']+4800,session['expires_epoch'])
+                      and pre['inputs']==inputs and pre['legacy_effects_sha256']==inputs['legacy_sha256']
+                      and old['legacy']['initial_outputs']==old_initial_outputs(hg,prepared)
+                      and all(pre[k]==session[k] for k in ('host_sha256','inputs_sha256','qualification_sha256','owner_decision_sha256'))
+                      and pre['live_checks_sha256']==c.digest({'note':history_record(path,'operator-note.json',binding)['note'],
+                                                              'reconciled':previous}),
+                      'S0-H original normal authority drift')
+            first=history_record(path,'client-start.json',binding)
+            expected_first={'head':c.HEAD,'tree':c.TREE,'grade':'LOCAL_DEV_OBSERVATION',
+                'expires_epoch':start['expires_epoch'],'case_ids':['S1','S2','S3','S4','S5','S6'],
+                'routes':['Direct','REST','MCP'],'expected_s3_input_sha256':{
+                    'Pipfile':f.FIXED['py-pipenv/Pipfile'],'Pipfile.lock':f.FIXED['py-pipenv/Pipfile.lock'],
+                    'test_fixture.py':f.FIXED['py-pipenv/test_fixture.py']},
+                's3':'PLANNED_NOT_RUN','mixed':'NOT_RUN','actual_native_authority':'EXTERNAL_OWNER_DECISION_REQUIRED'}
+            end=history_record(path,'client-terminal.json',binding)
+            expected_end={'terminal':'UNKNOWN','observed_success_count':0,'expected':18,
+                's3_observed_success_count':0,'s3':'NOT_COMPLETE','mixed':'NOT_RUN',
+                'error_class':'ExceptionGroup','listener_stopped':True,'descendant_cleanup':'NOT_PROVEN',
+                'source_closure':'NOT_EXHAUSTIVELY_ATTESTED','formal_acceptance':'NOT_RUN'}
+            c.require(first==expected_first and end==expected_end,'S0-H exact old client witness mismatch')
+            hashes={n:c.digest(c.read(path/n)) for n in ('client-start.json','client-terminal.json')}
+            terminal=c.read(path/'terminal.json')
+            c.require(terminal==dict(binding,terminal='UNKNOWN',phase='SIX',evidence_sha256=c.digest(hashes)),
+                      'S0-H original UNKNOWN terminal changed')
+            files.update(hashes);files.update({'start.json':c.digest(start),'terminal.json':c.digest(terminal)})
+            c.require({p.name for p in path.iterdir()}==set(files)|{'empty-git-template','prior-generated','private','mixed'},
+                      'S0-H complete original artifact inventory required')
+            samples={}
+            for name,expected in files.items():
+                _,sample=h1_sample(path/name,2*1024**2,private=True)
+                c.require(sample['bytes']['sha256']==expected,'S0-H original record drift')
+                samples[name]=sample
+            summary={'start':files['start.json'],'effects':files['effect-intent.json'],
+                'terminal':files['terminal.json'],'client_terminal':files['client-terminal.json'],
+                'six_process':files['six-process.json'],'bundle':old_sample['bytes']['sha256'],
+                'h1_resolution':c.digest(hres),'archive_sample':c.digest(archive_sample)}
+            c.require(c.digest(summary)==S0_H_SUMMARY,'S0-H original eight-value commitment mismatch')
+            outputs,sample=h1_output_sample(prepared,inputs)
+            validate_stop_output_sample(outputs,sample,inputs,0)
+            hlocks();locks()
+            c.require(c.ledger_inventory(coordinator)==entries and c.domain_identity(coordinator)==domain,
+                      'S0-H original ledger/domain drift')
+            # No affirmative original-operation evidence is supplied by this
+            # proof, including its empty inventory and returned phase worker.
+            return {'kind':'S0_H_READONLY_ORIGINAL_PREFIX_ONLY','summary_sha256':c.digest(summary),
+                'original_terminal':'UNKNOWN','records':samples,'physical':physical,
+                'archive_sample':archive_sample,'outputs':outputs,'output_sample':sample,
+                'original_operation_settlement':'NOT_ESTABLISHED','actual_qualification':'BLOCKED_ORIGINAL_OPERATION_UNRESOLVED'}
 
 
 def old_initial_outputs(grant,prepared):

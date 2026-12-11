@@ -170,3 +170,52 @@ class StopRecoveryPrefix(unittest.TestCase):
         self.assertFalse((path/'six-intent-02.json').exists())
         self.assertFalse((path/'six-stop.json').exists())
         self.assertFalse((path/'mixed-entry.json').exists())
+
+
+class StopRecoveryPhysical(unittest.TestCase):
+    def test_output_sample_empty_is_positive_not_absent(self):
+        import repeatable_dev_local as l
+        inputs={'runtime':['cpython-314','cpython-314','9.0.0','9.0.0']}
+        l.validate_stop_output_sample({}, {}, inputs, 0)
+        with self.assertRaises(ValueError):
+            l.validate_stop_output_sample({}, None, inputs, 0)
+
+    def test_output_before_qualified_case_denied(self):
+        import repeatable_dev_local as l
+        inputs={'runtime':['cpython-314','cpython-314','9.0.0','9.0.0']}
+        for name,count in [('go-project/bin/app',15),('py-direct/.pytest_cache/README.md',0),
+                           ('py-pipenv/.pytest_cache/README.md',6)]:
+            value={'sha256':'a'*64,'size':1}
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                l.validate_stop_output_sample({name:value},{name:{'bytes':value,'identity':[1,2],'mode':384}},inputs,count)
+
+    def test_last_qualified_build_matches_actual_map(self):
+        import repeatable_dev_local as l
+        inputs={'runtime':['cpython-314','cpython-314','9.0.0','9.0.0']}
+        name='go-project/bin/app';value={'sha256':'a'*64,'size':10}
+        sample={name:{'bytes':value,'identity':[1,2],'mode':448}}
+        l.validate_stop_output_sample({name:value},sample,inputs,16,dict(value,path=name))
+        with self.assertRaises(ValueError):
+            l.validate_stop_output_sample({name:value},sample,inputs,17,dict(value,path=name,sha256='b'*64))
+
+    def test_initial_second_run_setup_and_physical_proof(self):
+        import repeatable_dev_local as l
+        import repeatable_dev_control as c
+        from test_rev18_h1 import H1Tests
+        h=H1Tests('test_exact_positive_disposition_only_two_writes')
+        h.setUp();self.addCleanup(h.doCleanups)
+        h.legal();h.successor()
+        h.client.stop_at=('Direct','S1')
+        self.assertEqual(h.b.execute('r2'),'UNKNOWN')
+        path=h.coord/'runs/r2';start=c.read_start(path)
+        binding,pre,files,physical,sample=l.initial_six_setup(path,start)
+        self.assertEqual(binding,c.run_binding(start))
+        self.assertEqual(sample,c.read(h.path/'reconciliation.json')['raw']['output_sample'])
+        self.assertIn('six-process.json',files)
+        self.assertNotIn('mixed/private/git-state',physical['directories'])
+        self.assertNotIn('mixed/workspace/.gateway-backups',physical['directories'])
+        self.assertEqual((path/'mixed/workspace/py-direct/safe.txt').read_bytes(),b'INITIAL\\n'.replace(b'\\n',b'\n'))
+        # Only a disposable synthetic counterexample; actual history untouched.
+        (path/'mixed/private/git-state').mkdir(mode=0o700)
+        with self.assertRaises(ValueError):
+            l.initial_six_setup(path,start)

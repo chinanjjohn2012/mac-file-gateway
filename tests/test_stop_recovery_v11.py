@@ -161,6 +161,21 @@ class StopRecoveryPrefix(unittest.TestCase):
         self.assertFalse(any(x[0] == 'exec' for x in self.client.calls))
         self.assertFalse((self.client.run_path()/'six-stop.json').exists())
 
+    def test_pre_first_handshake_failure_is_positive_candidate_only(self):
+        import repeatable_dev_control as c
+        self.client.bad_status=True
+        self.assertEqual(self.b.execute(),'UNKNOWN')
+        path=self.client.run_path();stop=c.read(path/'six-stop.json')['raw']
+        terminal=c.read(path/'client-terminal.json')['raw']
+        diagnostic=c.read(path/'six-diagnostic.json')['raw']
+        self.assertEqual(stop['reason'],'PRE_REQUEST_FAILURE')
+        self.assertEqual(stop['stage'],'STATUS_COMPARISON')
+        self.assertEqual(stop['count'],0)
+        self.assertEqual(terminal['terminal'],'STOP_CANDIDATE')
+        self.assertTrue(terminal['context_exit_ok'] and terminal['service_closed'])
+        self.assertEqual(stop['diagnostic_sha256'],c.digest({k:v for k,v in diagnostic.items() if k!='terminal_sha256'}))
+        self.assertFalse(any(x[0]=='exec' for x in self.client.calls))
+
     def test_unqualified_role_does_not_advance_or_emit_stop(self):
         self.o.bad = 'Direct-S1.json'
         self.o.mode = 'missing'

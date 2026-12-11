@@ -964,7 +964,7 @@ H1_ORIGINAL_CLIENT_SHA256 = {
 def h1_client_oracles(old_package, old_rows):
     """Original immutable client predicate namespaces, never current-as-old."""
     names = ('_rev15_six', '_rev15_mixed')
-    files = tuple(H1_ORIGINAL_CLIENT_SHA256)
+    files = ('clients/observe_dev003_six_rev15.py','clients/observe_dev003_mixed_rev15.py')
     c.require(all(name in old_rows for name in files), 'H1 original client rows missing')
     # Retain the original exact loaded-module path when its bytes match the old
     # verified package. The new package takes the explicitly pinned old path.

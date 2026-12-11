@@ -290,12 +290,14 @@ def diagnostic_snapshot(exc, *, phase, stage, route=None, case=None, completed=0
     categories = []
     truncated = False
     unavailable = False
+    visited = 0
 
     def visit(error, depth):
-        nonlocal truncated, unavailable
-        if len(categories) >= 16 or depth > 4:
+        nonlocal truncated, unavailable, visited
+        if len(categories) >= 16 or depth > 4 or visited >= 80:
             truncated = True
             return
+        visited += 1
         if isinstance(error, BaseExceptionGroup):
             # Use the built-in descriptor, not a subclass's property.
             try:
@@ -307,7 +309,7 @@ def diagnostic_snapshot(exc, *, phase, stage, route=None, case=None, completed=0
                 truncated = True
                 return
             for child in children:
-                if len(categories) >= 16:
+                if len(categories) >= 16 or visited >= 80:
                     truncated = True
                     break
                 visit(child, depth + 1)
@@ -318,7 +320,8 @@ def diagnostic_snapshot(exc, *, phase, stage, route=None, case=None, completed=0
 
     visit(exc, 0)
     return {"schema": "STOP_RECOVERY_DIAGNOSTIC_V1", "phase": phase,
-            "stage": stage, "route": route, "case": case, "last_verified_six_row": completed,
+            "stage": stage, "code": phase+"_"+stage+"_ERROR",
+            "route": route, "case": case, "last_verified_six_row": completed,
             "categories": categories, "truncated": truncated, "unavailable": unavailable}
 
 
@@ -354,22 +357,24 @@ def intent_record(index, route, case, prefix):
             "prior_prefix_sha256":digest(prefix)}
 
 
-def verified_prefix(control, count):
+def verified_prefix(control, count, *, failed_next=False):
     """Read exact contiguous successful SIX receipts, intents and O1 proofs.
 
     A prefix is not an outcome. The caller must separately verify authority,
     setup, closure, physical effects, original history and the final live note.
     """
     import repeatable_dev_control as c
-    c.require(type(count) is int and 0 <= count <= 18, "invalid SIX prefix count")
+    c.require(type(count) is int and 0 <= count <= 18 and type(failed_next) is bool
+              and (not failed_next or count<18), "invalid SIX prefix count")
     control.check_records()
     inputs=c.child_role_inputs(control.path,control.start,historical=True)
     c.require(c.observation.is_o1(inputs), "known stop requires exact O1 inputs")
     binding=control.binding()
     rows=SIX_ORDER[:count]
-    names={f"{route}-{case[0]}.json" for route,case in rows}
+    total=count+int(failed_next)
+    names={f"{route}-{case[0]}.json" for route,case in SIX_ORDER[:total]}
     roles={"child-role-"+name for name in names if c.child_roles(name)}
-    intents={intent_name(i) for i in range(1,count+1)}
+    intents={intent_name(i) for i in range(1,total+1)}
     actual={p.name for p in control.path.iterdir()}
     c.require({n for n in actual if n.startswith("six-intent-")}==intents
               and {n for n in actual if n.startswith(("Direct-","REST-","MCP-"))}==names
@@ -402,6 +407,25 @@ def verified_prefix(control, count):
         prefix[name]=c.digest(row)
         if c.child_roles(name):
             prefix["child-role-"+name]=c.qualified_child_role_hash(control.path,control.start,inputs,name)
+    if failed_next:
+        from repeatable_dev_workflow import ordinary_nonzero
+        route,case=SIX_ORDER[count]
+        name=f"{route}-{case[0]}.json";intent=intent_name(count+1)
+        row=c.read(control.path/intent)
+        c.require(row=={"binding":binding,"raw":intent_record(count+1,route,case,prefix)},
+                  "SIX ordinary nonzero intent mismatch")
+        prefix[intent]=c.digest(row)
+        row=c.read(control.path/name)
+        c.require(set(row)=={"binding","raw"} and row["binding"]==binding and type(row["raw"]) is dict,
+                  "SIX ordinary nonzero receipt mismatch")
+        raw=row["raw"]
+        c.require(raw.get("route")==route and raw.get("case")==case[0] and raw.get("source_head")==HEAD
+                  and raw.get("source_tree")==TREE and raw.get("request")==arguments(case)
+                  and raw.get("observed_success") is False and raw.get("build_output") is None
+                  and ordinary_nonzero(raw.get("result"),case,globals()),"SIX ordinary nonzero oracle mismatch")
+        prefix[name]=c.digest(row)
+        if c.child_roles(name):
+            prefix["child-role-"+name]=c.qualified_child_role_hash(control.path,control.start,inputs,name,nonzero=True)
     control.check_records()
     return prefix
 
@@ -432,6 +456,39 @@ def record_gate_stop(control, count, route, case, reason):
         "schema":"SIX_STOP_CANDIDATE_V1","phase":"SIX","stage":"ADMISSION",
         "reason":reason,"count":count,"next_index":count+1,
         "route":route,"case":case[0],"prefix_sha256":c.digest(prefix)}})
+    control.reserve()
+
+
+PRE_FIRST_STAGES=("MCP_INITIALIZE","MCP_LIST_TOOLS","STATUS_COMPARISON")
+
+
+def record_pre_first_stop(control,stage,diagnostic):
+    """Positive branch inside the official SDK context, before the first gate."""
+    import repeatable_dev_control as c
+    c.require(getattr(control,"stop_recovery_v11",False) and control.phase=="SIX"
+              and stage in PRE_FIRST_STAGES and diagnostic["stage"]==stage
+              and diagnostic["last_verified_six_row"]==0 and diagnostic["route"] is None
+              and not diagnostic["unavailable"],"unbound pre-request failure")
+    prefix=verified_prefix(control,0)
+    control.reserve()
+    c.save(control.path/"six-stop.json",{"binding":control.binding(),"raw":{
+        "schema":"SIX_STOP_CANDIDATE_V1","phase":"SIX","stage":stage,
+        "reason":"PRE_REQUEST_FAILURE","count":0,"next_index":1,"route":None,"case":None,
+        "prefix_sha256":c.digest(prefix),"diagnostic_sha256":c.digest(diagnostic)}})
+    control.reserve()
+
+
+def record_before_mixed_stop(control):
+    """Parent-only positive explicit decline after qualified SIX18 close."""
+    import repeatable_dev_control as c
+    c.require(getattr(control,"stop_recovery_v11",False) and control.phase=="SIX"
+              and not os.path.lexists(control.path/"mixed-entry.json"),"wrong before-MIXED checkpoint")
+    prefix=verified_prefix(control,18)
+    control.reserve()
+    c.save(control.path/"six-stop.json",{"binding":control.binding(),"raw":{
+        "schema":"SIX_STOP_CANDIDATE_V1","phase":"SIX","stage":"BEFORE_MIXED",
+        "reason":"STOP","count":18,"next_index":19,"route":None,"case":None,
+        "prefix_sha256":c.digest(prefix)}})
     control.reserve()
 
 
@@ -475,6 +532,8 @@ def run(control, prepared_root: Path) -> None:
     route_at = case_at = None
     diagnostic = None
     stopped = False
+    context_exit_ok = False
+    service_closed = False
     token = secrets.token_urlsafe(32)  # fresh synthetic local-only token; never print
 
     def admit_next(route: str, case: tuple) -> bool:
@@ -538,7 +597,7 @@ def run(control, prepared_root: Path) -> None:
               f"route={route} case={cid}", flush=True)
 
     async def exercise() -> None:
-        nonlocal stage
+        nonlocal stage, stopped, diagnostic, error_class
         stage = "SDK_CONTEXT"
         base = f"http://127.0.0.1:{PORT}"
         headers = {"Authorization": "Bearer " + token}
@@ -547,19 +606,31 @@ def run(control, prepared_root: Path) -> None:
                 timeout=httpx2.Timeout(5.0, read=140.0)) as http:
             async with streamable_http_client(base + "/mcp", http_client=http) as (reader, writer):
                 async with ClientSession(reader, writer) as session:
-                    stage = "MCP_INITIALIZE"
-                    await session.initialize()
-                    stage = "MCP_LIST_TOOLS"
-                    tools = {tool.name for tool in (await session.list_tools()).tools}
-                    if not {"run_command", "gateway_info", "list_workspaces"} <= tools:
-                        raise RuntimeError("Required official tools unavailable")
-                    stage = "STATUS_COMPARISON"
-                    rest_info = await http.get("/info")
-                    sdk_info = await session.call_tool("gateway_info", {})
-                    if (rest_info.status_code != 200 or sdk_info.is_error is True
-                            or sdk_info.structured_content != rest_info.json()
-                            or rest_info.json() != service.info()):
-                        raise RuntimeError("Same-service REST/MCP status mismatch")
+                    try:
+                        stage = "MCP_INITIALIZE"
+                        await session.initialize()
+                        stage = "MCP_LIST_TOOLS"
+                        tools = {tool.name for tool in (await session.list_tools()).tools}
+                        if not {"run_command", "gateway_info", "list_workspaces"} <= tools:
+                            raise RuntimeError("Required official tools unavailable")
+                        stage = "STATUS_COMPARISON"
+                        rest_info = await http.get("/info")
+                        sdk_info = await session.call_tool("gateway_info", {})
+                        if (rest_info.status_code != 200 or sdk_info.is_error is True
+                                or sdk_info.structured_content != rest_info.json()
+                                or rest_info.json() != service.info()):
+                            raise RuntimeError("Same-service REST/MCP status mismatch")
+                    except Exception as exc:
+                        # Only inside the established SDK context. An entry,
+                        # unwind or cleanup exception is never a known stop.
+                        if not getattr(control,"stop_recovery_v11",False) or stage not in PRE_FIRST_STAGES:
+                            raise
+                        error_class=exception_category(exc)
+                        diagnostic=diagnostic_snapshot(exc,phase="SIX",stage=stage,completed=0)
+                        record_pre_first_stop(control,stage,diagnostic)
+                        stopped=True
+                        stage="PHASE_CLOSE"
+                        return
                     for case in CASES:
                         if not admit_next("Direct", case):
                             stage = "PHASE_CLOSE"
@@ -639,6 +710,7 @@ def run(control, prepared_root: Path) -> None:
                 raise RuntimeError("Test listener failed to start")
             time.sleep(0.05)
         asyncio.run(exercise())
+        context_exit_ok = True
         terminal = "STOP_CANDIDATE" if stopped else ("COMPLETED" if results == 18 else "FAILED")
     except BaseException as exc:
         # No new requests, no replay, no signal, no reset. An ambiguous
@@ -665,6 +737,7 @@ def run(control, prepared_root: Path) -> None:
                     sock.close()
                 if service is not None:
                     service.close()
+                    service_closed = True
             else:
                 terminal = "UNKNOWN"
                 diagnostic = diagnostic_snapshot(RuntimeError(), phase="SIX", stage="PHASE_CLOSE",
@@ -683,7 +756,9 @@ def run(control, prepared_root: Path) -> None:
             "s3": "OBSERVED_SUCCESS" if results >= 9 else "NOT_COMPLETE",
             "mixed": "NOT_RUN", "error_class": error_class,
             "listener_stopped": listener_stopped, "descendant_cleanup": "NOT_PROVEN",
-            "source_closure": "NOT_EXHAUSTIVELY_ATTESTED", "formal_acceptance": "NOT_RUN"})
+            "source_closure": "NOT_EXHAUSTIVELY_ATTESTED", "formal_acceptance": "NOT_RUN",
+            **({"context_exit_ok":context_exit_ok,"service_closed":service_closed}
+               if getattr(control,"stop_recovery_v11",False) else {})})
         if diagnostic is not None:
             save_diagnostic(control, diagnostic, "client-terminal.json")
         if close_error is not None:

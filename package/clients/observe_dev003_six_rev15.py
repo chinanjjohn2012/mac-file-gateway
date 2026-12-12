@@ -392,7 +392,8 @@ def verified_prefix(control, count, *, failed_next=False):
         c.require(type(row) is dict and set(row)=={"binding","raw"} and row["binding"]==binding
                   and type(row["raw"]) is dict, "SIX original receipt binding missing")
         raw=row["raw"]
-        c.require(raw.get("route")==route and raw.get("case")==case[0]
+        c.require(set(raw)=={"route","case","request","result","build_output","observed_success","source_head","source_tree"}
+                  and raw.get("route")==route and raw.get("case")==case[0]
                   and raw.get("source_head")==HEAD and raw.get("source_tree")==TREE
                   and raw.get("request")==arguments(case) and raw.get("observed_success") is True
                   and observed_success(raw.get("result"),case,phase="SIX"), "unqualified SIX original receipt")
@@ -419,7 +420,8 @@ def verified_prefix(control, count, *, failed_next=False):
         c.require(set(row)=={"binding","raw"} and row["binding"]==binding and type(row["raw"]) is dict,
                   "SIX ordinary nonzero receipt mismatch")
         raw=row["raw"]
-        c.require(raw.get("route")==route and raw.get("case")==case[0] and raw.get("source_head")==HEAD
+        c.require(set(raw)=={"route","case","request","result","build_output","observed_success","source_head","source_tree"}
+                  and raw.get("route")==route and raw.get("case")==case[0] and raw.get("source_head")==HEAD
                   and raw.get("source_tree")==TREE and raw.get("request")==arguments(case)
                   and raw.get("observed_success") is False and raw.get("build_output") is None
                   and ordinary_nonzero(raw.get("result"),case,globals()),"SIX ordinary nonzero oracle mismatch")
@@ -568,8 +570,8 @@ def run(control, prepared_root: Path) -> None:
             return False
         return True
 
-    def record(route: str, case: tuple, result: dict) -> None:
-        nonlocal results, terminal, stage
+    def record(route: str, case: tuple, result: dict) -> bool:
+        nonlocal results, terminal, stage, error_class, diagnostic
         stage = "RECEIPT_ROLE_QUALIFICATION"
         cid, cwd, argv = case
         ok = observed_success(result, case, phase="SIX")
@@ -591,10 +593,20 @@ def run(control, prepared_root: Path) -> None:
                     and type(result.get("exit_code")) is int
                     and result.get("pipe_reader_finished") is True):
                 terminal = "FAILED"
+            if getattr(control,"stop_recovery_v11",False):
+                # A returned receipt can leave the SDK context normally.
+                # Only the unchanged ordinary-nonzero oracle qualifies FAIL.
+                # An exception during context unwind/close remains UNKNOWN.
+                failure=RuntimeError("Unexpected product receipt; stop, preserve, no retry")
+                error_class=exception_category(failure)
+                diagnostic=diagnostic_snapshot(failure,phase="SIX",stage=stage,
+                    route=route,case=cid,completed=results)
+                return False
             raise RuntimeError("Unexpected product receipt; stop, preserve, no retry")
         results += 1
         print(f"QUALIFIED_ROW run={control.start['run_id']} phase=SIX row={results:02d}/18 "
               f"route={route} case={cid}", flush=True)
+        return True
 
     async def exercise() -> None:
         nonlocal stage, stopped, diagnostic, error_class
@@ -643,7 +655,9 @@ def run(control, prepared_root: Path) -> None:
                         value = service.invoke_exec("a", args["cwd"], args["argv"],
                             timeout_seconds=120, dry_run=False)
                         control.finish_child_observation(f"Direct-{case[0]}.json")
-                        record("Direct", case, value)
+                        if not record("Direct", case, value):
+                            stage = "PHASE_CLOSE"
+                            return
                         if not admit_next("REST", case):
                             stage = "PHASE_CLOSE"
                             return
@@ -656,7 +670,9 @@ def run(control, prepared_root: Path) -> None:
                             save(reports / f"REST-{case[0]}.json", {"request": args,
                                 "http_status": response.status_code, "body": response.text})
                             raise RuntimeError("REST refused or failed; stop")
-                        record("REST", case, response.json())
+                        if not record("REST", case, response.json()):
+                            stage = "PHASE_CLOSE"
+                            return
                         if not admit_next("MCP", case):
                             stage = "PHASE_CLOSE"
                             return
@@ -669,7 +685,9 @@ def run(control, prepared_root: Path) -> None:
                             save(reports / f"MCP-{case[0]}.json", {"request": args,
                                 "reply": reply.model_dump(mode="json")})
                             raise RuntimeError("MCP refused or failed; stop")
-                        record("MCP", case, reply.structured_content)
+                        if not record("MCP", case, reply.structured_content):
+                            stage = "PHASE_CLOSE"
+                            return
                     stage = "PHASE_CLOSE"
 
     try:
@@ -711,14 +729,17 @@ def run(control, prepared_root: Path) -> None:
             time.sleep(0.05)
         asyncio.run(exercise())
         context_exit_ok = True
-        terminal = "STOP_CANDIDATE" if stopped else ("COMPLETED" if results == 18 else "FAILED")
+        if getattr(control,"stop_recovery_v11",False):
+            terminal = "STOP_CANDIDATE" if stopped else ("COMPLETED" if results==18 else terminal)
+        else:
+            terminal = "STOP_CANDIDATE" if stopped else ("COMPLETED" if results==18 else "FAILED")
     except BaseException as exc:
         # No new requests, no replay, no signal, no reset. An ambiguous
         # transport/child outcome remains UNKNOWN; preserve private receipts.
         error_class = exception_category(exc)
         diagnostic = diagnostic_snapshot(exc, phase="SIX", stage=stage,
                                          route=route_at, case=case_at, completed=results)
-        if terminal != "FAILED":
+        if terminal != "FAILED" or getattr(control,"stop_recovery_v11",False):
             terminal = "UNKNOWN"
     finally:
         listener_stopped = False

@@ -764,8 +764,8 @@ def collect_run_proof(path,start,terminal,phase,*,historical=False):
             files.update(six['verified_prefix'](view,18))
         else:
             from repeatable_dev_workflow import ordinary_six_failure
-            c.require(ordinary_six_failure(view,six) and six_end.get('service_closed') is True,
-                      'ordinary SIX nonzero oracle drift')
+            c.require(ordinary_six_failure(view,six) and six_end.get('service_closed') is True
+                      and six_end.get('context_exit_ok') is True,'ordinary SIX nonzero oracle/close drift')
             count=six_end['observed_success_count']
             files.update(six['verified_prefix'](view,count,failed_next=True))
             diagnostic=validate_diagnostic_record(path,start,'SIX','client-terminal.json',six)
@@ -1638,7 +1638,11 @@ def s0_h_operation_binding(coordinator,proof):
                 'timeout_seconds':120,'dry_run':False}}],
             'expected_child_argv':[pre['inputs']['pins']['service_python']['path'],'-m','pytest','-q'],
             'expected_child_cwd':str(coordinator.parent/'workspace/py-direct'),
-            'original_event_window':[start['started_epoch'],start['expires_epoch']]}
+            # Original monotonic phase dispatch binds the event window to
+            # SIX, not the earlier SETUP. No current PID/time inference.
+            'original_event_window':[start['started_epoch']+math.floor(dispatch['phase_begin']-dispatch['begin']),
+                min(start['expires_epoch'],start['started_epoch']+math.ceil(min(
+                    dispatch['until']-dispatch['begin'],dispatch['phase_begin']-dispatch['begin']+c.CAPS['SIX']))) ]}
 
 
 def s0_h_validate_operation(coordinator,proof,evidence_path,evidence_sha,when):

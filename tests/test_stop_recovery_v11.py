@@ -409,7 +409,7 @@ class StopRecoveryS0H(unittest.TestCase):
             'wait_method':'ORIGINAL_DIRECT_CHILD_EXIT_OBSERVED','exit_code':0,'admission':'ADMITTED'}
         self.evidence={'schema':l.S0_H_OPERATION_SCHEMA,'binding':binding,
             'variant':'ORIGINAL_OPERATION_CESSATION_OBSERVED','provenance':'FIRSTHAND_ATTESTATION',
-            'event_interval':[start['started_epoch'],start['started_epoch']],'collected_epoch':now,
+            'event_interval':[binding['original_event_window'][0]]*2,'collected_epoch':now,
             'payload':payload,'retained_record':None}
         self.facts=l.S0_H_NOTE_PREFIX+'Inert observed original-operation settlement and actual current facts.'
         h.patch(l,'note',lambda prompt:self.facts)
@@ -530,6 +530,8 @@ class StopRecoveryLive(unittest.TestCase):
                 raise six.AdmissionDeclined('STOP')
             self.client.admit(route,case)
         h.patch(six,'operator_admission',admit)
+        # HistoryTests copies the parent namespace; bind both real paths.
+        self.b.six['operator_admission']=admit
         def note(prompt):
             if 'STOP_CURRENT_FACTS_CONFIRMED:' in prompt:
                 self.final_notes+=1
@@ -586,7 +588,9 @@ class StopRecoveryLive(unittest.TestCase):
         self.decline_at=('SIX-to-MIXED','S1')
         def mutate():
             p=self.h.root/'workspace/go-project/bin/app'
-            raw=p.read_bytes();p.rename(self.h.root/'retained-old-app-inode');p.write_bytes(raw)
+            import os,stat
+            raw=p.read_bytes();mode=stat.S_IMODE(p.stat().st_mode)
+            p.rename(self.h.root/'retained-old-app-inode');p.write_bytes(raw);os.chmod(p,mode)
         self.mutate=mutate
         self.unresolved()
 
@@ -673,3 +677,45 @@ class StopRecoveryLive(unittest.TestCase):
         self.assertFalse((self.path/'terminal.json').exists())
         rec,outputs,sample=l.history(self.h.coord,{},return_h1=True)
         self.assertEqual(set(rec),{'r1','r2'});self.assertEqual((outputs,sample),({},{}))
+
+
+    def test_invalid_after18_action_never_enters_mixed(self):
+        def decline(route,case):
+            if route=='SIX-to-MIXED':
+                raise six.AdmissionDeclined('NON_CONTINUE')
+            self.client.admit(route,case)
+        self.b.six['operator_admission']=decline
+        with self.assertRaises(ValueError):
+            self.execute()
+        self.assertFalse((self.path/'mixed-entry.json').exists())
+        self.assertFalse((self.path/'run-proof.json').exists())
+        self.assertEqual(self.final_notes,0)
+
+    def test_nested_inflight_exception_diagnostic_does_not_qualify(self):
+        self.decline_at=None
+        def lose(service,case):
+            raise ExceptionGroup('SENSITIVE OUTER',[RuntimeError('SENSITIVE URL'),
+                ExceptionGroup('SENSITIVE INNER',[ValueError('SENSITIVE TOKEN')])])
+        self.client.o1_launch=lose
+        self.assertEqual(self.execute(),'UNKNOWN')
+        raw=self.c.read(self.path/'six-diagnostic.json')['raw']
+        self.assertEqual(raw['stage'],'REQUEST_IN_FLIGHT')
+        self.assertEqual(raw['categories'],['RuntimeError','ValueError'])
+        self.assertNotIn('SENSITIVE',json.dumps(raw))
+        self.assertTrue((self.path/'six-intent-01.json').exists())
+        self.assertFalse((self.path/'six-stop.json').exists())
+        self.assertFalse((self.path/'run-proof.json').exists())
+
+    def test_service_close_failure_after_decline_does_not_qualify(self):
+        self.client.close_failure=True
+        with self.assertRaises(RuntimeError):
+            self.execute()
+        raw=self.c.read(self.path/'six-diagnostic.json')['raw']
+        self.assertEqual(raw['stage'],'PHASE_CLOSE')
+        self.assertFalse((self.path/'run-proof.json').exists())
+        self.assertFalse((self.path/'mixed-entry.json').exists())
+        self.assertEqual(self.final_notes,0)
+
+    def test_extra_intent_during_final_note_refused(self):
+        self.mutate=lambda:self.c.save(self.path/'six-intent-99.json',{'inert':'unexpected'})
+        self.unresolved()

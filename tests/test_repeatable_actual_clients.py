@@ -58,6 +58,7 @@ class ActualClients(unittest.TestCase):
         self.stop_at = None
         self.bad_status = False
         self.close_failure = False
+        self.lifespan_fault = None
         self.early_mixed_failure = False
         self.mixed_close_failure = False
         self.fake_modules = {}
@@ -208,16 +209,111 @@ class ActualClients(unittest.TestCase):
             return service
         def factory(config, config_dir):
             return direct_wrapper(Service(config, config_dir))
+        class Pause:
+            # Deliberate inert coroutine suspension, not an event loop/socket.
+            def __await__(self):
+                yield None
+
+        class Event:
+            def __init__(self):
+                self.value=False
+            def set(self):
+                self.value=True
+            def is_set(self):
+                return self.value
+
+        async def app(scope, receive, send):
+            assert scope['type']=='lifespan'
+            assert (await receive())['type']=='lifespan.startup'
+            if t.lifespan_fault=='startup_failed':
+                await send({'type':'lifespan.startup.failed','message':'SENSITIVE inert startup'})
+                return
+            await send({'type':'lifespan.startup.complete'})
+            assert (await receive())['type']=='lifespan.shutdown'
+            if t.lifespan_fault=='missing_shutdown_ack':
+                return
+            if t.lifespan_fault=='shutdown_failed':
+                await send({'type':'lifespan.shutdown.failed','message':'SENSITIVE inert shutdown'})
+                return
+            await send({'type':'lifespan.shutdown.complete'})
+            if t.lifespan_fault=='error_occurred':
+                raise RuntimeError('SENSITIVE inert lifespan internal error')
+            if t.lifespan_fault=='missing_return':
+                await Pause()
+
         class Server:
             def __init__(self, config):
-                self.started = False
-                self.should_exit = False
+                self.config=config
+                self.started=False
+                self.should_exit=False
+                self.force_exit=False
+                self.coro=None
+                self.lifespan=NS(startup_event=Event(),shutdown_event=Event(),
+                    startup_failed=False,shutdown_failed=False,error_occurred=False,should_exit=False)
+
+            def step_lifespan(self):
+                if self.coro is None:
+                    return
+                try:
+                    self.coro.send(None)
+                except StopIteration:
+                    self.coro=None
+                    self.lifespan.startup_event.set()
+                    self.lifespan.shutdown_event.set()
+                except BaseException:
+                    # Model the supported LifespanOn.main internal catch;
+                    # never print inert exception text, and return normally.
+                    self.coro=None
+                    self.lifespan.error_occurred=True
+                    self.lifespan.startup_event.set()
+                    self.lifespan.shutdown_event.set()
+
+            def start_lifespan(self):
+                life=self.lifespan
+                async def receive():
+                    if not life.startup_event.is_set():
+                        return {'type':'lifespan.startup'}
+                    await Pause()
+                    return {'type':'lifespan.shutdown'}
+                async def send(message):
+                    kind=message['type']
+                    if kind.startswith('lifespan.startup.'):
+                        life.startup_failed=kind.endswith('.failed')
+                        life.startup_event.set()
+                    else:
+                        life.shutdown_failed=kind.endswith('.failed')
+                        life.shutdown_event.set()
+                self.coro=self.config.app({'type':'lifespan'},receive,send)
+                self.step_lifespan()
+                life.should_exit=life.startup_failed or life.error_occurred
+
+            def abort_lifespan(self):
+                if self.coro is not None:
+                    self.coro.close()
+                    self.coro=None
+
+            def finish_lifespan(self):
+                self.step_lifespan()
+                # Mimic final event setting even on an incomplete protocol.
+                self.abort_lifespan()
+                self.lifespan.shutdown_event.set()
+                self.lifespan.should_exit=(self.lifespan.startup_failed or
+                    self.lifespan.shutdown_failed or self.lifespan.error_occurred)
+                if t.lifespan_fault=='unavailable':
+                    del self.lifespan
+                if t.lifespan_fault=='forced':
+                    self.force_exit=True
+
             def run(self, **kwargs):
-                # Inert target, not the product server; actual Thread only
-                # for V1.1 target completion/exception transfer.
-                self.started=True
-                while not self.should_exit:
-                    time.sleep(0.001)
+                # Actual Thread only; all ASGI state is an inert protocol seam.
+                try:
+                    self.start_lifespan()
+                    self.started=True
+                    while not self.should_exit:
+                        time.sleep(0.001)
+                    self.finish_lifespan()
+                finally:
+                    self.abort_lifespan()
         class HTTP:
             def __init__(self, **kw):
                 assert kw['base_url'] == 'http://127.0.0.1:18765' and kw['trust_env'] is False and kw['follow_redirects'] is False
@@ -255,11 +351,11 @@ class ActualClients(unittest.TestCase):
         async def stream(url, http_client):
             assert url == 'http://127.0.0.1:18765/mcp'
             yield None, None
-        fake = {'gateway': NS(), 'gateway.http_multi': NS(create_multi_app=lambda *a, **k: object()),
+        fake = {'gateway': NS(), 'gateway.http_multi': NS(create_multi_app=lambda *a, **k: app),
                 'gateway.workspaces': NS(WorkspaceService=factory),
                 'gateway.workspaces_config': NS(parse_workspace_config=lambda cfg: cfg),
                 'httpx2': NS(AsyncClient=HTTP, Timeout=lambda *a, **k: None),
-                'uvicorn': NS(Server=Server, Config=lambda *a, **k: None),
+                'uvicorn': NS(Server=Server, Config=lambda app, **kw: NS(app=app, **kw)),
                 'mcp': NS(), 'mcp.client': NS(), 'mcp.client.session': NS(ClientSession=Session),
                 'mcp.client.streamable_http': NS(streamable_http_client=stream)}
         p = patch.dict(sys.modules, fake)

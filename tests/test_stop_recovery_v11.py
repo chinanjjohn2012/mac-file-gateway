@@ -1076,13 +1076,18 @@ class StopRecoveryLive(unittest.TestCase):
             seen.append('entered')
             if early:
                 raise failure()
-            server.started=True
-            while not server.should_exit:
-                time.sleep(0.001)
-            seen.append('shutdown')
-            if failure is not None:
-                raise failure()
-            seen.append('normal_return')
+            try:
+                server.start_lifespan()
+                server.started=True
+                while not server.should_exit:
+                    time.sleep(0.001)
+                seen.append('shutdown')
+                if failure is not None:
+                    raise failure()
+                server.finish_lifespan()
+                seen.append('normal_return')
+            finally:
+                server.abort_lifespan()
         stderr=io.StringIO()
         with patch.object(six,'threading',threading),patch.object(server_type,'run',serve),contextlib.redirect_stderr(stderr):
             yield seen,stderr
@@ -1132,3 +1137,54 @@ class StopRecoveryLive(unittest.TestCase):
             self.assertEqual(self.assert_known(0),({},{}))
         self.assertEqual(seen,['entered','shutdown','normal_return'])
         self.assertEqual(stderr.getvalue(),'')
+
+
+    def assert_lifespan_failure(self,fault,count,decline):
+        self.client.lifespan_fault=fault
+        self.calls_before_lifespan_fault=len(self.client.calls)
+        self.decline_at=decline
+        with self.actual_inert_listener() as (seen,stderr):
+            result=self.execute()
+        self.assertEqual(seen,['entered','shutdown','normal_return'])
+        self.assertEqual(result,'UNKNOWN')
+        raw=self.c.read(self.path/'client-terminal.json')['raw']
+        self.assertTrue(raw['listener_stopped'])
+        self.assertFalse(raw['listener_completed'])
+        self.assertEqual(raw['terminal'],'UNKNOWN')
+        self.assertEqual(raw['observed_success_count'],count)
+        diag=self.c.read(self.path/'six-diagnostic.json')['raw']
+        self.assertEqual(diag['stage'],'PHASE_CLOSE')
+        self.assertEqual(diag['terminal_sha256'],self.c.digest(self.c.read(self.path/'client-terminal.json')))
+        self.assertNotIn('SENSITIVE',json.dumps(diag))
+        self.assertNotIn('SENSITIVE',stderr.getvalue())
+        self.assertEqual(self.final_notes,0)
+        self.assertNotIn('SEALED',self.c.ledger_inventory(self.h.coord)['r2'])
+        for name in ('post-effects.json','run-proof.json','mixed-entry.json'):
+            self.assertFalse((self.path/name).exists(),name)
+        self.assertEqual(self.c.read(self.path/'terminal.json')['terminal'],'UNKNOWN')
+
+    def test_lifespan_shutdown_failed_normal_return_zero_stop_unknown(self):
+        self.assert_lifespan_failure('shutdown_failed',0,('Direct','S1'))
+
+    def test_lifespan_internal_error_normal_return_after18_no_mixed(self):
+        self.assert_lifespan_failure('error_occurred',18,None)
+
+    def test_lifespan_shutdown_failed_ordinary_nonzero_unknown(self):
+        self.client.failure=('MCP','S1',{'exit_code':1,'stdout':'1 failed in 0.1s'})
+        self.assert_lifespan_failure('shutdown_failed',2,None)
+
+    def test_lifespan_missing_status_after18_stop_unknown(self):
+        self.assert_lifespan_failure('unavailable',18,('SIX-to-MIXED','S1'))
+
+    def test_lifespan_event_without_shutdown_complete_unknown(self):
+        self.assert_lifespan_failure('missing_shutdown_ack',0,('Direct','S1'))
+
+    def test_lifespan_ack_without_application_return_unknown(self):
+        self.assert_lifespan_failure('missing_return',0,('Direct','S1'))
+
+    def test_lifespan_startup_failed_despite_ready_flag_no_admission(self):
+        self.assert_lifespan_failure('startup_failed',0,None)
+        self.assertFalse(any(x[0]=='exec' for x in self.client.calls[self.calls_before_lifespan_fault:]))
+
+    def test_lifespan_forced_close_not_normal_completion(self):
+        self.assert_lifespan_failure('forced',0,('Direct','S1'))

@@ -864,7 +864,8 @@ def run(control, prepared_root: Path) -> None:
             lifespan_witness = ListenerLifespanWitness(app, lambda: listener_shutdown_requested)
             app = lifespan_witness.observe
         server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=PORT,
-            lifespan="on", access_log=False, proxy_headers=False, log_level="warning"))
+            lifespan="on", interface="asgi3" if qualified_listener else "auto",
+            access_log=False, proxy_headers=False, log_level="warning"))
         if qualified_listener:
             thread = threading.Thread(target=listener_target,
                                       kwargs={"server":server,"sockets":[sock]},daemon=False)

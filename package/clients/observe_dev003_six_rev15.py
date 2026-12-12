@@ -211,7 +211,7 @@ SIX_ROUTES = ("Direct", "REST", "MCP")
 MIXED_GATES = ("MIXED", "MIXED-native", "MIXED-after")
 DIAGNOSTIC_STAGES = {
     "SIX": frozenset(("CLIENT_SETUP", "LISTENER_SETUP", "SERVICE_SETUP",
-        "LISTENER_READY", "SDK_CONTEXT", "MCP_INITIALIZE", "MCP_LIST_TOOLS",
+        "LISTENER_READY", "LISTENER_SERVE", "SDK_CONTEXT", "MCP_INITIALIZE", "MCP_LIST_TOOLS",
         "STATUS_COMPARISON", "ADMISSION", "REQUEST_IN_FLIGHT",
         "RECEIPT_ROLE_QUALIFICATION", "PHASE_CLOSE")),
     "MIXED": frozenset(("CLIENT_SETUP", "ADMISSION", "SERVICE_SETUP",
@@ -537,6 +537,40 @@ def run(control, prepared_root: Path) -> None:
     stopped = False
     context_exit_ok = False
     service_closed = False
+    # Only the target itself may publish normal completion. join() is a
+    # synchronization/cessation observation, not exception propagation.
+    listener_result = None
+    listener_shutdown_requested = False
+    listener_completed = False
+    qualified_listener = getattr(control,"stop_recovery_v11",False)
+
+    def listener_target(server, sockets):
+        nonlocal listener_result
+        try:
+            server.run(sockets=sockets)
+            if not (listener_shutdown_requested and server.should_exit and server.started):
+                raise RuntimeError("Listener returned without the expected shutdown")
+            listener_result = (True,None,None)
+        except BaseException as exc:
+            # Do not hand raw exceptions/tracebacks across threads and do not
+            # allow threading.excepthook to print their messages or arguments.
+            where = "PHASE_CLOSE" if listener_shutdown_requested else (
+                "LISTENER_SERVE" if server.started else "LISTENER_READY")
+            try:
+                detail=diagnostic_snapshot(exc,phase="SIX",stage=where)
+                listener_result=(False,exception_category(exc),detail)
+            except BaseException:
+                # Failure to diagnose is itself indeterminate, not closure.
+                listener_result=(False,"OTHER",{"schema":"STOP_RECOVERY_DIAGNOSTIC_V1",
+                    "phase":"SIX","stage":where,"code":"SIX_"+where+"_ERROR",
+                    "route":None,"case":None,"last_verified_six_row":0,"categories":[],
+                    "truncated":False,"unavailable":True})
+
+    def require_listener_ready():
+        if (thread is None or not thread.is_alive() or not server.started
+                or (qualified_listener and listener_result is not None)):
+            raise RuntimeError("Listener no longer ready")
+
     token = secrets.token_urlsafe(32)  # fresh synthetic local-only token; never print
 
     def admit_next(route: str, case: tuple) -> bool:
@@ -556,8 +590,7 @@ def run(control, prepared_root: Path) -> None:
         # This only constrains this client; not a product permission or hard OS cap.
         if time.monotonic() + 300 > deadline or time.time() + 300 > expires_epoch:
             raise RuntimeError("Budget or expiry reserve insufficient")
-        if thread is None or not thread.is_alive() or not server.started:
-            raise RuntimeError("Listener no longer ready")
+        require_listener_ready()
         if service.info()["exec_policy"]["mvp_readiness"]["six_command_apply"] != "eligible":
             raise RuntimeError("Ordinary product readiness not eligible")
         if case[0] == "S6":
@@ -652,6 +685,8 @@ def run(control, prepared_root: Path) -> None:
                         control.begin_child_observation(f"Direct-{case[0]}.json")
                         record_intent(control,"Direct",case,results+1)
                         stage = "REQUEST_IN_FLIGHT"
+                        if qualified_listener:
+                            require_listener_ready()
                         # Same ordinary service, actual native worker, not fake.
                         value = service.invoke_exec("a", args["cwd"], args["argv"],
                             timeout_seconds=120, dry_run=False)
@@ -665,6 +700,8 @@ def run(control, prepared_root: Path) -> None:
                         control.begin_child_observation(f"REST-{case[0]}.json")
                         record_intent(control,"REST",case,results+1)
                         stage = "REQUEST_IN_FLIGHT"
+                        if qualified_listener:
+                            require_listener_ready()
                         response = await http.post("/run", json=args)
                         control.finish_child_observation(f"REST-{case[0]}.json")
                         if response.status_code != 200:
@@ -680,6 +717,8 @@ def run(control, prepared_root: Path) -> None:
                         control.begin_child_observation(f"MCP-{case[0]}.json")
                         record_intent(control,"MCP",case,results+1)
                         stage = "REQUEST_IN_FLIGHT"
+                        if qualified_listener:
+                            require_listener_ready()
                         reply = await session.call_tool("run_command", args)
                         control.finish_child_observation(f"MCP-{case[0]}.json")
                         if reply.is_error is True or type(reply.structured_content) is not dict:
@@ -720,14 +759,21 @@ def run(control, prepared_root: Path) -> None:
         app = create_multi_app(service, port=PORT, token=token, enable_mcp=True)
         server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=PORT,
             lifespan="on", access_log=False, proxy_headers=False, log_level="warning"))
-        thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=False)
+        if qualified_listener:
+            thread = threading.Thread(target=listener_target,
+                                      kwargs={"server":server,"sockets":[sock]},daemon=False)
+        else:
+            # Old unmodified receipt grade/fixtures are not V1.1 stop proof.
+            thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=False)
         thread.start()
         stage = "LISTENER_READY"
         ready_until = time.monotonic() + 20
         while not server.started:
-            if not thread.is_alive() or time.monotonic() > ready_until:
+            if not thread.is_alive() or (qualified_listener and listener_result is not None) or time.monotonic() > ready_until:
                 raise RuntimeError("Test listener failed to start")
             time.sleep(0.05)
+        if qualified_listener:
+            require_listener_ready()
         asyncio.run(exercise())
         context_exit_ok = True
         if getattr(control,"stop_recovery_v11",False):
@@ -750,10 +796,25 @@ def run(control, prepared_root: Path) -> None:
             # Ordinary graceful service/listener shutdown, not process-tree cleanup.
             # Never kill or force close a running original child.
             if server is not None:
+                listener_shutdown_requested = True
                 server.should_exit = True
             if thread is not None:
                 thread.join(timeout=20)
             listener_stopped = thread is None or not thread.is_alive()
+            if qualified_listener and thread is not None:
+                # Only read a completed target result after join and proven
+                # thread cessation. No result, failure or timeout is UNKNOWN.
+                listener_completed=(listener_stopped and listener_result is not None
+                                    and listener_result[0] is True)
+                if not listener_completed:
+                    terminal="UNKNOWN"
+                    if listener_stopped and listener_result is not None and listener_result[0] is False:
+                        error_class=listener_result[1]
+                        diagnostic=dict(listener_result[2],last_verified_six_row=results)
+                    else:
+                        error_class="RuntimeError"
+                        diagnostic=diagnostic_snapshot(RuntimeError(),phase="SIX",stage="PHASE_CLOSE",
+                                                       route=route_at,case=case_at,completed=results)
             if listener_stopped:
                 if sock is not None:
                     sock.close()
@@ -779,8 +840,9 @@ def run(control, prepared_root: Path) -> None:
             "mixed": "NOT_RUN", "error_class": error_class,
             "listener_stopped": listener_stopped, "descendant_cleanup": "NOT_PROVEN",
             "source_closure": "NOT_EXHAUSTIVELY_ATTESTED", "formal_acceptance": "NOT_RUN",
-            **({"context_exit_ok":context_exit_ok,"service_closed":service_closed}
-               if getattr(control,"stop_recovery_v11",False) else {})})
+            **({"context_exit_ok":context_exit_ok,"service_closed":service_closed,
+                "listener_completed":listener_completed}
+               if qualified_listener else {})})
         if diagnostic is not None:
             save_diagnostic(control, diagnostic, "client-terminal.json")
         if close_error is not None:

@@ -19,7 +19,7 @@ import time
 
 HEAD = "033827f02aa63ea39bac962bab80d17d58760caa"
 TREE = "102cdd23d1fdaf2889761fd146cde67c9f851965"
-SIX_SHA256 = "f33161b88187c24eb7fdccca1587b9f93db78a6c7485d8baf7be170a0a319e5f"
+SIX_SHA256 = "8e6c50cb158adcd22d39229137782bad517f704441b87393ded6b322d18a97dd"
 ROUTES = ("Direct", "REST", "MCP")
 S1 = ("S1", "py-direct", ("python", "-m", "pytest", "-q"))
 SAFE = "py-direct/safe.txt"
@@ -130,8 +130,9 @@ def six_receipts(control, six: dict, six_path: Path, *, checkpoint_only=False):
     need(hashes == control.six_hashes(), "SIX receipt inventory mismatch")
     if "stop_recovery_contract" in start:
         need(start["stop_recovery_contract"]==six["STOP_RECOVERY_CONTRACT"]
-             and terminal.get("service_closed") is True and terminal.get("context_exit_ok") is True,
-             "unknown SIX intent contract or incomplete close")
+             and terminal.get("service_closed") is True and terminal.get("context_exit_ok") is True
+             and terminal.get("listener_completed") is True,
+             "unknown SIX intent contract or incomplete listener close")
         prefix=six["verified_prefix"](control,18)
         if checkpoint_only:
             from repeatable_dev_control import digest as canonical_digest

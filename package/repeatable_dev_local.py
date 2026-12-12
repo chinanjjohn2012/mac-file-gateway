@@ -757,6 +757,7 @@ def collect_run_proof(path,start,terminal,phase,*,historical=False):
         six,mixed=stop_client_oracles(bundle,session_record)
         view=H1ReadOnlyView(path,start)
         six_end=history_record(path,'client-terminal.json',binding)
+        c.require(six_end.get('listener_completed') is True,'ordinary SIX listener target completion not witnessed')
         if phase=='MIXED':
             c.require(mixed['six_receipts'](view,six,Path(bundle['inputs']['six_path']))==six_hashes
                       and six_end.get('service_closed') is True and six_end.get('context_exit_ok') is True
@@ -1367,6 +1368,11 @@ def validate_stop_output_sample(outputs,sample,inputs,count,build=None):
     for name in outputs:
         if name=='go-project/bin/app':
             c.require(count>=16,'build output before qualified S6')
+        elif name.startswith('py-direct/src/__pycache__/'):
+            # Only S2 invokes compileall; normal S1 imports run with
+            # PYTHONDONTWRITEBYTECODE=1. The globally bounded fixture names
+            # alone do not prove permission to carry an uninvoked effect.
+            c.require(count>=4,'source bytecode before qualified S2')
         elif name.startswith('py-direct/'):
             c.require(count>=1,'direct output before qualified S1')
         elif name.startswith('py-pipenv/'):
@@ -1653,9 +1659,13 @@ def s0_h_validate_operation(coordinator,proof,evidence_path,evidence_sha,when):
     """Strict positive original-operation evidence. An idle resource is not it.
 
     FIRSTHAND is an explicitly limited personal attestation, not machine proof.
-    RETAINED_RECORD is accepted only for an actual, independently qualified
-    contemporaneous structured witness with the exact content and identity.
-    Unrecognized witness formats or missing direct observation stay blocked.
+    The fixed old package emits no known original first-gate or child-wait
+    record format that establishes the missing positive predicate. No retained
+    source format is qualified for this exact historical case. A new normalized
+    evidence object (or its copy) cannot become a contemporaneous record.
+    RETAINED_RECORD therefore fails closed until actual original source bytes,
+    provenance and exact correlation can be independently qualified; never
+    silently downgrade it to FIRSTHAND_ATTESTATION.
     """
     c.require(c.is_digest(evidence_sha) and type(when) is int,
               'S0-H original operation evidence missing')
@@ -1705,14 +1715,11 @@ def s0_h_validate_operation(coordinator,proof,evidence_path,evidence_sha,when):
     if value['provenance']=='FIRSTHAND_ATTESTATION':
         c.require(retained is None,'S0-H firsthand/retained provenance mismatch')
     else:
-        c.require(type(retained) is dict and set(retained)=={'path','sample'},'S0-H retained witness missing')
-        rp=h1_private_child(coordinator.parent,retained['path'])
-        c.require(rp!=evidence_path,'S0-H evidence object is not an original record')
-        original,original_sample=h1_json(rp)
-        c.require(original_sample==retained['sample'] and original=={
-            'schema':'S0_H_CONTEMPORANEOUS_ORIGINAL_OBSERVATION_V1',
-            'binding':expected,'variant':value['variant'],'event_interval':interval,'payload':payload},
-            'S0-H retained original record bytes/source mismatch')
+        # Deliberately no parser for an invented original schema. Neither a
+        # raw file copied into a new normalized shape nor self-declared
+        # metadata/mtime is proof of original provenance. Missing supported
+        # actual source means the historical operation remains unresolved.
+        raise OriginalOperationUnresolved('S0-H retained original source format not qualified')
     return value,sample
 
 
@@ -1769,9 +1776,8 @@ def s0_h_candidate_locked(coordinator,domain,entries,hlocks,locks,old_path,old_s
         operation,operation_sample=s0_h_validate_operation(coordinator,proof,operation_path,operation_sha,when)
     except (OSError,ValueError,KeyError,TypeError) as exc:
         raise OriginalOperationUnresolved('S0_H_ACTUAL_QUALIFICATION=BLOCKED_ORIGINAL_OPERATION_UNRESOLVED') from None
-    if operation['retained_record'] is not None:
-        c.require(Path(operation['retained_record']['path']) not in (old_path,package,old_package,operation_path),
-                  'S0-H retained original witness alias')
+    c.require(operation['provenance']=='FIRSTHAND_ATTESTATION' and operation['retained_record'] is None,
+              'S0-H unsupported retained original source')
     start=c.read_start(coordinator/'runs'/S0_H_RUN)
     scope={'design_blob':S0_H_DESIGN,'design_sha256':S0_H_DESIGN_SHA,'run_id':S0_H_RUN,
            'product_base':'be9796bf8040014454a5b24bc3f694421758cdce',
@@ -2086,7 +2092,8 @@ def stop_original_proof(path,start,when,*,post=None,extra=()):
     expected_end={'terminal':'COMPLETED' if count==18 else 'STOP_CANDIDATE','observed_success_count':count,
                   'expected':18,'s3_observed_success_count':max(0,min(3,count-6)),
                   's3':'OBSERVED_SUCCESS' if count>=9 else 'NOT_COMPLETE','mixed':'NOT_RUN',
-                  'error_class':None,'listener_stopped':True,'service_closed':True,'context_exit_ok':True,
+                  'error_class':None,'listener_stopped':True,'listener_completed':True,
+                  'service_closed':True,'context_exit_ok':True,
                   'descendant_cleanup':'NOT_PROVEN','source_closure':'NOT_EXHAUSTIVELY_ATTESTED','formal_acceptance':'NOT_RUN'}
     if diagnostic is not None:
         c.require(end.get('error_class') in {'RuntimeError','ValueError','EOFError','TimeoutError','OSError','PermissionError',

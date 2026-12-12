@@ -93,6 +93,11 @@ class ActualClients(unittest.TestCase):
 
     def fake_listener_thread(self, target, kwargs, daemon):
         self.assertFalse(daemon)
+        if 'server' in kwargs:
+            # V1.1 requires a real thread-to-parent completion witness.
+            # Run only the inert Server below; no sockets, SDK or native.
+            import threading
+            return threading.Thread(target=target,kwargs=kwargs,daemon=daemon)
         server = target.__self__
         return NS(start=lambda: setattr(server, 'started', True),
                   is_alive=lambda: server.started and not server.should_exit,
@@ -208,7 +213,11 @@ class ActualClients(unittest.TestCase):
                 self.started = False
                 self.should_exit = False
             def run(self, **kwargs):
-                raise AssertionError('real listener forbidden')
+                # Inert target, not the product server; actual Thread only
+                # for V1.1 target completion/exception transfer.
+                self.started=True
+                while not self.should_exit:
+                    time.sleep(0.001)
         class HTTP:
             def __init__(self, **kw):
                 assert kw['base_url'] == 'http://127.0.0.1:18765' and kw['trust_env'] is False and kw['follow_redirects'] is False

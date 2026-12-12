@@ -731,6 +731,11 @@ class Run:
                     type(terminal.get("observed_success_count")) is int and
                     terminal["observed_success_count"] == 18 and
                     terminal.get("listener_stopped") is True, "SIX terminal not eligible")
+            first=read(self.path/"client-start.json")["raw"]
+            if getattr(self,"stop_recovery_v11",False) or "stop_recovery_contract" in first:
+                require(terminal.get("listener_completed") is True
+                        and terminal.get("context_exit_ok") is True
+                        and terminal.get("service_closed") is True,"SIX listener/context close not established")
             qualified_phase_role_hashes(self.path,self.start,"SIX")
         save(self.path / (phase.lower() + "-entry.json"), evidence)
         self.phase = phase

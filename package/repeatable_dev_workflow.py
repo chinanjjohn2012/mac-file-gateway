@@ -91,6 +91,10 @@ def ordinary_six_failure(control, six):
             or start.get("head") != six["HEAD"] or start.get("tree") != six["TREE"]
             or start.get("expires_epoch") != control.start["expires_epoch"]):
         return False
+    if (getattr(control,"stop_recovery_v11",False) or "stop_recovery_contract" in start) and not (
+            terminal.get("listener_completed") is True and terminal.get("context_exit_ok") is True
+            and terminal.get("service_closed") is True):
+        return False
     count = terminal.get("observed_success_count")
     if type(count) is not int or not 0 <= count < 18:
         return False

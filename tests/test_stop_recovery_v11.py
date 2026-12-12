@@ -1188,3 +1188,81 @@ class StopRecoveryLive(unittest.TestCase):
 
     def test_lifespan_forced_close_not_normal_completion(self):
         self.assert_lifespan_failure('forced',0,('Direct','S1'))
+
+    def test_lifespan_config_preserves_asgi3_and_http_call_shape(self):
+        # FIX002-ASGI-INTERFACE: exercise the actual SIX Config argument.
+        # Mirror supported Uvicorn auto selection and ASGI2 call adaptation,
+        # using only stdlib and the existing inert listener/ASGI seam.
+        import inspect
+        from test_repeatable_actual_clients import inline
+        uvicorn=sys.modules['uvicorn']
+        http_multi=sys.modules['gateway.http_multi']
+        original_config=uvicorn.Config
+        original_factory=http_multi.create_multi_app
+        selected=[]
+        configured=[]
+        forwarded=[]
+        sent=[]
+
+        class OriginalASGI3:
+            def __init__(self, app):
+                self.app=app
+            async def __call__(self, scope, receive, send):
+                if scope['type']=='lifespan':
+                    return await self.app(scope,receive,send)
+                forwarded.append((scope,receive,send))
+                self_request=await receive()
+                await send({'type':'http.response.start','status':200,'headers':[]})
+                await send({'type':'http.response.body','body':self_request['body']})
+
+        def factory(*args,**kwargs):
+            return OriginalASGI3(original_factory(*args,**kwargs))
+
+        def config(app,**kwargs):
+            cfg=original_config(app,**kwargs)
+            interface=kwargs.get('interface','auto')
+            if interface=='auto':
+                if inspect.isclass(app):
+                    use_asgi3=hasattr(app,'__await__')
+                elif inspect.isfunction(app):
+                    use_asgi3=inspect.iscoroutinefunction(app)
+                else:
+                    use_asgi3=inspect.iscoroutinefunction(app.__call__)
+                interface='asgi3' if use_asgi3 else 'asgi2'
+            selected.append(interface)
+            if interface=='asgi2':
+                async def adapted(scope,receive,send):
+                    await app(scope)(receive,send)
+                cfg.app=adapted
+            configured.append(cfg.app)
+            return cfg
+
+        self.decline_at=('SIX-to-MIXED','S1')
+        with patch.object(uvicorn,'Config',config),patch.object(http_multi,'create_multi_app',factory):
+            with self.actual_inert_listener() as (seen,stderr):
+                result=self.execute()
+        self.assertEqual(selected,['asgi3'])
+        self.assertEqual(result,self.l.STOP_KIND)
+        self.assertEqual(seen,['entered','shutdown','normal_return'])
+        raw=self.c.read(self.path/'client-terminal.json')['raw']
+        self.assertTrue(raw['listener_completed'])
+        self.assertTrue(raw['context_exit_ok'])
+        self.assertTrue(raw['service_closed'])
+        self.assertEqual(raw['observed_success_count'],18)
+        self.assertEqual(self.c.read(self.path/'terminal.json')['terminal'],self.l.STOP_KIND)
+        self.assertFalse((self.path/'mixed-entry.json').exists())
+        self.assertEqual(stderr.getvalue(),'')
+
+        # Exercise the same configured wrapper's non-lifespan forwarding.
+        scope={'type':'http','path':'/info'}
+        async def receive():
+            return {'type':'http.request','body':b'inert','more_body':False}
+        async def send(message):
+            sent.append(message)
+        inline(configured[0](scope,receive,send))
+        self.assertEqual(len(forwarded),1)
+        self.assertIs(forwarded[0][0],scope)
+        self.assertIs(forwarded[0][1],receive)
+        self.assertIs(forwarded[0][2],send)
+        self.assertEqual(sent,[{'type':'http.response.start','status':200,'headers':[]},
+                               {'type':'http.response.body','body':b'inert'}])

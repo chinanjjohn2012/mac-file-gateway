@@ -363,7 +363,9 @@ class StopRecoverySettlement(unittest.TestCase):
         _,sample=self.l.h1_json(witness)
         self.value['provenance']='RETAINED_RECORD'
         self.value['retained_record']={'path':str(witness),'sample':sample}
-        self.check()
+        # A normalized post-event copy is not an original source format.
+        # No supported original witness exists in this fixed old client.
+        with self.assertRaises(ValueError):self.check()
         # Test-only same-byte replacement; never actual original history.
         old=witness.with_name('old-inode');witness.rename(old);self.c.save(witness,raw)
         with self.assertRaises(ValueError):self.check()
@@ -664,6 +666,19 @@ class StopRecoveryS0H(unittest.TestCase):
         self.assertEqual(l.h1_archive_sample(r4,l.original_preflight(r4,c.read_start(r4))),sample)
         self.assertEqual(set(l.history(self.coord,{})[0]),{'r1','r2','r3','r4'})
         self.assertEqual(c.read(self.path/'terminal.json'),self.terminal)
+
+    def test_derived_record_cannot_qualify_or_append(self):
+        c,l=self.c,self.l
+        witness=self.root/'derived-copy.json'
+        c.save(witness,{'schema':'S0_H_CONTEMPORANEOUS_ORIGINAL_OBSERVATION_V1',
+            'binding':self.evidence['binding'],'variant':self.evidence['variant'],
+            'event_interval':self.evidence['event_interval'],'payload':self.evidence['payload']})
+        _,sample=l.h1_json(witness)
+        self.evidence.update(provenance='RETAINED_RECORD',retained_record={'path':str(witness),'sample':sample})
+        self.put_evidence()
+        with self.assertRaises(ValueError):self.make_grant()
+        self.untouched()
+        self.assertFalse(self.grant_path.exists())
 
     def test_generic_note_does_not_fix_missing_original_observation(self):
         self.evidence['payload']['scope_confirmed']=False;self.put_evidence()
@@ -1003,3 +1018,117 @@ class StopRecoveryLive(unittest.TestCase):
         self.assertFalse((self.path/'six-stop.json').exists())
         self.assertFalse((self.path/'mixed-after-git.json').exists())
         self.l.history(self.h.coord,{})
+
+
+    def inject_direct_output(self,relative):
+        from repeatable_dev_fixtures import write_new
+        target=self.h.root/'workspace'/relative
+        original=self.b.after_stop
+        def after_stop(control):
+            target.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+            write_new(target,b'inert stable generated output')
+            return original(control)
+        self.b.after_stop=after_stop
+        return target
+
+    def assert_uninvoked_compileall_denied(self,decline,count):
+        self.decline_at=decline
+        rel='py-direct/src/__pycache__/example.'+self.b.runtime[0]+'.pyc'
+        target=self.inject_direct_output(rel)
+        with self.assertRaises(ValueError):
+            self.execute()
+        self.assertTrue(target.is_file())
+        self.assertEqual(self.c.read(self.path/'six-stop.json')['raw']['count'],count)
+        self.assertEqual(self.c.read(self.path/'client-terminal.json')['raw']['observed_success_count'],count)
+        self.assertEqual(self.final_notes,0)
+        for name in ('post-effects.json','run-proof.json','terminal.json','mixed-entry.json'):
+            self.assertFalse((self.path/name).exists(),name)
+        self.assertNotIn('SEALED',self.c.ledger_inventory(self.h.coord)['r2'])
+
+    def test_source_compileall_output_before_s2_at_one_refused(self):
+        self.assert_uninvoked_compileall_denied(('REST','S1'),1)
+
+    def test_source_compileall_output_before_s2_at_three_refused(self):
+        self.assert_uninvoked_compileall_denied(('Direct','S2'),3)
+
+    def test_source_compileall_output_after_first_s2_allowed(self):
+        self.decline_at=('REST','S2')
+        rel='py-direct/src/__pycache__/example.'+self.b.runtime[0]+'.pyc'
+        self.inject_direct_output(rel)
+        outputs,sample=self.assert_known(4)
+        self.assertIn(rel,outputs)
+        self.assertEqual(outputs[rel],sample[rel]['bytes'])
+
+    def test_s1_pytest_cache_before_s2_allowed(self):
+        self.decline_at=('REST','S1')
+        rel='py-direct/.pytest_cache/v/cache/nodeids'
+        self.inject_direct_output(rel)
+        outputs,sample=self.assert_known(1)
+        self.assertEqual(outputs[rel],sample[rel]['bytes'])
+
+    @contextlib.contextmanager
+    def actual_inert_listener(self,failure=None,early=False):
+        # Real Python Thread, inert target and no socket/SDK/product operation.
+        import threading,time
+        server_type=sys.modules['uvicorn'].Server
+        seen=[]
+        def serve(server,**kwargs):
+            seen.append('entered')
+            if early:
+                raise failure()
+            server.started=True
+            while not server.should_exit:
+                time.sleep(0.001)
+            seen.append('shutdown')
+            if failure is not None:
+                raise failure()
+            seen.append('normal_return')
+        stderr=io.StringIO()
+        with patch.object(six,'threading',threading),patch.object(server_type,'run',serve),contextlib.redirect_stderr(stderr):
+            yield seen,stderr
+
+    def assert_listener_failure(self,failure,count,decline,expected_categories,early=False):
+        self.decline_at=decline
+        with self.actual_inert_listener(failure,early) as (seen,stderr):
+            result=self.execute()
+        self.assertEqual(result,'UNKNOWN')
+        self.assertIn('entered',seen)
+        self.assertNotIn('normal_return',seen)
+        self.assertNotIn('SENSITIVE',stderr.getvalue())
+        raw=self.c.read(self.path/'client-terminal.json')['raw']
+        self.assertEqual(raw['terminal'],'UNKNOWN')
+        self.assertEqual(raw['observed_success_count'],count)
+        diag=self.c.read(self.path/'six-diagnostic.json')['raw']
+        self.assertEqual(diag['stage'],'LISTENER_READY' if early else 'PHASE_CLOSE')
+        self.assertEqual(diag['categories'],expected_categories)
+        self.assertNotIn('SENSITIVE',json.dumps(diag))
+        self.assertEqual(diag['last_verified_six_row'],count)
+        self.assertEqual(diag['terminal_sha256'],self.c.digest(self.c.read(self.path/'client-terminal.json')))
+        self.assertEqual(self.final_notes,0)
+        for name in ('post-effects.json','run-proof.json','mixed-entry.json'):
+            self.assertFalse((self.path/name).exists(),name)
+        self.assertEqual(self.c.read(self.path/'terminal.json')['terminal'],'UNKNOWN')
+        self.assertNotIn('SEALED',self.c.ledger_inventory(self.h.coord)['r2'])
+
+    def test_real_listener_nested_failure_on_zero_stop_refuses_seal(self):
+        self.assert_listener_failure(lambda:ExceptionGroup('SENSITIVE listener',
+            [RuntimeError('SENSITIVE one'),ValueError('SENSITIVE two')]),0,('Direct','S1'),['RuntimeError','ValueError'])
+
+    def test_real_listener_failure_after18_refuses_stop(self):
+        self.assert_listener_failure(lambda:RuntimeError('SENSITIVE close'),18,('SIX-to-MIXED','S1'),['RuntimeError'])
+
+    def test_real_listener_failure_after18_refuses_mixed(self):
+        self.assert_listener_failure(lambda:RuntimeError('SENSITIVE close'),18,None,['RuntimeError'])
+
+    def test_real_listener_ordinary_nonzero_close_failure_unknown(self):
+        self.client.failure=('MCP','S1',{'exit_code':1,'stdout':'1 failed in 0.1s'})
+        self.assert_listener_failure(lambda:RuntimeError('SENSITIVE close'),2,None,['RuntimeError'])
+
+    def test_real_listener_start_failure_is_sanitized_unknown(self):
+        self.assert_listener_failure(lambda:RuntimeError('SENSITIVE startup'),0,None,['RuntimeError'],early=True)
+
+    def test_real_listener_normal_close_allows_known_stop(self):
+        with self.actual_inert_listener() as (seen,stderr):
+            self.assertEqual(self.assert_known(0),({},{}))
+        self.assertEqual(seen,['entered','shutdown','normal_return'])
+        self.assertEqual(stderr.getvalue(),'')

@@ -245,6 +245,36 @@ class StopRecoveryPhysical(unittest.TestCase):
             l.initial_six_setup(path,start)
 
 
+    def test_exact_old_client_bytes_preserve_original_oracle(self):
+        import hashlib
+        from pathlib import Path
+        import repeatable_dev_local as l
+        import repeatable_dev_fixtures as f
+        from test_rev18_h1 import H1Tests
+        h=H1Tests('test_exact_positive_disposition_only_two_writes')
+        h.setUp();self.addCleanup(h.doCleanups)
+        root=h.root/'historical-oracle-only';root.mkdir(mode=0o700)
+        (root/'clients').mkdir(mode=0o700)
+        rows=dict(l.H1_ORIGINAL_CLIENT_SHA256)
+        for rel,expected in rows.items():
+            raw=(Path(__file__).resolve().parent/'historical_oracle'/Path(rel).name).read_bytes()
+            self.assertEqual(hashlib.sha256(raw).hexdigest(),expected)
+            f.write_new(root/rel,raw)
+        modules=tuple(sys.modules[n] for n in ('_rev15_six','_rev15_mixed'))
+        calls=list(h.client.calls)
+        old_six,old_mixed=l.h1_client_oracles(root,rows)
+        self.assertIsNot(old_six,vars(modules[0]))
+        self.assertIsNot(old_mixed,vars(modules[1]))
+        view=l.H1ReadOnlyView(h.path,h.start)
+        self.assertEqual(old_mixed['six_receipts'](view,old_six,root/'clients/observe_dev003_six_rev15.py'),
+                         view.six_hashes())
+        self.assertEqual(tuple(sys.modules[n] for n in ('_rev15_six','_rev15_mixed')),modules)
+        self.assertEqual(h.client.calls,calls)
+        old=root/'clients/observe_dev003_six_rev15.py'
+        old.write_bytes(old.read_bytes()+b'\n# inert drift\n')
+        with self.assertRaises(ValueError):l.h1_client_oracles(root,rows)
+
+
 class StopRecoverySettlement(unittest.TestCase):
     def setUp(self):
         import tempfile
@@ -510,6 +540,36 @@ class StopRecoveryS0H(unittest.TestCase):
             return self.facts
         with patch.object(self.l,'note',side_effect=drift), self.assertRaises(ValueError):self.reconcile()
         self.untouched()
+
+    def test_torn_s0_h_record_and_ledger_refuses_reuse_without_repair(self):
+        c,l=self.c,self.l
+        self.make_grant()
+        original=c.append_journal
+        def interrupted(coordinator,domain,run_id,kind,record_sha256,run_identity):
+            if run_id=='r2' and kind=='RECONCILED':
+                raise OSError('inert append interruption after exclusive record save')
+            return original(coordinator,domain,run_id,kind,record_sha256,run_identity)
+        with patch.object(c,'append_journal',interrupted),self.assertRaises(OSError):
+            self.reconcile()
+        raw=(self.path/'reconciliation.json').read_bytes()
+        self.assertEqual(c.read(self.path/'terminal.json'),self.terminal)
+        self.assertEqual((self.coord/c.JOURNAL).read_bytes(),self.ledger)
+        with self.assertRaises(ValueError):l.history(self.coord,{})
+        with self.assertRaises(ValueError):self.reconcile()
+        self.assertEqual((self.path/'reconciliation.json').read_bytes(),raw)
+        self.assertEqual((self.coord/c.JOURNAL).read_bytes(),self.ledger)
+        self.assertEqual(self.h.client.calls,self.calls)
+
+    def test_s0_h_final_zero_map_drift_preserves_original(self):
+        self.make_grant()
+        def drift(prompt):
+            target=self.root/'workspace/go-project/bin/app'
+            self.f.write_new(target,b'inert unexpected output')
+            return self.facts
+        with patch.object(self.l,'note',side_effect=drift),self.assertRaises(ValueError):
+            self.reconcile()
+        self.untouched()
+
 
     def test_first_gate_not_admitted_positive_disposition(self):
         self.make_grant()
@@ -905,3 +965,41 @@ class StopRecoveryLive(unittest.TestCase):
         self.assertEqual(raw['categories'],['RuntimeError','ValueError'])
         self.assertNotIn('SENSITIVE',json.dumps(raw))
         self.assertFalse((self.path/'run-proof.json').exists())
+
+    def test_nested_sdk_initialize_failure_is_positive_pre_first_only(self):
+        self.decline_at=None
+        async def fail(session):
+            raise ExceptionGroup('SENSITIVE outer',[RuntimeError('SENSITIVE cause'),
+                ExceptionGroup('SENSITIVE inner',[ValueError('SENSITIVE detail')])])
+        with patch.object(sys.modules['mcp.client.session'].ClientSession,'initialize',fail):
+            self.assertEqual(self.assert_known(0),({},{}))
+        raw=self.c.read(self.path/'six-diagnostic.json')['raw']
+        self.assertEqual(raw['stage'],'MCP_INITIALIZE')
+        self.assertEqual(raw['categories'],['RuntimeError','ValueError'])
+        self.assertNotIn('SENSITIVE',json.dumps(raw))
+        self.assertFalse((self.path/'six-intent-01.json').exists())
+
+    def test_diagnostic_write_failure_cannot_qualify_pre_first_stop(self):
+        self.decline_at=None;self.client.bad_status=True
+        original=self.c.save
+        def fail(path,value):
+            if path.name=='six-diagnostic.json':
+                raise OSError('inert diagnostic write failure')
+            return original(path,value)
+        with patch.object(self.c,'save',fail),self.assertRaises(OSError):
+            self.execute()
+        self.assertTrue((self.path/'client-terminal.json').exists())
+        self.assertTrue(self.client.services[-1].closed)
+        for name in ('run-proof.json','post-effects.json','terminal.json','mixed-entry.json'):
+            self.assertFalse((self.path/name).exists())
+        self.assertEqual(self.final_notes,0)
+
+    def test_new_normal_mixed_nonzero_keeps_original_failure_oracle(self):
+        self.decline_at=None
+        self.client.failure=('MIXED','S1',{'exit_code':1,'stdout':'1 failed in 0.1s'})
+        self.assertEqual(self.execute(),'FAILED')
+        proof=self.c.read(self.path/'run-proof.json')['raw']
+        self.assertEqual(proof['terminal'],'FAILED')
+        self.assertFalse((self.path/'six-stop.json').exists())
+        self.assertFalse((self.path/'mixed-after-git.json').exists())
+        self.l.history(self.h.coord,{})

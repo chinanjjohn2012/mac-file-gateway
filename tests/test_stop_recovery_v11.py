@@ -366,13 +366,24 @@ class StopRecoveryS0H(unittest.TestCase):
         def interrupted(service,case):
             # Synthetic admission and lost response. No real child.
             raise ExceptionGroup('inert lost response',[RuntimeError('inert original outcome unknown')])
+        before_calls=len(h.client.calls)
+        self.no_admission=self._testMethodName=='test_first_gate_not_admitted_positive_disposition'
+        if self.no_admission:
+            def gate(route,case):
+                if (route,case[0])==('Direct','S1'):
+                    raise ExceptionGroup('inert original SDK gate envelope',[EOFError('inert original first gate EOF')])
+                raise AssertionError('unexpected original later gate')
+            h.patch(six,'operator_admission',gate)
         self.h.client.o1_launch=interrupted
         self.assertEqual(h.b.execute('r2'),'UNKNOWN')
         self.path=self.coord/'runs/r2';start=c.read_start(self.path)
         self.terminal=c.read(self.path/'terminal.json')
         self.ledger=(self.coord/c.JOURNAL).read_bytes()
         self.calls=list(h.client.calls)
-        self.assertIn(('exec','Direct','S1'),self.calls)
+        if self.no_admission:
+            self.assertFalse(any(x[0]=='exec' for x in self.calls[before_calls:]))
+        else:
+            self.assertIn(('exec','Direct','S1'),self.calls[before_calls:])
         self.assertEqual(c.read(self.path/'client-terminal.json')['raw']['observed_success_count'],0)
         summary={'start':c.digest(start),'effects':c.digest(c.read(self.path/'effect-intent.json')),
                  'terminal':c.digest(self.terminal),'client_terminal':c.digest(c.read(self.path/'client-terminal.json')),
@@ -407,8 +418,19 @@ class StopRecoveryS0H(unittest.TestCase):
             'worker_pid':binding['worker_pid'],'route':'Direct','case':'S1',
             'argv':binding['expected_child_argv'],'cwd':binding['expected_child_cwd'],
             'wait_method':'ORIGINAL_DIRECT_CHILD_EXIT_OBSERVED','exit_code':0,'admission':'ADMITTED'}
+        variant='ORIGINAL_OPERATION_CESSATION_OBSERVED'
+        if self.no_admission:
+            variant='FIRST_ADMISSION_NOT_GRANTED'
+            payload={'observer':'inert original operator','method':'DIRECT_FIRST_GATE_OBSERVATION',
+                'source':'Inert observation at actual original first action gate',
+                'facts':'Inert EOF observed at the first Direct S1 action gate before invocation.',
+                'limits':'Inert firsthand gate observation only; not exhaustive process evidence.',
+                'scope_confirmed':True,'contradictory_facts':[],
+                'stage':'FIRST_ACTION_GATE','action':'EOF','admitted':False,'earlier_requests':[],
+                'other_admission_channels':'NONE_CONFIRMED',
+                'sequence':'Synthetic observer saw the first gate and actual EOF before admission.'}
         self.evidence={'schema':l.S0_H_OPERATION_SCHEMA,'binding':binding,
-            'variant':'ORIGINAL_OPERATION_CESSATION_OBSERVED','provenance':'FIRSTHAND_ATTESTATION',
+            'variant':variant,'provenance':'FIRSTHAND_ATTESTATION',
             'event_interval':[binding['original_event_window'][0]]*2,'collected_epoch':now,
             'payload':payload,'retained_record':None}
         self.facts=l.S0_H_NOTE_PREFIX+'Inert observed original-operation settlement and actual current facts.'
@@ -479,6 +501,100 @@ class StopRecoveryS0H(unittest.TestCase):
             return self.facts
         with patch.object(self.l,'note',side_effect=drift), self.assertRaises(ValueError):self.reconcile()
         self.untouched()
+
+    def test_first_gate_not_admitted_positive_disposition(self):
+        self.make_grant()
+        self.assertEqual(self.reconcile(),self.l.S0_H_KIND)
+        self.assertEqual(self.c.read(self.path/'terminal.json'),self.terminal)
+        self.assertEqual(self.l.history(self.coord,{},return_h1=True)[1:],({},{}))
+
+    def test_wrong_purpose_stale_or_changed_grant_refused(self):
+        import copy,time
+        c=self.c;self.make_grant();good=copy.deepcopy(self.grant)
+        for field,value in [('kind','H1_RECONCILIATION_ONLY_V1'),('expires_epoch',int(time.time())),
+                            ('operation_sha256','0'*64),('old_ledger_sha256','0'*64),
+                            ('new_package_sha256',self.l.S0_H_OLD_PACKAGE),('uid',0),
+                            ('old_bundle_sha256','0'*64),('old_inputs_sha256','0'*64),
+                            ('h1_resolution_sha256','0'*64),('host_sha256','0'*64)]:
+            grant=copy.deepcopy(good)
+            if field=='kind':
+                grant[field]=value
+            else:
+                grant['scope'][field]=value
+            grant['qualification']['scope_sha256']=c.digest(grant['scope'])
+            grant['owner']['scope_sha256']=c.digest(grant['scope'])
+            grant['owner']['qualification_sha256']=c.digest(grant['qualification'])
+            self.grant=grant;self.grant_path.write_bytes(c.canonical_bytes(grant))
+            with self.subTest(field=field), self.assertRaises((ValueError,OSError)):
+                self.reconcile()
+            self.untouched()
+        self.grant=good
+
+    def test_original_operation_evidence_lost_after_resolution_blocks_history(self):
+        self.make_grant()
+        self.assertEqual(self.reconcile(),self.l.S0_H_KIND)
+        self.evidence_path.unlink()
+        with self.assertRaises((ValueError,OSError)):
+            self.l.history(self.coord,{})
+
+    def test_wrong_run_summary_or_extra_file_never_qualifies(self):
+        self.put_evidence()
+        for name,value in [('S0_H_RUN','wrong-run'),('S0_H_SUMMARY','0'*64),('S0_H_OLD_INDEX','0'*64)]:
+            with self.subTest(name=name), patch.object(self.l,name,value), self.assertRaises((ValueError,OSError)):
+                self.qualify()
+            self.untouched()
+        self.c.save(self.path/'unexpected.json',{'synthetic':'extra record'})
+        with self.assertRaises(ValueError):self.qualify()
+        self.untouched()
+
+    def test_s0_h_then_known_stop_then_ordinary_successor(self):
+        import copy,time
+        h=self.h;c=self.c;l=self.l
+        self.make_grant();self.assertEqual(self.reconcile(),l.S0_H_KIND)
+        inputs=h.b.inputs
+        inputs.clear();inputs.update(copy.deepcopy(self.grant['inputs']))
+        h.b.six_path=self.package/'clients/observe_dev003_six_rev15.py'
+        q=dict(self.old['qualification'],package_sha256=self.package_sha,inputs_sha256=c.digest(inputs),
+               external_head='e'*40,external_tree='f'*40,external_index_sha256='1'*64,
+               stop_recovery_design=l.S0_H_DESIGN,record_known_stop=True,
+               standards=l.H1_PR_URL+'#pullrequestreview-301',spec=l.H1_PR_URL+'#pullrequestreview-302')
+        session=h.b.session
+        session.update(inputs_sha256=c.digest(inputs),qualification_sha256=c.digest(q),expires_epoch=int(time.time())+3600)
+        owner=dict(self.old['owner'],inputs_sha256=c.digest(inputs),qualification_sha256=c.digest(q),
+                   expires_epoch=session['expires_epoch'],approval_ref=l.H1_PR_URL+'#issuecomment-301',
+                   stop_recovery_design=l.S0_H_DESIGN,record_known_stop=True)
+        session['owner_decision_sha256']=c.digest(owner)
+        bundle={'session':session,'inputs':inputs,'owner':owner,'qualification':q,'legacy':self.old['legacy']}
+        bundle_path=self.root/'new-normal.json';c.save(bundle_path,bundle)
+        a=h.a;old_note=a.note;paths=dict(a.paths)
+        h.patch(l,'verify_pins',lambda *a,**kw:paths)
+        a.__dict__.pop('check_immutable',None)
+        l.LocalAdapter.__init__(a,self.root,self.coord,bundle,c.digest(bundle),self.package,self.package_sha,bundle_path)
+        a.note=old_note;a.enable_stop_recovery();h.b.stop_recovery_authorized=True
+        for name in ('preflight','bind_run','g05','initialize_git','first_install','before_phase',
+                     'after_phases','after_failure','after_stop','before_mixed_checkpoint','check_immutable'):
+            setattr(h.b,name,getattr(a,name))
+        h.client.o1_launch=h.o.launch
+        h.patch(six,'operator_admission',h.client.admit)
+        def decline(route,case):
+            if route=='SIX-to-MIXED':raise six.AdmissionDeclined('STOP')
+            h.client.admit(route,case)
+        h.b.six['operator_admission']=decline
+        h.patch(l,'note',lambda prompt:l.STOP_NOTE_PREFIX+'Inert original closure and current compatible effects confirmed.'
+                if 'STOP_CURRENT_FACTS_CONFIRMED:' in prompt else old_note)
+        self.assertEqual(h.b.execute('r3'),l.STOP_KIND)
+        r3=self.coord/'runs/r3'
+        self.assertEqual(list((r3/'prior-generated').iterdir()),[])
+        rec,outputs,sample=l.history(self.coord,{},return_h1=True)
+        self.assertEqual(set(rec),{'r1','r2','r3'})
+        self.assertIn('go-project/bin/app',outputs)
+        self.assertEqual(outputs['go-project/bin/app'],sample['go-project/bin/app']['bytes'])
+        h.b.six['operator_admission']=h.client.admit
+        self.assertEqual(h.b.execute('r4'),'COMPLETED')
+        r4=self.coord/'runs/r4'
+        self.assertEqual(l.h1_archive_sample(r4,l.original_preflight(r4,c.read_start(r4))),sample)
+        self.assertEqual(set(l.history(self.coord,{})[0]),{'r1','r2','r3','r4'})
+        self.assertEqual(c.read(self.path/'terminal.json'),self.terminal)
 
     def test_generic_note_does_not_fix_missing_original_observation(self):
         self.evidence['payload']['scope_confirmed']=False;self.put_evidence()

@@ -1602,6 +1602,10 @@ def s0_h_original_prefix(coordinator,old_bundle_path):
                         actual_qualification='BLOCKED_ORIGINAL_OPERATION_UNRESOLVED')
 
 
+class OriginalOperationUnresolved(ValueError):
+    """No affirmative original-operation settlement; never a new grant."""
+
+
 S0_H_OPERATION_SCHEMA='S0_H_ORIGINAL_OPERATION_EVIDENCE_V1'
 S0_H_OPERATION_GRADES=('FIRSTHAND_ATTESTATION','RETAINED_RECORD')
 S0_H_OPERATION_VARIANTS=('FIRST_ADMISSION_NOT_GRANTED','ORIGINAL_OPERATION_CESSATION_OBSERVED')
@@ -1743,7 +1747,11 @@ def s0_h_candidate_locked(coordinator,domain,entries,hlocks,locks,old_path,old_s
                           package,package_sha,when,*,resolved=False):
     """Reconstruct the complete exact original proof and separate new inputs."""
     prepared=coordinator.parent
-    old_path=h1_private_child(prepared,str(old_path));operation_path=h1_private_child(prepared,str(operation_path))
+    old_path=h1_private_child(prepared,str(old_path))
+    try:
+        operation_path=h1_private_child(prepared,str(operation_path))
+    except (OSError,ValueError,TypeError):
+        raise OriginalOperationUnresolved('S0_H_ACTUAL_QUALIFICATION=BLOCKED_ORIGINAL_OPERATION_UNRESOLVED') from None
     package=h1_private_child(prepared,str(package))
     proof=s0_h_prefix_locked(coordinator,old_path,domain,entries,hlocks,locks,resolved=resolved)
     old,old_sample=h1_json(old_path)
@@ -1757,7 +1765,10 @@ def s0_h_candidate_locked(coordinator,domain,entries,hlocks,locks,old_path,old_s
               'S0-H separate new immutable package required')
     package_sample=stop_package_sample(package,package_sha)
     inputs=dict(old['inputs'],package_sha256=package_sha,six_path=str(package/'clients/observe_dev003_six_rev15.py'))
-    operation,operation_sample=s0_h_validate_operation(coordinator,proof,operation_path,operation_sha,when)
+    try:
+        operation,operation_sample=s0_h_validate_operation(coordinator,proof,operation_path,operation_sha,when)
+    except (OSError,ValueError,KeyError,TypeError) as exc:
+        raise OriginalOperationUnresolved('S0_H_ACTUAL_QUALIFICATION=BLOCKED_ORIGINAL_OPERATION_UNRESOLVED') from None
     if operation['retained_record'] is not None:
         c.require(Path(operation['retained_record']['path']) not in (old_path,package,old_package,operation_path),
                   'S0-H retained original witness alias')
@@ -1845,7 +1856,8 @@ def s0_h_grant_context(coordinator,domain,entries,hlocks,locks,grant_path,grant_
               and q['external']==scope['new_external'] and q['operation_sha256']==scope['operation_sha256']
               and stop_ref(q['candidate_ref'],'issuecomment')
               and all(stop_ref(q[k],'pullrequestreview') for k in ('standards','spec')) and q['standards']!=q['spec']
-              and not {q['standards'],q['spec']} & {H1_PR_URL+'#pullrequestreview-6302552241',H1_PR_URL+'#pullrequestreview-6302934274'},
+              and not {q['standards'],q['spec']} & {H1_PR_URL+'#pullrequestreview-6302552241',H1_PR_URL+'#pullrequestreview-6302934274',
+                  H1_PR_URL+'#pullrequestreview-6294434657',H1_PR_URL+'#pullrequestreview-6294432884'},
               'S0-H actual exact-code and original-operation qualification required')
     c.require(set(owner)=={'decision','scope_sha256','qualification_sha256','operation_sha256',
                           'trusted_toolchain_sha256','risk_accepted','historical_launch_uncertainty_accepted','approval_ref'}

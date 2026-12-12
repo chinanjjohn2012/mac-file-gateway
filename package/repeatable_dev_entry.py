@@ -261,8 +261,8 @@ def main(argv=None):
     reconcile=sub.add_parser('reconcile'); reconcile.add_argument('--run-id',required=True)
     h1=sub.add_parser('reconcile-h1'); h1.add_argument('--run-id',required=True)
     s0q=sub.add_parser('qualify-s0-h')
-    s0q.add_argument('--operation-evidence',required=True,type=Path)
-    s0q.add_argument('--operation-sha256',required=True)
+    s0q.add_argument('--operation-evidence',type=Path)
+    s0q.add_argument('--operation-sha256')
     s0=sub.add_parser('reconcile-s0-h'); s0.add_argument('--run-id',required=True)
     start=sub.add_parser('run'); start.add_argument('--run-id',required=True)
     child=sub.add_parser('phase'); child.add_argument('--run-id',required=True); child.add_argument('--phase',choices=('SIX','MIXED'),required=True); child.add_argument('--lock-fd',type=int,required=True)
@@ -289,7 +289,14 @@ def main(argv=None):
         return 0
     if args.mode=='qualify-s0-h':
         need(set(bundle)=={'session','inputs','owner','qualification','legacy'},'exact original normal bundle required')
-        candidate=local.s0_h_qualify(coord,args.bundle,args.bundle_sha256,args.operation_evidence,args.operation_sha256,root,args.package_sha256)
+        if args.operation_evidence is None or args.operation_sha256 is None:
+            print('S0_H_ACTUAL_QUALIFICATION=BLOCKED_ORIGINAL_OPERATION_UNRESOLVED; NATIVE=NOT_RUN; NO_WRITE')
+            return 2
+        try:
+            candidate=local.s0_h_qualify(coord,args.bundle,args.bundle_sha256,args.operation_evidence,args.operation_sha256,root,args.package_sha256)
+        except local.OriginalOperationUnresolved:
+            print('S0_H_ACTUAL_QUALIFICATION=BLOCKED_ORIGINAL_OPERATION_UNRESOLVED; NATIVE=NOT_RUN; NO_WRITE')
+            return 2
         print('S0_H_QUALIFICATION_CANDIDATE_ONLY SHA256='+candidate['candidate_sha256']+
               ' FACTS_SHA256='+candidate['facts_sha256']+' OBSERVED_EPOCH='+str(candidate['observed_epoch'])+
               ' NATIVE=NOT_RUN NO_WRITE')

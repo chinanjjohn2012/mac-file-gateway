@@ -325,6 +325,102 @@ def diagnostic_snapshot(exc, *, phase, stage, route=None, case=None, completed=0
             "categories": categories, "truncated": truncated, "unavailable": unavailable}
 
 
+class ListenerLifespanWitness:
+    """Observe the actual ASGI lifespan of this listener, not a second app.
+
+    Uvicorn may catch lifespan exceptions internally and set both Events in
+    finally. Event setting or a normal Server.run return alone is not proof
+    that the original app actually completed startup and shutdown.
+    """
+    def __init__(self, app, shutdown_requested):
+        self.app = app
+        self.shutdown_requested = shutdown_requested
+        self.stage = "NEW"
+        self.failed = False
+        self.returned = False
+
+    async def observe(self, scope, receive, send):
+        # Preserve the original HTTP/MCP application and exact arguments.
+        if scope["type"] != "lifespan":
+            return await self.app(scope, receive, send)
+        if self.stage != "NEW":
+            self.failed = True
+            raise RuntimeError("Duplicate listener lifespan")
+        self.stage = "AWAIT_STARTUP"
+
+        async def observed_receive():
+            try:
+                message = await receive()
+                kind = message.get("type")
+                if kind == "lifespan.startup" and self.stage == "AWAIT_STARTUP":
+                    self.stage = "STARTUP"
+                elif (kind == "lifespan.shutdown" and self.stage == "STARTED"
+                        and self.shutdown_requested() is True):
+                    self.stage = "SHUTDOWN"
+                else:
+                    self.failed = True
+                return message
+            except BaseException:
+                self.failed = True
+                raise
+
+        async def observed_send(message):
+            try:
+                kind = message.get("type")
+                next_stage = None
+                if kind == "lifespan.startup.complete" and self.stage == "STARTUP":
+                    next_stage = "STARTED"
+                elif kind == "lifespan.shutdown.complete" and self.stage == "SHUTDOWN":
+                    next_stage = "SHUTDOWN_COMPLETE"
+                else:
+                    # Includes explicit failure, duplicate or out-of-order
+                    # messages. Do not log their arbitrary payloads.
+                    self.failed = True
+                await send(message)
+                if next_stage is not None:
+                    self.stage = next_stage
+            except BaseException:
+                self.failed = True
+                raise
+
+        try:
+            await self.app(scope, observed_receive, observed_send)
+        except BaseException:
+            self.failed = True
+            raise
+        else:
+            self.returned = True
+            if self.stage != "SHUTDOWN_COMPLETE":
+                self.failed = True
+
+    def ready(self):
+        return self.stage == "STARTED" and not self.failed and not self.returned
+
+    def closed(self):
+        return self.stage == "SHUTDOWN_COMPLETE" and not self.failed and self.returned
+
+
+def listener_lifespan_status(server, *, closed):
+    """Require the supported lifespan-on outcome, fail closed if unavailable.
+
+    The application witness supplies positive protocol completion; this
+    separate check refuses library-internal failure/forced exit, even if an
+    application completion message has already been seen.
+    """
+    try:
+        lifespan = server.lifespan
+        return (server.config.lifespan == "on"
+                and server.force_exit is False
+                and lifespan.startup_failed is False
+                and lifespan.shutdown_failed is False
+                and lifespan.error_occurred is False
+                and lifespan.should_exit is False
+                and lifespan.startup_event.is_set() is True
+                and lifespan.shutdown_event.is_set() is closed)
+    except (AttributeError, TypeError):
+        return False
+
+
 def save_diagnostic(control, value, terminal_name):
     """Separate, exclusive, run/phase/raw-terminal-bound diagnostic record."""
     if not getattr(control, "diagnostics_v11", False):
@@ -542,14 +638,18 @@ def run(control, prepared_root: Path) -> None:
     listener_result = None
     listener_shutdown_requested = False
     listener_completed = False
+    lifespan_witness = None
     qualified_listener = getattr(control,"stop_recovery_v11",False)
 
     def listener_target(server, sockets):
         nonlocal listener_result
         try:
             server.run(sockets=sockets)
-            if not (listener_shutdown_requested and server.should_exit and server.started):
-                raise RuntimeError("Listener returned without the expected shutdown")
+            if not (listener_shutdown_requested and server.should_exit is True
+                    and server.started is True and lifespan_witness is not None
+                    and lifespan_witness.closed()
+                    and listener_lifespan_status(server, closed=True)):
+                raise RuntimeError("Listener lifespan normal shutdown not established")
             listener_result = (True,None,None)
         except BaseException as exc:
             # Do not hand raw exceptions/tracebacks across threads and do not
@@ -568,7 +668,10 @@ def run(control, prepared_root: Path) -> None:
 
     def require_listener_ready():
         if (thread is None or not thread.is_alive() or not server.started
-                or (qualified_listener and listener_result is not None)):
+                or (qualified_listener and (listener_result is not None
+                    or server.should_exit is not False
+                    or lifespan_witness is None or not lifespan_witness.ready()
+                    or not listener_lifespan_status(server, closed=False)))):
             raise RuntimeError("Listener no longer ready")
 
     token = secrets.token_urlsafe(32)  # fresh synthetic local-only token; never print
@@ -757,6 +860,9 @@ def run(control, prepared_root: Path) -> None:
         stage = "SERVICE_SETUP"
         service = WorkspaceService(parse_workspace_config(config(root, prepared_root)), config_dir=root / "private")
         app = create_multi_app(service, port=PORT, token=token, enable_mcp=True)
+        if qualified_listener:
+            lifespan_witness = ListenerLifespanWitness(app, lambda: listener_shutdown_requested)
+            app = lifespan_witness.observe
         server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=PORT,
             lifespan="on", access_log=False, proxy_headers=False, log_level="warning"))
         if qualified_listener:

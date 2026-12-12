@@ -437,7 +437,8 @@ def record_intent(control, route, case, index):
     if not getattr(control,"stop_recovery_v11",False):
         return
     import repeatable_dev_control as c
-    c.require(control.phase=="SIX","wrong intent phase")
+    c.require(control.phase=="SIX" and not os.path.lexists(control.path/"six-stop.json"),
+              "wrong intent phase or existing stop candidate")
     prefix=verified_prefix(control,index-1)
     control.reserve()
     c.save(control.path/intent_name(index),

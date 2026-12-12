@@ -75,6 +75,15 @@ class StopRecoveryInteraction(unittest.TestCase):
         self.assertTrue(value['truncated'])
         self.assertLessEqual(len(value['categories']), 16)
 
+    def test_factual_note_and_action_tokens_are_distinct(self):
+        import repeatable_dev_local as l
+        with patch.object(sys.stdin,'isatty',return_value=True):
+            for value in ('CONTINUE','STOP','continue','', 'continue please'):
+                with self.subTest(value=value),patch('builtins.input',return_value=value),self.assertRaises(ValueError):
+                    l.note('actual facts')
+            with patch('builtins.input',return_value='Inert actual factual observation of current effects.'):
+                self.assertIn('factual observation',l.note('actual facts'))
+
     def test_unknown_stage_is_rejected_not_logged(self):
         with self.assertRaises(ValueError):
             six.diagnostic_snapshot(RuntimeError('x'), phase='SIX', stage='SECRET_URL', completed=0)
@@ -796,6 +805,7 @@ class StopRecoveryLive(unittest.TestCase):
 
 
     def test_invalid_after18_action_never_enters_mixed(self):
+        self.decline_at=None
         def decline(route,case):
             if route=='SIX-to-MIXED':
                 raise six.AdmissionDeclined('NON_CONTINUE')
@@ -835,3 +845,63 @@ class StopRecoveryLive(unittest.TestCase):
     def test_extra_intent_during_final_note_refused(self):
         self.mutate=lambda:self.c.save(self.path/'six-intent-99.json',{'inert':'unexpected'})
         self.unresolved()
+
+
+    def test_existing_six_stop_cannot_be_used_for_mixed_entry(self):
+        self.decline_at=None
+        def incorrect_continue(control,oracle):
+            oracle['record_before_mixed_stop'](control)
+            return True
+        self.b.before_mixed_checkpoint=incorrect_continue
+        with self.assertRaises((ValueError,RuntimeError)):
+            self.execute()
+        self.assertTrue((self.path/'six-stop.json').exists())
+        self.assertFalse((self.path/'mixed-entry.json').exists())
+        self.assertFalse((self.path/'run-proof.json').exists())
+
+    def test_mixed_first_gate_decline_is_unknown_and_diagnostic_only(self):
+        self.decline_at=None
+        def decline(route,case):
+            if route=='MIXED':
+                raise six.AdmissionDeclined('EOF')
+            self.client.admit(route,case)
+        self.b.six['operator_admission']=decline
+        self.assertEqual(self.execute(),'UNKNOWN')
+        c=self.c
+        self.assertFalse((self.path/'mixed-start.json').exists())
+        self.assertFalse((self.path/'run-proof.json').exists())
+        self.assertFalse((self.path/'six-stop.json').exists())
+        raw=c.read(self.path/'mixed-diagnostic.json')['raw']
+        self.assertEqual(raw['stage'],'ADMISSION')
+        self.assertEqual(raw['terminal_sha256'],c.digest(c.read(self.path/'mixed-terminal.json')))
+        self.assertFalse((self.path/'mixed-native-s1.json').exists())
+
+    def test_nested_receipt_role_failure_is_not_qualified_progress(self):
+        self.decline_at=None
+        original=self.c.Run.record_child_roles
+        def fail(control,name,raw):
+            if name=='Direct-S1.json':
+                raise ExceptionGroup('SENSITIVE group',[ValueError('SENSITIVE role'),TimeoutError('SENSITIVE timeout')])
+            return original(control,name,raw)
+        with patch.object(self.c.Run,'record_child_roles',fail):
+            self.assertEqual(self.execute(),'UNKNOWN')
+        raw=self.c.read(self.path/'six-diagnostic.json')['raw']
+        self.assertEqual(raw['stage'],'RECEIPT_ROLE_QUALIFICATION')
+        self.assertEqual(raw['categories'],['ValueError','TimeoutError'])
+        self.assertEqual(raw['last_verified_six_row'],0)
+        self.assertNotIn('SENSITIVE',json.dumps(raw))
+        self.assertFalse((self.path/'six-intent-02.json').exists())
+
+    def test_nested_cleanup_exception_retains_unknown(self):
+        def decline(route,case):
+            def fail_close():
+                raise ExceptionGroup('SENSITIVE group',[RuntimeError('SENSITIVE close'),ValueError('SENSITIVE value')])
+            self.client.services[-1].close=fail_close
+            raise six.AdmissionDeclined('STOP')
+        with patch.object(six,'operator_admission',decline),self.assertRaises(ExceptionGroup):
+            self.execute()
+        raw=self.c.read(self.path/'six-diagnostic.json')['raw']
+        self.assertEqual(raw['stage'],'PHASE_CLOSE')
+        self.assertEqual(raw['categories'],['RuntimeError','ValueError'])
+        self.assertNotIn('SENSITIVE',json.dumps(raw))
+        self.assertFalse((self.path/'run-proof.json').exists())

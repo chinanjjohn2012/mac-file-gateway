@@ -2066,7 +2066,7 @@ def stop_original_proof(path,start,when,*,post=None,extra=()):
     diagnostic=None
     if count==18:
         c.require(stop==dict(base,stage='BEFORE_MIXED',reason='STOP',route=None,case=None),'stop invalid after-SIX gate')
-        c.require(mixed['six_receipts'](view,six,Path(bundle['inputs']['six_path']))==view.six_hashes(),
+        c.require(mixed['six_receipts'](view,six,Path(bundle['inputs']['six_path']),checkpoint_only=True)==view.six_hashes(),
                   'stop complete SIX oracle drift')
     elif stop.get('reason')=='PRE_REQUEST_FAILURE':
         c.require(count==0 and stop.get('stage') in six['PRE_FIRST_STAGES'],'stop not a pre-first request stage')

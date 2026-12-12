@@ -277,7 +277,7 @@ def execute(coordinator, session, run_id, prepared_root, expected_venv_sha,
             require(hashes == control.six_hashes(), "SIX predecessor drift")
             if getattr(adapter,'stop_recovery_authorized',False):
                 if not adapter.before_mixed_checkpoint(control,six):
-                    require(mixed["six_receipts"](control,six,six_path)==hashes,"SIX checkpoint predecessor drift")
+                    require(mixed["six_receipts"](control,six,six_path,checkpoint_only=True)==hashes,"SIX checkpoint predecessor drift")
                     return adapter.after_stop(control)
             adapter.before_phase(control, "MIXED")
             require(mixed["six_receipts"](control, six, six_path) == hashes, "SIX changed before MIXED")

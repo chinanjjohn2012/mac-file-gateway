@@ -720,6 +720,7 @@ class Run:
             require(set(evidence) == {"binding", "setup_sha256"} and
                     is_digest(evidence["setup_sha256"]), "setup evidence missing")
         else:
+            require(not os.path.lexists(self.path/"six-stop.json"),"SIX stop forbids MIXED entry")
             require(set(evidence) == {"binding", "six_hashes"} and
                     type(evidence["six_hashes"]) is dict and
                     set(evidence["six_hashes"]) == SIX_FILES and

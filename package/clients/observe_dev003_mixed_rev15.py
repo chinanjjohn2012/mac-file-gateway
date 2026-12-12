@@ -19,7 +19,7 @@ import time
 
 HEAD = "033827f02aa63ea39bac962bab80d17d58760caa"
 TREE = "102cdd23d1fdaf2889761fd146cde67c9f851965"
-SIX_SHA256 = "5ba330c5727d2dcea7283fd471ef1682e848bc6fb520714fecb1188cbf1ca8a6"
+SIX_SHA256 = "f33161b88187c24eb7fdccca1587b9f93db78a6c7485d8baf7be170a0a319e5f"
 ROUTES = ("Direct", "REST", "MCP")
 S1 = ("S1", "py-direct", ("python", "-m", "pytest", "-q"))
 SAFE = "py-direct/safe.txt"
@@ -70,8 +70,9 @@ def receipt(path, control):
     return value["raw"], digest(raw)
 
 
-def six_receipts(control, six: dict, six_path: Path):
-    """Check all same-run preceding SIX18 raw receipts and unchanged oracle."""
+def six_receipts(control, six: dict, six_path: Path, *, checkpoint_only=False):
+    """Original full SIX oracle; a checkpoint check never admits MIXED."""
+    need(type(checkpoint_only) is bool,"invalid SIX verification purpose")
     reports = control.path
     expires_epoch = control.start["expires_epoch"]
     control.check_records()
@@ -128,11 +129,20 @@ def six_receipts(control, six: dict, six_path: Path):
             hashes[name] = raw_hash
     need(hashes == control.six_hashes(), "SIX receipt inventory mismatch")
     if "stop_recovery_contract" in start:
-        need(start["stop_recovery_contract"]==six["STOP_RECOVERY_CONTRACT"],
-             "unknown SIX intent contract")
-        six["verified_prefix"](control,18)
+        need(start["stop_recovery_contract"]==six["STOP_RECOVERY_CONTRACT"]
+             and terminal.get("service_closed") is True and terminal.get("context_exit_ok") is True,
+             "unknown SIX intent contract or incomplete close")
+        prefix=six["verified_prefix"](control,18)
+        if checkpoint_only:
+            from repeatable_dev_control import digest as canonical_digest
+            stop,_=receipt(reports/"six-stop.json",control)
+            need(stop=={"schema":"SIX_STOP_CANDIDATE_V1","phase":"SIX","stage":"BEFORE_MIXED",
+                 "reason":"STOP","count":18,"next_index":19,"route":None,"case":None,
+                 "prefix_sha256":canonical_digest(prefix)},"invalid completed SIX checkpoint")
+        else:
+            need(not os.path.lexists(reports/"six-stop.json"),"existing SIX stop forbids MIXED")
     else:
-        need(not getattr(control,"stop_recovery_v11",False)
+        need(not checkpoint_only and not getattr(control,"stop_recovery_v11",False)
              and not any(p.name.startswith("six-intent-") for p in reports.iterdir()),
              "missing SIX intent contract")
     return hashes
@@ -220,6 +230,8 @@ def run(control, prepared_root: Path, *, six: dict, six_path: Path):
         need(path.parent == reports, "Wrong receipt directory")
         control.record_mixed(path.name, data)
     def check_budget(stage):
+        if getattr(control,"stop_recovery_v11",False):
+            need(not os.path.lexists(reports/"six-stop.json"),"SIX stop forbids MIXED effects")
         if hasattr(control,"admission_check"):
             control.admission_check(mixed_stage=stage)
         control.reserve()
@@ -227,13 +239,29 @@ def run(control, prepared_root: Path, *, six: dict, six_path: Path):
             control.require_during_observation()
         need(time.monotonic() + 300 <= deadline and time.time() + 300 <= expires_epoch,
              "MIXED budget reserve insufficient")
-    check_budget("INITIAL")
-    need(private_bytes(workspace / SAFE, 64) == b"INITIAL\n"
-         and not os.path.lexists(workspace / STARTED)
-         and not os.path.lexists(workspace / SAW), "MIXED fixture not fresh")
-    print(six["action_label"](control, "MIXED", S1), flush=True)
-    six["operator_admission"]("MIXED", S1)
-    check_budget("INITIAL")
+    stage="CLIENT_SETUP"
+    try:
+        check_budget("INITIAL")
+        need(private_bytes(workspace / SAFE, 64) == b"INITIAL\n"
+             and not os.path.lexists(workspace / STARTED)
+             and not os.path.lexists(workspace / SAW), "MIXED fixture not fresh")
+        stage="ADMISSION"
+        print(six["action_label"](control, "MIXED", S1), flush=True)
+        six["operator_admission"]("MIXED", S1)
+        check_budget("INITIAL")
+    except BaseException as exc:
+        if not getattr(control,"stop_recovery_v11",False):
+            raise
+        # MIXED partial or initial declines are never a known SIX stop.
+        # No service was constructed. No invented MIXED start or effects.
+        save(reports/"mixed-terminal.json",{"terminal":"UNKNOWN","phases":[],
+            "error_class":six["exception_category"](exc),"service_closed":False,
+            "overlap_witnessed":False,"native_s1":"NOT_QUALIFIED",
+            "historical_unknown_native":"NOT_RUN","descendant_cleanup":"NOT_PROVEN",
+            "source_closure":"NOT_EXHAUSTIVELY_ATTESTED","formal_acceptance":"NOT_RUN"})
+        six["save_diagnostic"](control,six["diagnostic_snapshot"](exc,phase="MIXED",stage=stage,
+            route="MIXED",case="S1",completed=18),"mixed-terminal.json")
+        return
     os.umask(0o077)
     save(reports / "mixed-start.json", {"head": HEAD, "tree": TREE,
         "grade": "LOCAL_DEV_OBSERVATION", "expires_epoch": expires_epoch,
@@ -282,6 +310,14 @@ def run(control, prepared_root: Path, *, six: dict, six_path: Path):
             finally:
                 try:
                     control.finish_child_observation("mixed-native-s1.json")
+                except BaseException as exc:
+                    if not getattr(control,"stop_recovery_v11",False):
+                        raise
+                    # No unhandled thread traceback or after-group admission
+                    # on an unresolved original role observation.
+                    outcome.setdefault("error_class",six["exception_category"](exc))
+                    outcome.setdefault("diagnostic",six["diagnostic_snapshot"](
+                        exc,phase="MIXED",stage="RECEIPT_ROLE_QUALIFICATION",route="MIXED-native",case="S1",completed=18))
                 finally:
                     done.set()
         thread = threading.Thread(target=native, daemon=False, name="DEV003-MIXED-S1")
@@ -308,7 +344,7 @@ def run(control, prepared_root: Path, *, six: dict, six_path: Path):
         while True:
             if done.is_set():
                 thread.join(timeout=135)
-                need(not thread.is_alive() and 'value' in outcome,'Native result unresolved')
+                need(not thread.is_alive() and 'value' in outcome and "error_class" not in outcome,'Native result unresolved')
                 result=outcome['value']
                 save(reports/'mixed-native-s1.json',{'request':six['arguments'](S1),'result':result})
                 save(reports/'mixed-owner-after.json',owner_snapshot(service,0))
@@ -332,7 +368,7 @@ def run(control, prepared_root: Path, *, six: dict, six_path: Path):
                      check_budget, during=True)
             phases.append("during")
             thread.join(timeout=135)
-            need(not thread.is_alive() and "value" in outcome, "Native result unresolved")
+            need(not thread.is_alive() and "value" in outcome and "error_class" not in outcome, "Native result unresolved")
             stage = "RECEIPT_ROLE_QUALIFICATION"
             result = outcome["value"]
             save(reports / "mixed-native-s1.json", {"request": six["arguments"](S1), "result": result})
@@ -353,17 +389,27 @@ def run(control, prepared_root: Path, *, six: dict, six_path: Path):
         error_class = six["exception_category"](exc)
         diagnostic = six["diagnostic_snapshot"](exc, phase="MIXED", stage=stage,
                                                  route=group, case="S1", completed=18)
+        if getattr(control,"stop_recovery_v11",False):
+            terminal="UNKNOWN"
     finally:
         # No new work, retry, signal, or forced cleanup. Natural completion
         # may outlast a failed waiter; never claim a descendant-tree cleanup.
-        if thread is not None and thread.is_alive():
-            thread.join(timeout=135)
-        if "value" in outcome and not os.path.lexists(reports / "mixed-native-s1.json"):
-            save(reports / "mixed-native-s1.json", {"request": six["arguments"](S1),
-                                                    "result": outcome["value"]})
-        control.discard_child_observation()
-        if "error_class" in outcome:
-            save(reports / "mixed-native-error.json", {"error_class": outcome["error_class"]})
+        cleanup_error=None
+        try:
+            if thread is not None and thread.is_alive():
+                thread.join(timeout=135)
+            if "value" in outcome and not os.path.lexists(reports / "mixed-native-s1.json"):
+                save(reports / "mixed-native-s1.json", {"request": six["arguments"](S1),
+                                                        "result": outcome["value"]})
+            control.discard_child_observation()
+            if "error_class" in outcome:
+                save(reports / "mixed-native-error.json", {"error_class": outcome["error_class"]})
+        except BaseException as exc:
+            if not getattr(control,"stop_recovery_v11",False):
+                raise
+            cleanup_error=exc;terminal="UNKNOWN"
+            error_class=six["exception_category"](exc)
+            diagnostic=six["diagnostic_snapshot"](exc,phase="MIXED",stage="PHASE_CLOSE",route=group,case="S1",completed=18)
         if service is not None and (thread is None or not thread.is_alive()):
             try:
                 service.close()
@@ -381,11 +427,13 @@ def run(control, prepared_root: Path, *, six: dict, six_path: Path):
             "native_s1": "OBSERVED_SUCCESS" if terminal == "COMPLETED" and closed else ("OBSERVED_FAILURE" if terminal=="FAILED" and closed else "NOT_QUALIFIED"),
             "historical_unknown_native": "NOT_RUN", "descendant_cleanup": "NOT_PROVEN",
             "source_closure": "NOT_EXHAUSTIVELY_ATTESTED", "formal_acceptance": "NOT_RUN"})
-        if "diagnostic" in outcome:
-            # Prefer the directly witnessed original invocation exception.
+        if "diagnostic" in outcome and (diagnostic is None or diagnostic["stage"]!="PHASE_CLOSE"):
+            # Preserve a directly observed close error, if any.
             diagnostic = outcome["diagnostic"]
         if diagnostic is not None:
             six["save_diagnostic"](control, diagnostic, "mixed-terminal.json")
+        if cleanup_error is not None:
+            raise cleanup_error
 
 
 if __name__ == "__main__":

@@ -343,9 +343,12 @@ def main(argv=None):
 if __name__=='__main__':
     try:
         raise SystemExit(main())
-    except (OSError,ValueError,KeyError,RuntimeError,EOFError,ExceptionGroup) as exc:
-        # Never expose an arbitrary subclass name, message or traceback.
+    except SystemExit:
+        raise
+    except BaseException as exc:
+        # Never expose arbitrary exception class names/messages/tracebacks.
         category=next((kind.__name__ for kind in (OSError,ValueError,KeyError,RuntimeError,EOFError,
-            FileNotFoundError,PermissionError,TimeoutError,ExceptionGroup) if type(exc) is kind),'OTHER')
+            FileNotFoundError,PermissionError,TimeoutError,TypeError,AssertionError,KeyboardInterrupt,
+            ExceptionGroup,BaseExceptionGroup) if type(exc) is kind),'OTHER')
         print('STOP_PRESERVE: '+category,file=sys.stderr)
         raise SystemExit(2)

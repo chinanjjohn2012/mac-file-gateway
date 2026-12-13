@@ -51,6 +51,10 @@ class SDKIdentityTests(unittest.TestCase):
         self.adapter=types.SimpleNamespace(inputs=self.inputs,prepared=self.prepared,
                                            package_root=self.pkg,bundle_path=None)
 
+    def grant(self,run_id='sdk1',approval=501):
+        return {'design':l.SDK_DESIGN,'run_id':run_id,
+                'approval_ref':l.H1_PR_URL+'#issuecomment-'+str(approval)}
+
     def sample(self,used=False):
         return {'identity_sha256':c.digest(self.expected),'name':'mcp','version':'2.3.0',
                 'metadata':copy.deepcopy(self.expected['metadata']),
@@ -99,9 +103,10 @@ class SDKIdentityTests(unittest.TestCase):
     def phase(self,phase='SIX',start=None,path=None):
         if start is None:
             path=self.root/'sdk1';path.mkdir(mode=0o700)
+            grant=self.grant()
             pre={'inputs':self.inputs,'inputs_sha256':c.digest(self.inputs),
-                 'sdk_preflight':self.expected,'reconciled':{},'prior_outputs':{}}
-            start={'run_id':'sdk1','session_sha256':'b'*64,'started_epoch':100,
+                 'sdk_preflight':self.expected,'one_use':grant,'reconciled':{},'prior_outputs':{}}
+            start={'run_id':'sdk1','session_sha256':'b'*64,'one_use':grant,'started_epoch':100,
                    'expires_epoch':200,'inputs_sha256':c.digest(self.inputs),
                    'preflight_sha256':c.digest(pre),'prior_effects_sha256':c.digest({})}
             c.save(path/'preflight.json',{'binding':c.run_binding(start),'raw':pre})
@@ -154,8 +159,13 @@ class SDKIdentityTests(unittest.TestCase):
         with self.assertRaises(ValueError):l.sdk_input_shape(bad)
 
     def test_authority_binds_identity_and_design(self):
-        auth={'bounded_acceptance_design':l.SDK_DESIGN,'sdk_identity_sha256':c.digest(self.expected)}
-        bundle={'inputs':self.inputs,'owner':dict(auth),'qualification':dict(auth)}
+        grant=self.grant()
+        auth={'bounded_acceptance_design':l.SDK_DESIGN,'sdk_identity_sha256':c.digest(self.expected),
+              'approved_run_id':grant['run_id']}
+        owner=dict(auth,approval_ref=grant['approval_ref']);q=dict(auth)
+        session={'one_use':grant,'owner_decision_sha256':c.digest(owner),
+                 'qualification_sha256':c.digest(q),'inputs_sha256':c.digest(self.inputs)}
+        bundle={'inputs':self.inputs,'owner':owner,'qualification':q,'session':session}
         self.assertEqual(l.verify_sdk_authority(bundle,required=True),self.expected)
         bundle['qualification']['sdk_identity_sha256']='f'*64
         with self.assertRaises(ValueError):l.verify_sdk_authority(bundle,required=True)
@@ -228,10 +238,11 @@ class SDKIdentityTests(unittest.TestCase):
         with self.assertRaises(ValueError):l.verify_sdk_phase_records(path,start,'SIX')
 
     def test_preflight_requires_original_actual_sdk_sample(self):
-        pre={'inputs_sha256':c.digest(self.inputs),'inputs':self.inputs,'sdk_preflight':self.expected,
+        grant=self.grant()
+        pre={'inputs_sha256':c.digest(self.inputs),'inputs':self.inputs,'sdk_preflight':self.expected,'one_use':grant,
              'host_sha256':'1'*64,'qualification_sha256':'2'*64,'owner_decision_sha256':'3'*64,
              'legacy_effects_sha256':'4'*64,'live_checks_sha256':'5'*64,'prior_outputs':{},'reconciled':{}}
-        session={k:pre[k] for k in ('inputs_sha256','host_sha256','qualification_sha256','owner_decision_sha256')}
+        session={k:pre[k] for k in ('inputs_sha256','host_sha256','qualification_sha256','owner_decision_sha256','one_use')}
         self.assertEqual(w.bound_preflight(pre,session,{}),c.digest(pre))
         pre.pop('sdk_preflight')
         with self.assertRaises(ValueError):w.bound_preflight(pre,session,{})
@@ -277,6 +288,324 @@ class SDKIdentityTests(unittest.TestCase):
                 self.fail('unbound prospective grant allocated START')
         self.assertEqual((b.coord/c.JOURNAL).read_bytes(),before)
         self.assertEqual(list((b.coord/'runs').iterdir()),[])
+
+
+    def one_use_fixture(self,run_id='sdk1'):
+        from test_repeatable_dev_workflow import WorkflowTests
+        b=WorkflowTests('test_repeat_success_with_fresh_layout_and_preserved_output')
+        b.setUp();self.addCleanup(b.doCleanups)
+        b.inputs.update(self.inputs)
+        b.session.update(inputs_sha256=c.digest(b.inputs),one_use=self.grant(run_id))
+        pre=dict(b.live,inputs=b.inputs,inputs_sha256=c.digest(b.inputs),
+                 sdk_preflight=self.expected,one_use=b.session['one_use'])
+        return b,pre
+
+    def allocate(self,b,pre,run_id,verify=None):
+        return c.new_run(b.coord,b.session,run_id,pre['reconciled'],c.digest(pre['inputs']),
+                         c.digest(pre),preflight_value=pre,
+                         verify_current=verify if verify is not None else lambda:c.digest(pre))
+
+    def assert_no_allocation(self,b,pre,run_id,reason):
+        ledger=(b.coord/c.JOURNAL).read_bytes()
+        dirs={p.name for p in (b.coord/'runs').iterdir()}
+        with self.assertRaisesRegex(ValueError,reason):
+            with self.allocate(b,pre,run_id):
+                self.fail('unexpected START')
+        self.assertEqual((b.coord/c.JOURNAL).read_bytes(),ledger)
+        self.assertEqual({p.name for p in (b.coord/'runs').iterdir()},dirs)
+
+    def test_wrong_id_and_mixed_schema_refuse_before_start(self):
+        b,pre=self.one_use_fixture()
+        self.assert_no_allocation(b,pre,'different','wrong approved prospective')
+        broken=dict(pre);broken.pop('one_use')
+        self.assert_no_allocation(b,broken,'sdk1','preflight/session')
+        broken=dict(pre,inputs={})
+        self.assert_no_allocation(b,broken,'sdk1','exact one-use')
+
+    def test_read_only_preflight_or_decline_does_not_consume(self):
+        b,pre=self.one_use_fixture()
+        self.assertEqual(w.bound_preflight(pre,b.session,{}),c.digest(pre))
+        self.assertEqual(w.bound_preflight(pre,b.session,{}),c.digest(pre))
+        with self.assertRaisesRegex(ValueError,'preflight changed'):
+            with self.allocate(b,pre,'sdk1',verify=lambda:'0'*64):
+                self.fail('declined preflight created START')
+        self.assertEqual((b.coord/c.JOURNAL).read_bytes(),b'')
+        self.assertEqual(list((b.coord/'runs').iterdir()),[])
+        with self.allocate(b,pre,'sdk1') as control:
+            self.assertEqual(control.start['one_use'],b.session['one_use'])
+            self.assertEqual(c.ledger_inventory(b.coord)['sdk1'].keys(),{'START'})
+            self.assertFalse((control.path/'effect-intent.json').exists())
+        self.assert_no_allocation(b,pre,'sdk1','already consumed')
+
+    def test_consumed_unresolved_grant_rewrapped_id_refused(self):
+        b,pre=self.one_use_fixture()
+        with self.allocate(b,pre,'sdk1'):
+            pass
+        # New wrapper, new run ID and changed session digest, same actual
+        # canonical approval locator. Refuse at START regardless of outcome.
+        b.session['one_use']=self.grant('sdk2')
+        pre=dict(pre,one_use=b.session['one_use'])
+        self.assert_no_allocation(b,pre,'sdk2','already consumed')
+
+    def test_expired_prospective_grant_no_start(self):
+        b,pre=self.one_use_fixture()
+        b.session['expires_epoch']=0
+        self.assert_no_allocation(b,pre,'sdk1','risk/expiry')
+
+    def test_noncanonical_owner_ref_rejected(self):
+        b,pre=self.one_use_fixture()
+        b.session['one_use']=dict(b.session['one_use'],approval_ref=l.H1_PR_URL+'#issuecomment-0501')
+        pre=dict(pre,one_use=b.session['one_use'])
+        self.assert_no_allocation(b,pre,'sdk1','invalid prospective one-use grant')
+
+
+class SDKLifecycleTests(unittest.TestCase):
+    """Real existing parent/worker/client/receipt/seal path, inert foreign seams.
+
+    Compose existing STOP/O1 fixtures, not a new launcher. The installed SDK
+    verifier is exercised against synthetic files by SDKIdentityTests; here
+    the synthetic sampler represents those selected identities while actual
+    worker callbacks, full original result oracles and the ledger stay real.
+    """
+    def setUp(self):
+        from test_stop_recovery_v11 import StopRecoveryLive
+        self.live=StopRecoveryLive('test_live_zero_stop_and_empty_sample')
+        self.live.setUp();self.addCleanup(self.live.doCleanups)
+        self.sdk=SDKIdentityTests('test_selected_binding_matches_original_entry')
+        self.sdk.setUp();self.addCleanup(self.sdk.doCleanups)
+        self.b=self.live.b;self.a=self.live.a;self.h=self.live.h
+        self.path=self.live.path
+        self.before_calls=list(self.live.client.calls)
+        self.samples=[];self.static_checks=0;self.fault=None
+        self.worker_phases=[]
+        self.bind_prospective()
+
+    def bind_prospective(self):
+        import repeatable_dev_entry as e
+        from clients import observe_dev003_six_rev15 as six
+        from clients import observe_dev003_mixed_rev15 as mixed
+        inputs=self.b.inputs
+        inputs['sdk_identity']=copy.deepcopy(self.sdk.expected)
+        for role,pin in self.sdk.inputs['pins'].items():
+            pin=copy.deepcopy(pin)
+            if role=='service_python':
+                pin.update(resolved=pin['path'],sha256='a'*64)
+            inputs['pins'][role]=pin
+        grant=self.sdk.grant('r2',501)
+        old=self.a.bundle;note=self.a.note
+        q=dict(old['qualification'],inputs_sha256=c.digest(inputs),
+               bounded_acceptance_design=l.SDK_DESIGN,sdk_identity_sha256=c.digest(self.sdk.expected),
+               approved_run_id='r2')
+        session=self.b.session
+        session.update(inputs_sha256=c.digest(inputs),qualification_sha256=c.digest(q),one_use=grant)
+        owner=dict(old['owner'],inputs_sha256=c.digest(inputs),qualification_sha256=c.digest(q),
+                   bounded_acceptance_design=l.SDK_DESIGN,sdk_identity_sha256=c.digest(self.sdk.expected),
+                   approved_run_id='r2',approval_ref=grant['approval_ref'])
+        session['owner_decision_sha256']=c.digest(owner)
+        bundle={'session':session,'inputs':inputs,'owner':owner,'qualification':q,'legacy':old['legacy']}
+        self.bundle_path=self.h.root/'sdk-normal-bundle.json';c.save(self.bundle_path,bundle)
+        def verify_selected(inputs,prepared,package_root=None,bundle_path=None):
+            if 'sdk_identity' in inputs:
+                self.assertEqual(l.verify_sdk_files(inputs,l.InstalledInputScope(
+                    prepared,package_root,bundle_path),required=True),self.sdk.expected)
+                self.static_checks+=1
+            # The other installed tool roles are the inherited inert H1 seam.
+            return {k:Path(pin['path']) for k,pin in inputs['pins'].items()}
+        self.h.patch(l,'verify_pins',verify_selected)
+        l.LocalAdapter.__init__(self.a,self.h.root,self.h.coord,bundle,c.digest(bundle),
+                                self.h.newpkg,self.h.new_sha,self.bundle_path)
+        self.a.note=note;self.a.enable_stop_recovery()
+        self.h.patch(e,'observe_service_runtime',
+                     lambda adapter:dict(e.expected_service_runtime(adapter),loaded=[]))
+        def sampler(adapter,*,before_use=False,actual_objects=None):
+            # Verify actual selected synthetic file bytes at every witness;
+            # modules themselves are the existing inert transport test doubles.
+            self.assertEqual(l.verify_sdk_files(adapter.inputs,l.InstalledInputScope(
+                adapter.prepared,adapter.package_root,adapter.bundle_path),required=True),self.sdk.expected)
+            if before_use:
+                self.assertEqual(actual_objects,{
+                    'mcp.client.session:ClientSession':sys.modules['mcp.client.session'].ClientSession,
+                    'mcp.client.streamable_http:streamable_http_client':sys.modules['mcp.client.streamable_http'].streamable_http_client,
+                    'httpx2:AsyncClient':sys.modules['httpx2'].AsyncClient})
+                if not any(x for x in self.samples if x[1]):
+                    self.assertFalse(list(self.path.glob('six-intent-*.json')))
+                    self.assertEqual(self.live.client.calls,self.before_calls)
+                    if self.fault=='pre-use':
+                        raise ValueError('inert SDK identity mismatch before use')
+            self.samples.append((self.a.control.phase,before_use))
+            return self.sdk.sample(before_use)
+        self.h.patch(l,'sdk_runtime_sample',sampler)
+        def dispatch(parent,prepared,phase):
+            self.assertGreater(self.static_checks,0,'pre-first-foreign static SDK check missing')
+            real_parent=os.getpid()
+            service=self.a.paths['service_python']
+            def fake_process(argv,**kw):
+                self.assertEqual(kw['pass_fds'],(parent.lock_fd,))
+                self.assertEqual(argv[0],str(service))
+                self.assertEqual(argv[argv.index('--run-id')+1],parent.start['run_id'])
+                self.assertEqual(argv[argv.index('--phase')+1],phase)
+                args=types.SimpleNamespace(lock_fd=parent.lock_fd,run_id=parent.start['run_id'],
+                                           phase=phase,package_sha256=self.h.new_sha)
+                def six_body(child,prepared):
+                    self.a.control=child
+                    return six.run(child,prepared)
+                def mixed_body(child,prepared,**kwargs):
+                    self.a.control=child
+                    return mixed.run(child,prepared,**kwargs)
+                six_ns=types.SimpleNamespace(**dict(vars(six),run=six_body))
+                mixed_ns=types.SimpleNamespace(**dict(vars(mixed),run=mixed_body))
+                self.worker_phases.append(phase)
+                # Same actual inherited physical FD; only process IDs and
+                # selected interpreter identity are synthetic, never a spawn.
+                with patch('os.getpid',return_value=real_parent+1),patch('os.getppid',return_value=real_parent), \
+                     patch.object(sys,'executable',str(service)),patch.object(sys,'prefix',str(service.parent.parent)), \
+                     patch.object(sys,'base_prefix','/inert/base'):
+                    try:
+                        e.worker(c,self.a,self.h.newpkg,args,six_ns,mixed_ns)
+                    finally:
+                        self.a.control=parent
+                if phase=='SIX' and self.fault=='lost-end':
+                    (parent.path/'six-sdk-end.json').unlink()
+                return types.SimpleNamespace(returncode=1 if phase=='SIX' and self.fault=='worker-failed' else 0)
+            with patch('subprocess.run',side_effect=fake_process):
+                e.dispatch(parent,self.a,self.h.newpkg,self.h.new_sha,
+                           self.bundle_path,c.digest(bundle),phase)
+        self.b.six['run']=lambda control,prepared:dispatch(control,prepared,'SIX')
+        self.b.mixed['run']=lambda control,prepared,**kwargs:dispatch(control,prepared,'MIXED')
+
+    def assert_consumed_after_terminal(self):
+        before=(self.h.coord/c.JOURNAL).read_bytes()
+        calls=list(self.live.client.calls)
+        with self.assertRaisesRegex(ValueError,'wrong approved prospective'):
+            self.b.execute('r3')
+        with self.assertRaisesRegex(ValueError,'already consumed'):
+            self.b.execute('r2')
+        # Rewrap the same actual approval reference in a distinct otherwise
+        # coherent prospective envelope. The locked old START must refuse it.
+        pre=self.a.preflight()
+        new=dict(self.a.session,one_use=self.sdk.grant('r3',501),
+                 owner_decision_sha256='a'*64)
+        pre=dict(pre,one_use=new['one_use'],owner_decision_sha256=new['owner_decision_sha256'])
+        with self.assertRaisesRegex(ValueError,'already consumed'):
+            with c.new_run(self.h.coord,new,'r3',pre['reconciled'],pre['inputs_sha256'],
+                           c.digest(pre),preflight_value=pre,verify_current=lambda:c.digest(pre)):
+                self.fail('consumed approval reallocated START')
+        self.assertFalse((self.h.coord/'runs/r3').exists())
+        self.assertEqual((self.h.coord/c.JOURNAL).read_bytes(),before)
+        self.assertEqual(self.live.client.calls,calls)
+
+    def test_complete_worker_dispatch_advance_and_seal(self):
+        self.live.decline_at=None
+        self.assertEqual(self.live.execute(),'COMPLETED')
+        self.assertEqual(self.worker_phases,['SIX','MIXED'])
+        start=c.read_start(self.path)
+        six=l.verify_sdk_phase_records(self.path,start,'SIX')
+        mixed=l.verify_sdk_phase_records(self.path,start,'MIXED')
+        self.assertEqual(len(six),3);self.assertEqual(len(mixed),2)
+        proof=c.read(self.path/'run-proof.json')['raw']
+        for name,digest in dict(six,**mixed).items():
+            self.assertEqual(proof['files'][name],digest)
+        self.assertEqual(c.read(self.path/'client-terminal.json')['raw']['observed_success_count'],18)
+        self.assertEqual(set(l.history(self.h.coord,{})[0]),{'r1','r2'})
+        self.assert_consumed_after_terminal()
+
+    def test_known_stop_preserves_original_prefix_seal_and_consumption(self):
+        self.live.assert_known(0)
+        self.assertEqual(self.worker_phases,['SIX'])
+        start=c.read_start(self.path)
+        sdk=l.verify_sdk_phase_records(self.path,start,'SIX')
+        proof=c.read(self.path/'run-proof.json')['raw']
+        self.assertEqual(proof['terminal'],l.STOP_KIND)
+        for name,digest in sdk.items():
+            self.assertEqual(proof['original']['records'][name]['bytes']['sha256'],digest)
+        self.assert_consumed_after_terminal()
+
+    def test_known_nonzero_keeps_original_failure_and_consumption(self):
+        self.live.decline_at=None
+        self.live.client.failure=('MCP','S1',{'exit_code':1,'stdout':'1 failed in 0.1s'})
+        self.assertEqual(self.live.execute(),'FAILED')
+        start=c.read_start(self.path)
+        proof=c.read(self.path/'run-proof.json')['raw']
+        self.assertEqual(proof['terminal'],'FAILED')
+        for name,digest in l.verify_sdk_phase_records(self.path,start,'SIX').items():
+            self.assertEqual(proof['files'][name],digest)
+        self.assertFalse((self.path/'mixed-entry.json').exists())
+        l.history(self.h.coord,{})
+        self.assert_consumed_after_terminal()
+
+    def assert_unsealed(self):
+        self.assertEqual(self.worker_phases,['SIX'])
+        for name in ('mixed-entry.json','run-proof.json','terminal.json'):
+            self.assertFalse((self.path/name).exists(),name)
+
+    def test_missing_end_after_real_worker_refuses_successor_and_seal(self):
+        self.live.decline_at=None;self.fault='lost-end'
+        with self.assertRaises((ValueError,OSError)):
+            self.live.execute()
+        self.assert_unsealed()
+        self.assertEqual(c.read(self.path/'client-terminal.json')['raw']['observed_success_count'],18)
+
+    def test_failed_phase_process_keeps_original_receipts_unsealed(self):
+        self.live.decline_at=None;self.fault='worker-failed'
+        with self.assertRaisesRegex(ValueError,'phase process failed'):
+            self.live.execute()
+        self.assert_unsealed()
+        self.assertEqual(c.read(self.path/'six-process.json')['raw']['returncode'],1)
+
+    def test_pre_use_mismatch_stops_before_requests(self):
+        self.live.decline_at=None;self.fault='pre-use'
+        with self.assertRaises((ValueError,OSError,RuntimeError)):
+            self.live.execute()
+        self.assert_unsealed()
+        self.assertFalse(list(self.path.glob('six-intent-*.json')))
+        self.assertEqual(self.live.client.calls,self.before_calls)
+
+
+class ExactFix003OracleTests(unittest.TestCase):
+    """Exact old immutable client bytes, synthetic old-grade original run only."""
+    def setUp(self):
+        from test_stop_recovery_v11 import StopRecoveryLive
+        self.live=StopRecoveryLive('test_live_zero_stop_and_empty_sample')
+        self.live.setUp();self.addCleanup(self.live.doCleanups)
+        self.live.decline_at=None
+        self.assertEqual(self.live.execute(),'COMPLETED')
+        self.path=self.live.path;self.start=c.read_start(self.path)
+        self.root=self.live.h.root/'fix003-test-oracle';self.root.mkdir(mode=0o700)
+        (self.root/'clients').mkdir(mode=0o700)
+        import repeatable_dev_fixtures as f
+        hashes={'clients/observe_dev003_six_rev15.py':'36a0cf58f7eb92c3e1a4276c23415896acf31df96fcab130d84da44c3173a8a2',
+                'clients/observe_dev003_mixed_rev15.py':'314191617e0867912f6b2b77f6f9cfb3ca21cd9d6f16300236d494cb0f3aaa8b'}
+        for rel,expected in hashes.items():
+            raw=(Path(__file__).resolve().parent/'historical_oracle_fix003'/Path(rel).name).read_bytes()
+            self.assertEqual(hashlib.sha256(raw).hexdigest(),expected)
+            f.write_new(self.root/rel,raw)
+        self.bundle={'inputs':dict(l.original_preflight(self.path,self.start)['inputs'],
+              package_sha256='ab40d3b4747ecd0468eae147b583e122c06fead3d93c3dbb26e7b91d31d63cc6',
+              six_path=str(self.root/'clients/observe_dev003_six_rev15.py'))}
+        self.record={'package_sample':{'files':{rel:{'bytes':{'sha256':digest}}
+                                             for rel,digest in hashes.items()}}}
+
+    def test_exact_old_oracle_and_drift_denial_without_promotion(self):
+        before={p.name:p.read_bytes() for p in self.path.iterdir() if p.is_file()}
+        calls=list(self.live.client.calls)
+        modules=tuple(sys.modules[n] for n in ('_rev15_six','_rev15_mixed'))
+        six,mixed=l.stop_client_oracles(self.bundle,self.record)
+        self.assertIsNot(six,vars(modules[0]));self.assertIsNot(mixed,vars(modules[1]))
+        view=l.H1ReadOnlyView(self.path,self.start)
+        self.assertEqual(mixed['six_receipts'](view,six,Path(self.bundle['inputs']['six_path'])),view.six_hashes())
+        self.assertEqual(l.verify_sdk_phase_records(self.path,self.start,'SIX'),{})
+        self.assertEqual(l.verify_sdk_phase_records(self.path,self.start,'MIXED'),{})
+        self.assertEqual(tuple(sys.modules[n] for n in ('_rev15_six','_rev15_mixed')),modules)
+        self.assertEqual(self.live.client.calls,calls)
+        self.assertEqual({p.name:p.read_bytes() for p in self.path.iterdir() if p.is_file()},before)
+        old=Path(self.bundle['inputs']['six_path']);old.write_bytes(old.read_bytes()+b'\n# inert drift\n')
+        with self.assertRaisesRegex(ValueError,'retained FIX-003 oracle drift'):
+            l.stop_client_oracles(self.bundle,self.record)
+
+    def test_old_schema_extra_sdk_witness_refused(self):
+        c.save(self.path/'six-sdk-start.json',{'binding':c.run_binding(self.start),'raw':{}})
+        with self.assertRaisesRegex(ValueError,'unexpected prospective SDK proof'):
+            l.history(self.live.h.coord,{})
 
 
 if __name__=='__main__':

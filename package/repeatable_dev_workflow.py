@@ -20,6 +20,10 @@ def bound_preflight(value, session, expected):
     keys = {"inputs_sha256", "host_sha256", "qualification_sha256",
             "owner_decision_sha256", "legacy_effects_sha256", "live_checks_sha256",
             "prior_outputs", "reconciled", "inputs"}
+    from repeatable_dev_control import check_one_use_preflight
+    grant=check_one_use_preflight(session,value)
+    if grant is not None:
+        keys.add('one_use')
     if type(value) is dict and type(value.get('inputs')) is dict and 'sdk_identity' in value['inputs']:
         keys.add('sdk_preflight')
         require(value.get('sdk_preflight')==value['inputs']['sdk_identity'],

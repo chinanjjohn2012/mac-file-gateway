@@ -525,18 +525,29 @@ def sdk_input_shape(inputs, *, required=False):
 
 def verify_sdk_authority(bundle, *, required=False):
     expected=sdk_input_shape(bundle['inputs'],required=required)
+    session=bundle['session']
+    grant=c.session_one_use(session)
+    c.require((grant is not None)==(expected is not None),'missing or mixed prospective one-use authorization')
     if expected is None:
         c.require('bounded_acceptance_design' not in bundle['owner']
                   and 'bounded_acceptance_design' not in bundle['qualification']
                   and 'sdk_identity_sha256' not in bundle['owner']
-                  and 'sdk_identity_sha256' not in bundle['qualification'],
+                  and 'sdk_identity_sha256' not in bundle['qualification']
+                  and 'approved_run_id' not in bundle['owner']
+                  and 'approved_run_id' not in bundle['qualification'],
                   'mixed legacy and prospective SDK authorization')
     else:
         for key in ('owner','qualification'):
             item=bundle[key]
             c.require(item.get('bounded_acceptance_design')==SDK_DESIGN
-                      and item.get('sdk_identity_sha256')==c.digest(expected),
+                      and item.get('sdk_identity_sha256')==c.digest(expected)
+                      and item.get('approved_run_id')==grant['run_id'],
                       'exact prospective SDK authorization/qualification missing')
+        c.require(bundle['owner'].get('approval_ref')==grant['approval_ref']
+                  and c.digest(bundle['owner'])==session['owner_decision_sha256']
+                  and c.digest(bundle['qualification'])==session['qualification_sha256']
+                  and c.digest(bundle['inputs'])==session['inputs_sha256'],
+                  'prospective grant/Owner/input binding mismatch')
     return expected
 
 
@@ -824,9 +835,11 @@ def original_preflight(path,start):
               and c.digest(pre['reconciled'])==start['prior_effects_sha256']
               and type(pre['prior_outputs']) is dict,'historical preflight binding mismatch')
     sdk=sdk_input_shape(pre['inputs'])
-    c.require((sdk is None and 'sdk_preflight' not in pre)
-              or (sdk is not None and pre.get('sdk_preflight')==sdk),
-              'original SDK preflight binding mismatch')
+    c.require((sdk is None and 'sdk_preflight' not in pre and 'one_use' not in pre and 'one_use' not in start)
+              or (sdk is not None and pre.get('sdk_preflight')==sdk
+                  and 'one_use' in start and pre.get('one_use')==c.one_use_grant(start['one_use'])
+                  and start['one_use']['run_id']==start['run_id']),
+              'original SDK preflight/one-use binding mismatch')
     return pre
 
 
@@ -2375,6 +2388,7 @@ def stop_bundle_context(coordinator,path,start,bundle_path,bundle_sha,when):
               and c.valid_session(session,coordinator,start['started_epoch'])==start['session_sha256']
               and c.valid_session(session,coordinator,when)==start['session_sha256']
               and start['expires_epoch']==min(start['started_epoch']+4800,session['expires_epoch'])
+              and start.get('one_use')==c.session_one_use(session)
               and pre['inputs']==inputs and pre['legacy_effects_sha256']==inputs['legacy_sha256']
               and all(pre[k]==session[k] for k in ('host_sha256','inputs_sha256','qualification_sha256','owner_decision_sha256'))
               and pre['live_checks_sha256']==c.digest({'note':history_record(path,'operator-note.json',c.run_binding(start))['note'],
@@ -2942,15 +2956,18 @@ class LocalAdapter:
 
     def preflight(self):
         self.check_immutable()
+        grant=c.session_one_use(self.session)
+        rid=getattr(self,'requested_run_id',None)
+        c.require(grant is None or rid is None or rid==grant['run_id'],'wrong approved prospective run ID')
         if self.note is None:
-            rid=getattr(self,'requested_run_id',None)
             self.note=note((f"run={rid} phase=SETUP: " if rid else "phase=PREFLIGHT: ")+'Current facts: actual prior effects compatible, no interference, continuing consent, selected runtime/Git inputs checked. Record factual note (or stop): ')
         reconciled,outputs=history(self.coordinator,self.bundle['legacy']['initial_outputs'])
         return {**{k:self.session[k] for k in ('inputs_sha256','host_sha256','qualification_sha256','owner_decision_sha256')},
                 'inputs':self.inputs,'legacy_effects_sha256':self.inputs['legacy_sha256'],
                 'live_checks_sha256':c.digest({'note':self.note,'reconciled':reconciled}),
                 'prior_outputs':outputs,'reconciled':reconciled,
-                **({'sdk_preflight':sdk_input_shape(self.inputs,required=True)} if 'sdk_identity' in self.inputs else {})}
+                **({'sdk_preflight':sdk_input_shape(self.inputs,required=True),
+                    'one_use':c.session_one_use(self.session)} if 'sdk_identity' in self.inputs else {})}
 
     def bind_run(self, control, current):
         self.control=control

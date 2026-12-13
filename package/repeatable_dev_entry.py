@@ -170,6 +170,9 @@ def dispatch(control,adapter,root,package_sha,bundle_path,bundle_sha,phase):
     """One child, one phase. Parent retains lock; child inherits same lock FD."""
     c=__import__('repeatable_dev_control')
     need(control.phase==phase and phase in ('SIX','MIXED'),'wrong dispatch phase')
+    grant=c.session_one_use(adapter.session)
+    need(control.start.get('one_use')==grant and (grant is None or grant['run_id']==control.start['run_id']),
+         'wrong prospective dispatch grant')
     adapter.check_immutable(); adapter.verify_phase_inputs(control,phase); verify_package(root,package_sha); control.reserve()
     local=__import__('repeatable_dev_local')
     sdk=local.sdk_input_shape(adapter.inputs)
@@ -204,7 +207,10 @@ def worker(c,adapter,root,args,six,mixed):
     run=adapter.coordinator/'runs'/args.run_id
     need(c.ID.fullmatch(args.run_id) is not None,'bad run ID')
     c.dir_identity(run)
-    start=c.read(run/'start.json'); phase=args.phase
+    start=c.read_start(run); phase=args.phase
+    grant=c.session_one_use(adapter.session)
+    need(start.get('one_use')==grant and (grant is None or grant['run_id']==args.run_id),
+         'wrong prospective worker grant')
     record=c.read(run/(phase.lower()+'-dispatch.json'))
     control=c.Run(run,start,c.domain_identity(adapter.coordinator))
     need(record['binding']==control.binding() and record['phase']==phase and record['parent_pid']==os.getppid() and record['lock_fd']==fd and record['domain']==control.domain,'dispatch mismatch')
@@ -351,6 +357,8 @@ def main(argv=None):
     # historical constructors and purpose-separated reconciliation stay disjoint.
     if args.mode in ('run','phase','preflight'):
         local.verify_sdk_authority(bundle,required=True)
+        if args.mode in ('run','phase'):
+            need(args.run_id==c.session_one_use(adapter.session)['run_id'],'wrong approved prospective run ID')
         adapter.enable_stop_recovery()
     if args.mode=='phase':
         worker(c,adapter,root,args,six,mixed); return 0

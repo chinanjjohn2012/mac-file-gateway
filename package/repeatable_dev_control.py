@@ -241,11 +241,62 @@ def resolution_record(path,start,entry):
     return value
 
 
+# V1.1 only: one prospective event. Preserve the old repeatable DEV schema.
+# The existing session digest and append-only START ledger bind consumption.
+ONE_USE_DESIGN = "be0f8d669c93d8fbcc1454a1ed05bb9fe7db6029"
+ONE_USE_APPROVAL = re.compile(r"https://github\.com/chinanjjohn2012/mac-file-gateway/pull/119#issuecomment-[1-9][0-9]{0,19}\Z")
+
+
+def one_use_grant(value):
+    require(type(value) is dict and set(value)=={'design','run_id','approval_ref'}
+            and value['design']==ONE_USE_DESIGN
+            and type(value['run_id']) is str and ID.fullmatch(value['run_id'])
+            and type(value['approval_ref']) is str and ONE_USE_APPROVAL.fullmatch(value['approval_ref']),
+            'invalid prospective one-use grant')
+    return value
+
+
+def session_one_use(session):
+    return one_use_grant(session['one_use']) if 'one_use' in session else None
+
+
+def check_one_use_preflight(session, value):
+    """Read-only schema and session/input binding, also under START lock."""
+    grant=session_one_use(session)
+    inputs=value.get('inputs') if type(value) is dict else None
+    prospective=type(inputs) is dict and 'sdk_identity' in inputs
+    require(prospective==(grant is not None),'prospective SDK session requires exact one-use grant')
+    if grant is None:
+        require(value is None or 'one_use' not in value,'mixed legacy/one-use preflight')
+        return None
+    sdk=inputs['sdk_identity']
+    require(type(sdk) is dict and sdk.get('profile')=='RC119_MCP_IDENTITY_V1'
+            and sdk.get('design')==ONE_USE_DESIGN and value.get('sdk_preflight')==sdk
+            and value.get('one_use')==grant and digest(inputs)==session['inputs_sha256']
+            and all(value.get(k)==session[k] for k in
+                    ('inputs_sha256','host_sha256','qualification_sha256','owner_decision_sha256')),
+            'prospective preflight/session identity mismatch')
+    return grant
+
+
+def refuse_consumed_one_use(coordinator, entries, session_sha, grant):
+    """Called while the existing physical coordinator lock is held."""
+    if grant is None:
+        return
+    for rid in entries:
+        prior=read_start(coordinator/'runs'/rid)
+        old=prior.get('one_use')
+        require(prior['session_sha256']!=session_sha
+                and (old is None or old['approval_ref']!=grant['approval_ref']),
+                'prospective session or Owner approval already consumed')
+
+
 def valid_session(session, coordinator, now):
     keys = {"design", "head", "tree", "uid", "host_sha256", "coordinator",
             "coordinator_identity", "inputs_sha256", "qualification_sha256",
             "owner_decision_sha256", "expires_epoch", "risk_accepted"}
-    require(type(session) is dict and set(session) == keys, "invalid session fields")
+    require(type(session) is dict and set(session) in (keys,keys|{'one_use'}), "invalid session fields")
+    session_one_use(session)
     require(session["design"] == DESIGN and session["head"] == HEAD and session["tree"] == TREE,
             "source/contract mismatch")
     require(type(session["uid"]) is int and session["uid"] == os.geteuid() != 0
@@ -263,12 +314,15 @@ def read_start(p):
     dir_identity(p)
     require(ID.fullmatch(p.name), "invalid historical run ID")
     start = read(p / "start.json")
-    require(set(start) == {"run_id", "session_sha256", "started_epoch", "expires_epoch",
-                           "inputs_sha256", "preflight_sha256", "prior_effects_sha256"}
+    keys={"run_id", "session_sha256", "started_epoch", "expires_epoch",
+          "inputs_sha256", "preflight_sha256", "prior_effects_sha256"}
+    require(set(start) in (keys,keys|{'one_use'})
             and type(start["started_epoch"]) is int and type(start["expires_epoch"]) is int
             and 0 < start["expires_epoch"] - start["started_epoch"] <= 4800
             and all(is_digest(start[k]) for k in ("session_sha256", "inputs_sha256",
                     "preflight_sha256", "prior_effects_sha256")) and start['run_id']==p.name, "invalid start record")
+    if 'one_use' in start:
+        require(one_use_grant(start['one_use'])['run_id']==start['run_id'],'wrong recorded one-use run')
     return start
 
 
@@ -841,6 +895,11 @@ def new_run(coordinator, session, run_id, reconciled, current_inputs_sha256,
         session_sha = valid_session(session, coordinator, now)
         require(is_digest(preflight_sha256) and current_inputs_sha256 == session["inputs_sha256"],
                 "current input/preflight mismatch")
+        grant=check_one_use_preflight(session,preflight_value)
+        if grant is not None:
+            require(run_id==grant['run_id'] and verify_current is not None
+                    and digest(preflight_value)==preflight_sha256,'wrong approved prospective run or preflight')
+            refuse_consumed_one_use(coordinator,ledger_inventory(coordinator),session_sha,grant)
         h1=check_history(coordinator, reconciled)
         if h1 is not None:
             require(verify_current is not None and type(preflight_value) is dict
@@ -859,7 +918,14 @@ def new_run(coordinator, session, run_id, reconciled, current_inputs_sha256,
             require(valid_session(session, coordinator, now) == session_sha,
                     "session drift during preflight")
             require(check_history(coordinator, reconciled)==h1,'history changed under lock')
-        require(run_id not in ledger_inventory(coordinator),'duplicate run ID')
+        entries=ledger_inventory(coordinator)
+        require(check_one_use_preflight(session,preflight_value)==grant,'prospective preflight drift before START')
+        if grant is not None:
+            require(valid_session(session,coordinator,int(time.time()))==session_sha
+                    and run_id==grant['run_id'] and digest(preflight_value)==preflight_sha256,
+                    'prospective session drift before START')
+            refuse_consumed_one_use(coordinator,entries,session_sha,grant)
+        require(run_id not in entries,'duplicate run ID')
         path = coordinator / "runs" / run_id
         path.mkdir(mode=0o700)
         fsync_dir(path.parent)
@@ -867,6 +933,8 @@ def new_run(coordinator, session, run_id, reconciled, current_inputs_sha256,
                  "expires_epoch": min(now + 4800, session["expires_epoch"]),
                  "inputs_sha256": current_inputs_sha256, "preflight_sha256": preflight_sha256,
                  "prior_effects_sha256": digest(reconciled)}
+        if grant is not None:
+            start['one_use']=dict(grant)
         save(path / "start.json", start)
         run = Run(path, start, domain)
         run.lock_fd = lock_fd  # inherited only by the exact bound phase worker

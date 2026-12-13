@@ -19,7 +19,7 @@ import time
 
 HEAD = "033827f02aa63ea39bac962bab80d17d58760caa"
 TREE = "102cdd23d1fdaf2889761fd146cde67c9f851965"
-SIX_SHA256 = "36a0cf58f7eb92c3e1a4276c23415896acf31df96fcab130d84da44c3173a8a2"
+SIX_SHA256 = "c619e51fd04fea481528ca7ef9e1ccc940af2e93e71ee16f28e06ce84a9a8410"
 ROUTES = ("Direct", "REST", "MCP")
 S1 = ("S1", "py-direct", ("python", "-m", "pytest", "-q"))
 SAFE = "py-direct/safe.txt"

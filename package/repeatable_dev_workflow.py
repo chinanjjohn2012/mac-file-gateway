@@ -20,6 +20,10 @@ def bound_preflight(value, session, expected):
     keys = {"inputs_sha256", "host_sha256", "qualification_sha256",
             "owner_decision_sha256", "legacy_effects_sha256", "live_checks_sha256",
             "prior_outputs", "reconciled", "inputs"}
+    if type(value) is dict and type(value.get('inputs')) is dict and 'sdk_identity' in value['inputs']:
+        keys.add('sdk_preflight')
+        require(value.get('sdk_preflight')==value['inputs']['sdk_identity'],
+                'actual SDK preflight evidence mismatch')
     require(type(value) is dict and set(value) == keys, "incomplete live preflight")
     for key in ("inputs_sha256", "host_sha256", "qualification_sha256",
                 "owner_decision_sha256"):

@@ -171,6 +171,10 @@ def dispatch(control,adapter,root,package_sha,bundle_path,bundle_sha,phase):
     c=__import__('repeatable_dev_control')
     need(control.phase==phase and phase in ('SIX','MIXED'),'wrong dispatch phase')
     adapter.check_immutable(); adapter.verify_phase_inputs(control,phase); verify_package(root,package_sha); control.reserve()
+    local=__import__('repeatable_dev_local')
+    sdk=local.sdk_input_shape(adapter.inputs)
+    if sdk is not None and phase=='MIXED':
+        local.verify_sdk_phase_records(control.path,control.start,'SIX')
     payload={'binding':control.binding(),'phase':phase,'parent_pid':os.getpid(),
              'lock_fd':control.lock_fd,'domain':control.domain,'begin':control.begin,
              'until':control.until,'phase_begin':control.phase_begin,
@@ -189,6 +193,8 @@ def dispatch(control,adapter,root,package_sha,bundle_path,bundle_sha,phase):
     need(witness['binding']==control.binding() and witness['raw']['phase']==phase
          and type(witness['raw']['pid']) is int and witness['raw']['pid']>0,'phase worker evidence missing')
     verify_service_runtime_witness(adapter,witness['raw'].get('runtime_observation'))
+    if sdk is not None:
+        local.verify_sdk_phase_records(control.path,control.start,phase)
     control.reserve(0)
 
 
@@ -219,12 +225,40 @@ def worker(c,adapter,root,args,six,mixed):
     adapter.check_immutable(); adapter.verify_phase_inputs(control,phase); verify_package(root,args.package_sha256); control.reserve()
     need(Path(sys.executable)==adapter.paths['service_python'] and Path(sys.prefix)==adapter.paths['service_python'].parent.parent and sys.prefix!=sys.base_prefix,'wrong selected service interpreter')
     need(not os.path.lexists(run/'terminal.json'),'run already terminal')
+    local=__import__('repeatable_dev_local')
+    sdk=local.sdk_input_shape(adapter.inputs)
+    if sdk is not None and phase=='MIXED':
+        local.verify_sdk_phase_records(run,start,'SIX')
     observation=observe_service_runtime(adapter)
     c.save(run/(phase.lower()+'-worker-start.json'),{'binding':control.binding(),
            'raw':{'pid':os.getpid(),'phase':phase,'runtime_observation':observation}})
+    sdk_prev=None
+    sdk_objects=None
+    if sdk is not None:
+        sdk_prev=local.record_sdk_phase(control,phase,'START',None,
+                                       local.sdk_runtime_sample(adapter))
+        if phase=='SIX':
+            def before_use(client,transport,http):
+                nonlocal sdk_prev,sdk_objects
+                need(sdk_objects is None,'duplicate SDK pre-use sample')
+                adapter.check_immutable()
+                sdk_objects={'mcp.client.session:ClientSession':client,
+                             'mcp.client.streamable_http:streamable_http_client':transport,
+                             'httpx2:AsyncClient':http}
+                sample=local.sdk_runtime_sample(adapter,before_use=True,actual_objects=sdk_objects)
+                sdk_prev=local.record_sdk_phase(control,phase,'PRE_USE',sdk_prev,sample)
+            def check_loaded():
+                need(sdk_objects is not None,'missing SDK pre-use sample')
+                adapter.check_immutable()
+                local.sdk_runtime_sample(adapter,before_use=True,actual_objects=sdk_objects)
+            control.sdk_before_use=before_use
+            control.sdk_check_loaded=check_loaded
     def admission(fresh=False,mixed_stage=None):
         adapter.verify_active_inputs(control,phase,fresh=fresh,mixed_stage=mixed_stage)
         observe_service_runtime(adapter)
+        if sdk is not None:
+            local.sdk_runtime_sample(adapter,before_use=phase=='SIX' and sdk_objects is not None,
+                                     actual_objects=sdk_objects)
         control.reserve()
     control.admission_check=admission
     control.diagnostics_v11=True
@@ -246,6 +280,11 @@ def worker(c,adapter,root,args,six,mixed):
         c.qualified_phase_role_hashes(run,start,'SIX')
         mixed.run(control,adapter.prepared,six=vars(six),six_path=root/'clients/observe_dev003_six_rev15.py')
     observe_service_runtime(adapter)
+    if sdk is not None:
+        need(phase!='SIX' or sdk_objects is not None,'missing actual SDK pre-use proof')
+        adapter.check_immutable()
+        sample=local.sdk_runtime_sample(adapter,before_use=phase=='SIX',actual_objects=sdk_objects)
+        local.record_sdk_phase(control,phase,'END',sdk_prev,sample)
     control.reserve(0)
     # FD remains held until normal child process exit; no explicit unlock.
 
@@ -311,6 +350,7 @@ def main(argv=None):
     # New normal live entry never implicitly converts an old grant. The old
     # historical constructors and purpose-separated reconciliation stay disjoint.
     if args.mode in ('run','phase','preflight'):
+        local.verify_sdk_authority(bundle,required=True)
         adapter.enable_stop_recovery()
     if args.mode=='phase':
         worker(c,adapter,root,args,six,mixed); return 0

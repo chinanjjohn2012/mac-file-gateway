@@ -737,15 +737,39 @@ class Run:
                         and terminal.get("context_exit_ok") is True
                         and terminal.get("service_closed") is True,"SIX listener/context close not established")
             qualified_phase_role_hashes(self.path,self.start,"SIX")
+            inputs=child_role_inputs(self.path,self.start)
+            if inputs is not None and 'sdk_identity' in inputs:
+                local=__import__('repeatable_dev_local')
+                local.verify_sdk_phase_records(self.path,self.start,'SIX')
         save(self.path / (phase.lower() + "-entry.json"), evidence)
         self.phase = phase
         self.phase_begin = time.monotonic()
         self.reserve()
 
+    def verify_prospective_sdk_seal(self,raw):
+        pre=self.path/'preflight.json'
+        if not os.path.lexists(pre) or 'sdk_identity' not in read(pre)['raw']['inputs']:
+            return
+        inputs=child_role_inputs(self.path,self.start)
+        require(inputs is not None and 'sdk_identity' in inputs,'missing prospective SDK inputs')
+        local=__import__('repeatable_dev_local')
+        sdk=local.verify_sdk_phase_records(self.path,self.start,'SIX')
+        if self.phase=='MIXED':
+            sdk.update(local.verify_sdk_phase_records(self.path,self.start,'MIXED'))
+        if raw.get('terminal')=='STOPPED_AT_SIX_CHECKPOINT':
+            require(all(raw['original']['records'].get(n,{}).get('bytes',{}).get('sha256')==h
+                        for n,h in sdk.items()),'missing SDK stop seal binding')
+        else:
+            require(all(raw['files'].get(n)==h for n,h in sdk.items()),'missing SDK seal binding')
+
     def seal_proof(self, value):
         self.reserve(0)
         require(type(value) is dict and value.get('binding')==self.binding()
                 and value.get('raw',{}).get('phase')==self.phase,'wrong proof binding')
+        # New prospective evidence must be part of the sealed original proof,
+        # not an optional successful-looking sidecar. Historical validators
+        # are selected by their authenticated old inputs.
+        self.verify_prospective_sdk_seal(value['raw'])
         save(self.path/'run-proof.json',value)
         append_journal(self.path.parent.parent,self.domain,self.start['run_id'],'SEALED',digest(value),self.path_id)
 
@@ -771,6 +795,13 @@ class Run:
                     terminal_record.get("overlap_witnessed") is True and
                     terminal_record.get("phases") == ["before", "during", "after"], "MIXED not eligible")
         if terminal in ("COMPLETED","FAILED"):
+            inputs=child_role_inputs(self.path,self.start)
+            if inputs is not None and 'sdk_identity' in inputs:
+                local=__import__('repeatable_dev_local')
+                local.verify_sdk_phase_records(self.path,self.start,'SIX')
+                if self.phase=='MIXED':
+                    local.verify_sdk_phase_records(self.path,self.start,'MIXED')
+                require(os.path.lexists(self.path/'run-proof.json'),'prospective SDK seal required')
             qualified_phase_role_hashes(self.path,self.start,"SIX")
             if self.phase=="MIXED":qualified_phase_role_hashes(self.path,self.start,"MIXED")
         record = dict(self.binding(), terminal=terminal, phase=self.phase, evidence_sha256=evidence_sha256)
@@ -786,6 +817,8 @@ class Run:
             value=read(proof)
             require(value.get('binding')==self.binding() and value.get('raw',{}).get('terminal')==terminal
                     and value['raw'].get('phase')==self.phase and value['raw'].get('evidence_sha256')==evidence_sha256,'wrong run proof')
+            if terminal in ('COMPLETED','FAILED','STOPPED_AT_SIX_CHECKPOINT'):
+                self.verify_prospective_sdk_seal(value['raw'])
             record['proof_sha256']=digest(value)
         save(self.path / "terminal.json", record)
         append_journal(self.path.parent.parent,self.domain,self.start['run_id'],'TERMINAL',digest(record),self.path_id)

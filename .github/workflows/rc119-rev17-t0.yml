@@ -58,6 +58,13 @@ jobs:
           set -euo pipefail
           test "$(id -u)" != 0
           env -i HOME="$HOME" PATH=/usr/bin:/bin LANG=C LC_ALL=C /usr/bin/python3 -I -S -B "$RUNNER_TEMP/rc119-rev17/run_offline_t0.py" stop-v11
+      - name: V1.1 SDK identity and original phase evidence regression
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(id -u)" != 0
+          env -i HOME="$HOME" PATH=/usr/bin:/bin LANG=C LC_ALL=C /usr/bin/python3 -I -S -B "$RUNNER_TEMP/rc119-rev17/run_offline_t0.py" sdk-v11
       - name: Read-only diagnostic syntax and wrong-host refusal
         if: always()
         shell: bash

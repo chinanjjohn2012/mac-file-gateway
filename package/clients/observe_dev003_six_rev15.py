@@ -748,6 +748,8 @@ def run(control, prepared_root: Path) -> None:
     async def exercise() -> None:
         nonlocal stage, stopped, diagnostic, error_class
         stage = "SDK_CONTEXT"
+        if hasattr(control,"sdk_check_loaded"):
+            control.sdk_check_loaded()
         base = f"http://127.0.0.1:{PORT}"
         headers = {"Authorization": "Bearer " + token}
         async with httpx2.AsyncClient(base_url=base, headers=headers,
@@ -860,6 +862,11 @@ def run(control, prepared_root: Path) -> None:
         stage = "SERVICE_SETUP"
         service = WorkspaceService(parse_workspace_config(config(root, prepared_root)), config_dir=root / "private")
         app = create_multi_app(service, port=PORT, token=token, enable_mcp=True)
+        # Existing admitted imports and the actual app are now loaded. The
+        # prospective profile must bind their real SDK before listener serving
+        # or any streamable HTTP / ClientSession communication.
+        if hasattr(control,"sdk_before_use"):
+            control.sdk_before_use(ClientSession,streamable_http_client,httpx2.AsyncClient)
         if qualified_listener:
             lifespan_witness = ListenerLifespanWitness(app, lambda: listener_shutdown_requested)
             app = lifespan_witness.observe

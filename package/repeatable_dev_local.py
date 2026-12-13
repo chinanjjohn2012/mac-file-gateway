@@ -468,6 +468,275 @@ def verify_selected_git_configs(configs, defaults, home, scope):
             c.require(c.is_digest(expected) and hash_file(p,2*1024**2)==expected,'Git config drift')
 
 
+
+# V1 + V1.1 prospective bounded acceptance: exact selected SDK identity only.
+# Historical sessions do not gain this evidence grade by being read again.
+SDK_DESIGN = 'be0f8d669c93d8fbcc1454a1ed05bb9fe7db6029'
+SDK_PROFILE = 'RC119_MCP_IDENTITY_V1'
+SDK_VERSION = '2.3.0'
+SDK_OBJECTS = {
+    'mcp.client.session': ('ClientSession', 'ClientSession.initialize',
+                           'ClientSession.list_tools', 'ClientSession.call_tool'),
+    'mcp.client.streamable_http': ('streamable_http_client',),
+    'mcp.server.mcpserver': ('Context', 'MCPServer', 'MCPServer.call_tool',
+                             'MCPServer.streamable_http_app'),
+    'mcp.server.mcpserver.exceptions': ('ToolError',),
+    'mcp.types': ('CallToolResult', 'TextContent', 'ToolAnnotations'),
+    'mcp.server.transport_security': ('TransportSecuritySettings',),
+    'httpx2': ('AsyncClient',),
+}
+SDK_ROLES = {module+':'+name for module,names in SDK_OBJECTS.items() for name in names}
+SDK_API_MODULES = set(SDK_OBJECTS)|{'mcp'}
+
+
+def sdk_input_shape(inputs, *, required=False):
+    """Strict, separately authorized profile; never infer a new grade from old pins."""
+    if 'sdk_identity' not in inputs:
+        c.require(not required,'prospective SDK identity input required')
+        return None
+    value=inputs['sdk_identity']
+    c.require(type(value) is dict and set(value)=={'profile','design','name','version','metadata','modules','objects'}
+              and value['profile']==SDK_PROFILE and value['design']==SDK_DESIGN
+              and value['name']=='mcp' and value['version']==SDK_VERSION,
+              'wrong prospective SDK profile/release')
+    modules=value['modules']; objects=value['objects']
+    c.require(type(modules) is dict and type(objects) is dict and set(objects)==SDK_ROLES,
+              'incomplete selected SDK role inventory')
+    def module_name(name):
+        return type(name) is str and len(name)<=240 and re.fullmatch(
+            r'(mcp|httpx2)(\.[A-Za-z_][A-Za-z_0-9]*)*',name) is not None
+    for role,owner in objects.items():
+        c.require(module_name(owner) and owner.split('.')[0]==role.split(':')[0].split('.')[0],
+                  'unqualified SDK definition module')
+    c.require(set(modules)==SDK_API_MODULES|set(objects.values()),'wrong selected SDK module set')
+    def valid_pin(pin):
+        return (type(pin) is dict and set(pin)=={'path','sha256'}
+                and type(pin['path']) is str and Path(pin['path']).is_absolute()
+                and str(Path(pin['path']))==pin['path'] and '..' not in Path(pin['path']).parts
+                and c.is_digest(pin['sha256']))
+    c.require(valid_pin(value['metadata']) and all(module_name(n) and valid_pin(v)
+                  for n,v in modules.items()),'invalid selected SDK source pin')
+    for name,role in (('mcp','mcp'),('httpx2','httpx2')):
+        pin=inputs['pins'][role]
+        c.require(modules[name]=={'path':pin['resolved'],'sha256':pin['sha256']},
+                  'SDK entry differs from approved existing selected pin')
+    return value
+
+
+def verify_sdk_authority(bundle, *, required=False):
+    expected=sdk_input_shape(bundle['inputs'],required=required)
+    if expected is None:
+        c.require('bounded_acceptance_design' not in bundle['owner']
+                  and 'bounded_acceptance_design' not in bundle['qualification']
+                  and 'sdk_identity_sha256' not in bundle['owner']
+                  and 'sdk_identity_sha256' not in bundle['qualification'],
+                  'mixed legacy and prospective SDK authorization')
+    else:
+        for key in ('owner','qualification'):
+            item=bundle[key]
+            c.require(item.get('bounded_acceptance_design')==SDK_DESIGN
+                      and item.get('sdk_identity_sha256')==c.digest(expected),
+                      'exact prospective SDK authorization/qualification missing')
+    return expected
+
+
+def collect_sdk_identity(inputs, scope, objects):
+    """Data-binding seam for the existing separately authorized preparation.
+
+    The caller supplies definition-module identities from inspected selected
+    SDK source, never from importing an unapproved interpreter. This function
+    only reads those exact selected files and one selected distribution's
+    metadata. It does not create a grant, launch a probe or write a file.
+    """
+    c.require('sdk_identity' not in inputs and type(objects) is dict and set(objects)==SDK_ROLES,
+              'exact selected SDK role mapping required')
+    for role,name in objects.items():
+        c.require(type(name) is str and len(name)<=240 and re.fullmatch(
+            r'(mcp|httpx2)(\.[A-Za-z_][A-Za-z_0-9]*)*',name)
+            and name.split('.')[0]==role.split(':')[0].split('.')[0],
+            'unqualified selected SDK role module')
+    roots={}
+    for root in ('mcp','httpx2'):
+        entry=Path(inputs['pins'][root]['resolved'])
+        c.require(entry.name=='__init__.py' and entry.parent.name==root and
+                  entry.is_relative_to(Path(inputs['pins']['service_python']['path']).parent.parent),
+                  'SDK binding outside selected service venv')
+        roots[root]=entry.parent.parent
+    def pin(path,limit):
+        c.require(path.resolve(strict=True)==path and not scope.protected(path)
+                  and not scope.protected_alias(path,path.lstat()),'unsafe selected SDK binding source')
+        return {'path':str(path),'sha256':scope.read(path,limit,lexical=path)}
+    matches=[q for q in roots['mcp'].iterdir()
+             if re.fullmatch(r'mcp(?:-.*)?\.(?:dist-info|egg-info)',q.name,re.I)]
+    c.require(len(matches)==1 and matches[0].name.lower().endswith('.dist-info'),
+              'missing or ambiguous selected MCP distribution')
+    modules={}
+    for name in sorted(SDK_API_MODULES|set(objects.values())):
+        stem=roots[name.split('.')[0]].joinpath(*name.split('.'))
+        choices=[q for q in (stem.with_suffix('.py'),stem/'__init__.py') if os.path.lexists(q)]
+        c.require(len(choices)==1,'missing or ambiguous selected SDK binding module')
+        modules[name]=pin(choices[0],16*1024**2)
+    candidate={'profile':SDK_PROFILE,'design':SDK_DESIGN,'name':'mcp','version':SDK_VERSION,
+               'metadata':pin(matches[0]/'METADATA',2*1024**2),
+               'modules':modules,'objects':dict(objects)}
+    return verify_sdk_files(dict(inputs,sdk_identity=candidate),scope,required=True)
+
+
+def verify_sdk_files(inputs, scope, *, required=False):
+    """Trusted OS-only selected installed files, not an import or dependency scan.
+
+    Use the already bound service venv. Check the exact candidate metadata and
+    relevant source files before any foreign interpreter startup. Repeated
+    checks do not establish an adversarial same-UID or complete loader proof.
+    """
+    expected=sdk_input_shape(inputs,required=required)
+    if expected is None:
+        return None
+    from email.parser import BytesParser
+    sites={}
+    for root in ('mcp','httpx2'):
+        entry=Path(expected['modules'][root]['path'])
+        c.require(entry.name=='__init__.py' and entry.parent.name==root
+                  and entry.is_relative_to(Path(inputs['pins']['service_python']['path']).parent.parent),
+                  'SDK package outside selected venv')
+        sites[root]=entry.parent.parent
+    site=sites['mcp']
+    # Only the selected installation directory, never an account-wide scan.
+    matches=[q for q in site.iterdir()
+             if re.fullmatch(r'mcp(?:-.*)?\.(?:dist-info|egg-info)',q.name,re.I)]
+    metadata=Path(expected['metadata']['path'])
+    c.require(len(matches)==1 and matches[0]==metadata.parent
+              and metadata.name=='METADATA' and metadata.parent.name.lower().endswith('.dist-info')
+              and metadata.parent.parent==site,'missing or ambiguous selected MCP distribution')
+    def read_pin(pin,limit,capture=None):
+        path=Path(pin['path'])
+        c.require(path.resolve(strict=True)==path and not scope.protected(path)
+                  and not scope.protected_alias(path,path.lstat()),'SDK source overlaps protected input')
+        c.require(scope.read(path,limit,lexical=path,capture=capture)==pin['sha256'],
+                  'selected SDK source bytes drift')
+    raw=bytearray()
+    read_pin(expected['metadata'],2*1024**2,raw)
+    headers=BytesParser().parsebytes(bytes(raw),headersonly=True)
+    c.require(not headers.defects and headers.get_all('Name')==['mcp']
+              and headers.get_all('Version')==[SDK_VERSION],'actual selected SDK metadata mismatch')
+    for name,pin in expected['modules'].items():
+        stem=sites[name.split('.')[0]].joinpath(*name.split('.'))
+        candidates=[q for q in (stem.with_suffix('.py'),stem/'__init__.py') if os.path.lexists(q)]
+        c.require(len(candidates)==1 and str(candidates[0])==pin['path'],
+                  'missing, redirected or ambiguous selected SDK module source')
+        read_pin(pin,16*1024**2)
+    return expected
+
+
+def sdk_runtime_sample(adapter, *, before_use=False, actual_objects=None):
+    """Inside the actual authorized service phase, never import to establish trust."""
+    import importlib.metadata
+    expected=verify_sdk_files(adapter.inputs,
+        InstalledInputScope(adapter.prepared,adapter.package_root,adapter.bundle_path),required=True)
+    candidates=list(importlib.metadata.distributions(name='mcp'))
+    c.require(len(candidates)==1,'runtime SDK distribution missing or ambiguous')
+    dist=candidates[0]
+    c.require(dist.metadata.get_all('Name')==['mcp']
+              and dist.metadata.get_all('Version')==[SDK_VERSION] and dist.version==SDK_VERSION,
+              'runtime SDK release mismatch')
+    metadata=Path(expected['metadata']['path'])
+    root=metadata.parent.parent
+    files=dist.files
+    c.require(files is not None,'selected SDK distribution membership unavailable')
+    relevant={metadata}|{Path(pin['path']) for name,pin in expected['modules'].items()
+                         if name=='mcp' or name.startswith('mcp.')}
+    for path in relevant:
+        rel=path.relative_to(root).as_posix()
+        rows=[row for row in files if str(row)==rel]
+        c.require(len(rows)==1 and Path(dist.locate_file(rows[0])).resolve(strict=True)==path,
+                  'actual SDK distribution/source membership mismatch')
+    loaded={}
+    for name,pin in expected['modules'].items():
+        if name not in sys.modules:
+            continue
+        mod=sys.modules[name]
+        origin=getattr(mod,'__file__',None)
+        spec=getattr(mod,'__spec__',None)
+        c.require(type(origin) is str and Path(origin).resolve(strict=True)==Path(pin['path'])
+                  and spec is not None and type(spec.origin) is str
+                  and Path(spec.origin).resolve(strict=True)==Path(pin['path']),
+                  'actual loaded SDK module origin mismatch')
+        loaded[name]=dict(pin)
+    # A known loaded SDK module outside the selected installation is a
+    # contradiction, even when its full dynamic graph was not requested.
+    for name,mod in tuple(sys.modules.items()):
+        if name=='mcp' or name.startswith('mcp.'):
+            origin=getattr(mod,'__file__',None)
+            if type(origin) is str:
+                c.require(Path(origin).resolve(strict=True).is_relative_to(root/'mcp'),
+                          'known foreign loaded SDK origin')
+    observed={}
+    if before_use:
+        c.require(set(loaded)==set(expected['modules']),'required SDK modules not actually loaded')
+        for role,owner in expected['objects'].items():
+            module,name=role.split(':',1)
+            obj=sys.modules[module]
+            for attr in name.split('.'):
+                obj=getattr(obj,attr)
+            c.require(callable(obj) and getattr(obj,'__module__',None)==owner and owner in loaded,
+                      'actual SDK API object definition mismatch')
+            code=getattr(obj,'__code__',None)
+            if code is not None and (not Path(code.co_filename).is_absolute()
+                    or Path(code.co_filename).resolve(strict=False)!=Path(loaded[owner]['path'])):
+                # The official streamable HTTP client may use the ordinary
+                # stdlib asynccontextmanager decorator. Recognize only its
+                # actual helper code and bound wrapped function, not arbitrary
+                # __wrapped__ attributes or an unqualified replacement.
+                import contextlib
+                wrapped=getattr(obj,'__wrapped__',None)
+                helpers=contextlib.asynccontextmanager.__code__.co_consts
+                closure=getattr(obj,'__closure__',None) or ()
+                c.require(role=='mcp.client.streamable_http:streamable_http_client'
+                          and any(code is item for item in helpers)
+                          and any(cell.cell_contents is wrapped for cell in closure)
+                          and getattr(wrapped,'__module__',None)==owner
+                          and getattr(wrapped,'__code__',None) is not None
+                          and Path(wrapped.__code__.co_filename).resolve(strict=True)==Path(loaded[owner]['path']),
+                          'actual SDK callable code origin mismatch')
+            observed[role]=owner
+        # Verify actual aliases used in the original client and server, not
+        # just unrelated importable objects. No alternative SDK calls here.
+        client={'mcp.client.session:ClientSession':sys.modules['mcp.client.session'].ClientSession,
+                'mcp.client.streamable_http:streamable_http_client':sys.modules['mcp.client.streamable_http'].streamable_http_client,
+                'httpx2:AsyncClient':sys.modules['httpx2'].AsyncClient}
+        if actual_objects is not None:
+            c.require(set(actual_objects)==set(client) and all(actual_objects[k] is v for k,v in client.items()),
+                      'actual SIX client SDK aliases mismatch')
+        multi=sys.modules.get('gateway.mcp_multi')
+        transport=sys.modules.get('gateway.mcp_transport')
+        c.require(multi is not None and transport is not None,'actual server SDK path unavailable')
+        for mod,public,names in (
+            (multi,'mcp.server.mcpserver',('Context','MCPServer')),
+            (multi,'mcp.server.mcpserver.exceptions',('ToolError',)),
+            (multi,'mcp.types',('CallToolResult','TextContent','ToolAnnotations')),
+            (transport,'mcp.server.mcpserver',('MCPServer',)),
+            (transport,'mcp.server.transport_security',('TransportSecuritySettings',))):
+            c.require(all(getattr(mod,n) is getattr(sys.modules[public],n) for n in names),
+                      'actual product SDK server aliases mismatch')
+        c.require(multi.StrictWorkspaceMCP.__mro__[1] is multi.MCPServer,
+                  'actual SDK service base mismatch')
+    return {'identity_sha256':c.digest(expected),'name':'mcp','version':SDK_VERSION,
+            'metadata':expected['metadata'],'loaded':loaded,'objects':observed}
+
+
+def verify_sdk_sample(inputs,sample,*,used):
+    """Read-only evidence oracle; no historical installation access/import."""
+    expected=sdk_input_shape(inputs,required=True)
+    c.require(type(sample) is dict and set(sample)=={'identity_sha256','name','version','metadata','loaded','objects'}
+              and sample['identity_sha256']==c.digest(expected) and sample['name']=='mcp'
+              and sample['version']==SDK_VERSION and sample['metadata']==expected['metadata']
+              and type(sample['loaded']) is dict and set(sample['loaded'])<=set(expected['modules'])
+              and all(expected['modules'][k]==v for k,v in sample['loaded'].items())
+              and sample['objects']==(expected['objects'] if used else {})
+              and (not used or sample['loaded']==expected['modules']),
+              'missing or contradictory actual SDK identity observation')
+
+
 def verify_pins(inputs, prepared, package_root=None, bundle_path=None):
     scope = InstalledInputScope(prepared, package_root, bundle_path)
     verify_trusted_profile(inputs)
@@ -507,6 +776,7 @@ def verify_pins(inputs, prepared, package_root=None, bundle_path=None):
                               ('httpx2','service_python'),('uvicorn','service_python'),('mcp','service_python')):
         c.require(paths[role].is_relative_to(paths[python_role].parent.parent), 'runtime package outside selected venv')
     verify_python_startup(inputs,paths,pins,scope)
+    verify_sdk_files(inputs,scope)
     verify_go_ancestors(prepared)
     for role, package in (('service_pytest','pytest'),('s3_pytest','pytest'),('httpx2','httpx2'),('uvicorn','uvicorn'),('mcp','mcp')):
         c.require(paths[role].name=='__init__.py' and paths[role].parent.name==package, 'wrong package entry')
@@ -553,6 +823,10 @@ def original_preflight(path,start):
               and pre['inputs_sha256']==start['inputs_sha256']
               and c.digest(pre['reconciled'])==start['prior_effects_sha256']
               and type(pre['prior_outputs']) is dict,'historical preflight binding mismatch')
+    sdk=sdk_input_shape(pre['inputs'])
+    c.require((sdk is None and 'sdk_preflight' not in pre)
+              or (sdk is not None and pre.get('sdk_preflight')==sdk),
+              'original SDK preflight binding mismatch')
     return pre
 
 
@@ -672,6 +946,115 @@ def mixed_physical_effects(path,terminal,phase,binding,*,historical=False):
     return actual
 
 
+
+def sdk_phase_receipts(path,start,phase):
+    """Exactly the actual original phase receipts; no new result or fake row."""
+    if phase=='SIX':
+        allowed=c.SIX_FILES
+        names={p.name for p in path.iterdir() if p.name.startswith(('Direct-','REST-','MCP-'))}
+        c.require(names<=allowed,'unexpected SIX SDK-bound receipt')
+        names|={'client-start.json','client-terminal.json'}
+    else:
+        c.require(phase=='MIXED','invalid SDK phase')
+        allowed=c.MIXED_FILES|{'mixed-native-error.json','mixed-failure-effects.json'}
+        names={p.name for p in path.iterdir()}&allowed
+        c.require({'mixed-start.json','mixed-terminal.json'}<=names,'missing MIXED SDK-bound receipt')
+    result={}
+    binding=c.run_binding(start)
+    for name in names:
+        row=c.read(path/name)
+        c.require(type(row) is dict and set(row)=={'binding','raw'} and row['binding']==binding
+                  and type(row['raw']) is dict,'SDK-bound original receipt drift')
+        result[name]=c.digest(row)
+    return result
+
+
+def sdk_phase_record_name(phase,stage):
+    c.require(phase in ('SIX','MIXED') and stage in ('START','PRE_USE','END')
+              and (stage!='PRE_USE' or phase=='SIX'),'invalid SDK witness stage')
+    return phase.lower()+'-sdk-'+stage.lower().replace('_','-')+'.json'
+
+
+def sdk_phase_envelope(path,start,phase,stage,previous,sample,pid,observed_ns,observed_epoch):
+    binding=c.run_binding(start); tag=phase.lower()
+    pre=original_preflight(path,start)
+    dispatch=c.read(path/(tag+'-dispatch.json'))
+    worker=c.read(path/(tag+'-worker-start.json'))
+    entry=c.read(path/(tag+'-entry.json'))
+    c.require(entry['binding']==binding and c.digest(entry)==dispatch['entry_sha256']
+              and dispatch['binding']==binding and dispatch['phase']==phase
+              and worker['binding']==binding and worker['raw']['phase']==phase
+              and worker['raw']['pid']==pid and type(pid) is int and pid>0
+              and pid!=dispatch['parent_pid'],'SDK actual phase/worker mismatch')
+    return {'binding':binding,'raw':{'profile':SDK_PROFILE,'design':SDK_DESIGN,
+            'phase':phase,'stage':stage,'pid':pid,
+            'inputs_sha256':start['inputs_sha256'],
+            'package_sha256':pre['inputs']['package_sha256'],
+            'entry_sha256':dispatch['entry_sha256'],
+            'dispatch_sha256':c.digest(dispatch),'worker_sha256':c.digest(worker),
+            'previous_sha256':previous,'observed_monotonic_ns':observed_ns,
+            'observed_epoch':observed_epoch,'sample':sample,
+            'six_sdk_predecessor_sha256':c.digest(verify_sdk_phase_records(path,start,'SIX')) if phase=='MIXED' else None,
+            'receipts':sdk_phase_receipts(path,start,phase) if stage=='END' else
+                ({'client-start.json':c.digest(c.read(path/'client-start.json'))} if stage=='PRE_USE' else {})}}
+
+
+def record_sdk_phase(control,phase,stage,previous,sample):
+    """Exclusive original phase-process witness; no external execution."""
+    control.check_records()
+    control.reserve(0)
+    path=control.path;start=control.start
+    if stage=='START':
+        c.require(not os.path.lexists(path/('client-start.json' if phase=='SIX' else 'mixed-start.json')),
+                  'SDK phase start must precede client effects')
+    elif stage=='PRE_USE':
+        c.require(not any(p.name.startswith(('Direct-','REST-','MCP-','six-intent-'))
+                          or p.name=='client-terminal.json' for p in path.iterdir()),
+                  'SDK pre-use must precede all actual request intents')
+        history_record(path,'client-start.json',control.binding())
+    value=sdk_phase_envelope(path,start,phase,stage,previous,sample,os.getpid(),
+                             time.monotonic_ns(),int(time.time()))
+    c.save(path/sdk_phase_record_name(phase,stage),value)
+    return c.digest(value)
+
+
+def verify_sdk_phase_records(path,start,phase):
+    """Validate the prospective chain; old histories keep original proof shape."""
+    pre=original_preflight(path,start); inputs=pre['inputs']
+    expected=sdk_input_shape(inputs)
+    stages=('START','PRE_USE','END') if phase=='SIX' else ('START','END')
+    c.require(phase in ('SIX','MIXED'),'invalid SDK phase')
+    names=[sdk_phase_record_name(phase,stage) for stage in stages]
+    actual={p.name for p in path.iterdir() if p.name.startswith(phase.lower()+'-sdk-')}
+    if expected is None:
+        c.require(not actual,'unexpected prospective SDK proof in old run')
+        return {}
+    c.require(actual==set(names),'missing or extra prospective SDK phase witness')
+    tag=phase.lower()
+    dispatch=c.read(path/(tag+'-dispatch.json'))
+    worker=c.read(path/(tag+'-worker-start.json'))
+    pid=worker['raw']['pid']
+    proc=history_record(path,tag+'-process.json',c.run_binding(start))
+    c.require(type(proc.get('returncode')) is int and proc['returncode']==0,
+              'SDK phase process not successfully returned')
+    result={};prev=None;last_ns=None;last_epoch=None
+    for stage,name in zip(stages,names):
+        value=c.read(path/name)
+        raw=value['raw']; ns=raw['observed_monotonic_ns']; epoch=raw['observed_epoch']
+        c.require(type(ns) is int and type(epoch) is int
+                  and dispatch['phase_begin']<=ns/10**9<=dispatch['until']
+                  and start['started_epoch']<=epoch<=start['expires_epoch']
+                  and (last_ns is None or ns>last_ns)
+                  and (last_epoch is None or epoch>=last_epoch),
+                  'SDK witness time/order mismatch')
+        verify_sdk_sample(inputs,raw['sample'],used=phase=='SIX' and stage!='START')
+        c.require(value==sdk_phase_envelope(path,start,phase,stage,prev,raw['sample'],pid,ns,epoch),
+                  'wrong-run or altered SDK phase/receipt binding')
+        prev=c.digest(value);result[name]=prev
+        last_ns=ns;last_epoch=epoch
+    return result
+
+
 def original_setup_prefix(path,start):
     """Read-only positive SETUP and SIX dispatch chain, no outcome inference."""
     binding=c.run_binding(start);pre=original_preflight(path,start);files={}
@@ -713,6 +1096,7 @@ def original_setup_prefix(path,start):
         c.require(dispatch.get('entry_sha256')==c.digest(entry) and dispatch.get('phase')==stage
                   and worker.get('phase')==stage and type(worker.get('pid')) is int and worker['pid']>0
                   and type(proc.get('returncode')) is int and proc['returncode']==0,'historical phase execution witness mismatch')
+        files.update(verify_sdk_phase_records(path,start,stage))
     phase_chain('SIX',{'setup_sha256':setup_hash})
     return binding,pre,files,wrapped,phase_chain
 
@@ -2015,14 +2399,30 @@ def stop_client_oracles(bundle,session_record):
     oracle before reuse. No arbitrary caller-selected code is executed.
     """
     modules=[]
+    old_hashes={
+        'clients/observe_dev003_six_rev15.py':'36a0cf58f7eb92c3e1a4276c23415896acf31df96fcab130d84da44c3173a8a2',
+        'clients/observe_dev003_mixed_rev15.py':'314191617e0867912f6b2b77f6f9cfb3ca21cd9d6f16300236d494cb0f3aaa8b'}
+    old_package_sha='ab40d3b4747ecd0468eae147b583e122c06fead3d93c3dbb26e7b91d31d63cc6'
     for mod,rel in (('_rev15_six','clients/observe_dev003_six_rev15.py'),
                     ('_rev15_mixed','clients/observe_dev003_mixed_rev15.py')):
         module=sys.modules.get(mod)
         c.require(module is not None,'stop manifest-bound client unavailable')
         _,sample=h1_sample(Path(module.__file__),2*1024**2,private=True)
         expected=session_record['package_sample']['files'][rel]['bytes']['sha256']
-        c.require(sample['bytes']['sha256']==expected,'stop historical client version unavailable')
-        modules.append(vars(module))
+        if sample['bytes']['sha256']==expected:
+            modules.append(vars(module))
+            continue
+        # Only the exact previously reviewed FIX-003 oracle, from its retained
+        # original immutable package. No arbitrary historical code or launch.
+        c.require(bundle['inputs']['package_sha256']==old_package_sha
+                  and sdk_input_shape(bundle['inputs']) is None and expected==old_hashes[rel],
+                  'stop historical client version unavailable')
+        old_path=Path(bundle['inputs']['six_path']).parent.parent/rel
+        raw,original=h1_sample(old_path,2*1024**2,private=True)
+        c.require(original['bytes']['sha256']==expected,'retained FIX-003 oracle drift')
+        ns={'__name__':'_sdk_historical'+mod,'__file__':str(old_path)}
+        exec(compile(raw,ns['__file__'],'exec'),ns)
+        modules.append(ns)
     six,mixed=modules
     c.require(six.get('STOP_RECOVERY_CONTRACT')==S0_H_DESIGN
               and mixed['SIX_SHA256']==session_record['package_sample']['files']['clients/observe_dev003_six_rev15.py']['bytes']['sha256'],
@@ -2504,6 +2904,7 @@ class LocalAdapter:
                   'legacy effects unresolved')
         c.require(self.session.get('design')==c.DESIGN, 'source/contract mismatch')
         profile=verify_trusted_profile(self.inputs)
+        verify_sdk_authority(bundle)
         c.require(owner.get('trusted_toolchain_sha256')==c.digest(profile), 'actual trusted toolchain consent missing')
         self.bundle_sha=bundle_sha
         self.bundle_path=bundle_path
@@ -2548,7 +2949,8 @@ class LocalAdapter:
         return {**{k:self.session[k] for k in ('inputs_sha256','host_sha256','qualification_sha256','owner_decision_sha256')},
                 'inputs':self.inputs,'legacy_effects_sha256':self.inputs['legacy_sha256'],
                 'live_checks_sha256':c.digest({'note':self.note,'reconciled':reconciled}),
-                'prior_outputs':outputs,'reconciled':reconciled}
+                'prior_outputs':outputs,'reconciled':reconciled,
+                **({'sdk_preflight':sdk_input_shape(self.inputs,required=True)} if 'sdk_identity' in self.inputs else {})}
 
     def bind_run(self, control, current):
         self.control=control
@@ -2766,6 +3168,9 @@ class LocalAdapter:
     def before_phase(self,control,phase):
         self.check_immutable(); self.verify_phase_inputs(control,phase); control.reserve()
         c.save(control.path/('before-'+phase.lower()+'.json'),{'binding':control.binding(),'raw':{'note':note(f"run={control.start['run_id']} phase={phase}: Current consent, inputs, no unresolved effects/interference: ")}})
+        if phase=='MIXED' and 'sdk_identity' in self.inputs:
+            self.check_immutable()
+            verify_sdk_phase_records(control.path,control.start,'SIX')
         control.reserve()
 
     def post_effects(self,control,terminal):

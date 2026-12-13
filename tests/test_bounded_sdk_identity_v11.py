@@ -259,5 +259,25 @@ class SDKIdentityTests(unittest.TestCase):
             save.assert_not_called()
 
 
+    def test_prospective_sdk_profile_cannot_allocate_unbound_run(self):
+        # Exact original controller path; no native calls, no forged history.
+        # Old V1.1 session has the selected SDK profile but no one-use binding.
+        from test_repeatable_dev_workflow import WorkflowTests
+        b=WorkflowTests('test_repeat_success_with_fresh_layout_and_preserved_output')
+        b.setUp();self.addCleanup(b.doCleanups)
+        b.inputs.update(self.inputs)
+        b.session['inputs_sha256']=c.digest(b.inputs)
+        pre=dict(b.live,inputs=b.inputs,inputs_sha256=c.digest(b.inputs),
+                 sdk_preflight=self.expected)
+        before=(b.coord/c.JOURNAL).read_bytes()
+        with self.assertRaises(ValueError):
+            with c.new_run(b.coord,b.session,'unapproved-id',{},c.digest(b.inputs),
+                           c.digest(pre),preflight_value=pre,
+                           verify_current=lambda:c.digest(pre)):
+                self.fail('unbound prospective grant allocated START')
+        self.assertEqual((b.coord/c.JOURNAL).read_bytes(),before)
+        self.assertEqual(list((b.coord/'runs').iterdir()),[])
+
+
 if __name__=='__main__':
     unittest.main()

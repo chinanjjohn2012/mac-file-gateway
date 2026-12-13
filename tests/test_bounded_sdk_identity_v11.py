@@ -320,6 +320,13 @@ class SDKIdentityTests(unittest.TestCase):
         broken=dict(pre);broken.pop('one_use')
         self.assert_no_allocation(b,broken,'sdk1','preflight/session')
         broken=dict(pre,inputs={})
+        self.assert_no_allocation(b,broken,'sdk1','current input/preflight mismatch')
+        # Match the input digests to exercise the independent schema gate,
+        # rather than stopping at the earlier digest check.
+        legacy_inputs=dict(pre['inputs']);legacy_inputs.pop('sdk_identity')
+        legacy_digest=c.digest(legacy_inputs)
+        b.session['inputs_sha256']=legacy_digest
+        broken=dict(pre,inputs=legacy_inputs,inputs_sha256=legacy_digest)
         self.assert_no_allocation(b,broken,'sdk1','exact one-use')
 
     def test_read_only_preflight_or_decline_does_not_consume(self):

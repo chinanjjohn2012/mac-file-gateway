@@ -508,23 +508,30 @@ def sdk_owner_ok(role,owner,split):
 
 
 def sdk_dist_dirs(site,*,types_dist=False):
-    """Match stdlib metadata filename discovery in the selected site only.
+    """Fresh selected-site discovery matching stdlib infos and legacy eggs.
 
-    Distribution lookup takes the name before the first version separator
-    and normalizes runs of '-', '_' and '.'. Do not skip case variants,
-    malformed file/egg-info candidates, or aliases: the existing singleton,
-    canonical selected path and METADATA checks must reject ambiguities.
-    Use a fresh directory listing for every preflight, not a cached lookup.
+    Ordinary metadata filenames use PEP 503-style normalization; an
+    EGG-INFO child of a .egg site instead uses the site's project name
+    and legacy normalization (no collapsing dots or repeated underscores).
+    Count all matching candidates, even malformed files/aliases, so the
+    existing singleton and canonical METADATA checks fail closed.
+    Never import the selected package or search other installed sites.
     """
     target='mcp_types' if types_dist else 'mcp'
-    candidates=[]
+    base=site.name.lower()
+    base_is_egg=base.endswith('.egg')
+    legacy_name=base.rpartition('.')[0].partition('-')[0].replace('-','_')
+    infos=[]
+    eggs=[]
     for path in site.iterdir():
         name=path.name.lower()
         if name.endswith(('.dist-info','.egg-info')):
             stem=name.rpartition('.')[0].partition('-')[0]
             if re.sub(r'[-_.]+','_',stem)==target:
-                candidates.append(path)
-    return candidates
+                infos.append(path)
+        elif base_is_egg and name=='egg-info' and legacy_name==target:
+            eggs.append(path)
+    return infos+eggs
 
 
 def sdk_split_source_check(sources,split):

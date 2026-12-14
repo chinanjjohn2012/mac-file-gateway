@@ -508,10 +508,23 @@ def sdk_owner_ok(role,owner,split):
 
 
 def sdk_dist_dirs(site,*,types_dist=False):
-    def types_name(q):
-        return re.fullmatch(r'mcp[-_]types(?:-.*)?\.(?:dist-info|egg-info)',q.name,re.I) is not None
-    return [q for q in site.iterdir() if (types_name(q) if types_dist else
-            not types_name(q) and re.fullmatch(r'mcp(?:-.*)?\.(?:dist-info|egg-info)',q.name,re.I))]
+    """Match stdlib metadata filename discovery in the selected site only.
+
+    Distribution lookup takes the name before the first version separator
+    and normalizes runs of '-', '_' and '.'. Do not skip case variants,
+    malformed file/egg-info candidates, or aliases: the existing singleton,
+    canonical selected path and METADATA checks must reject ambiguities.
+    Use a fresh directory listing for every preflight, not a cached lookup.
+    """
+    target='mcp_types' if types_dist else 'mcp'
+    candidates=[]
+    for path in site.iterdir():
+        name=path.name.lower()
+        if name.endswith(('.dist-info','.egg-info')):
+            stem=name.rpartition('.')[0].partition('-')[0]
+            if re.sub(r'[-_.]+','_',stem)==target:
+                candidates.append(path)
+    return candidates
 
 
 def sdk_split_source_check(sources,split):

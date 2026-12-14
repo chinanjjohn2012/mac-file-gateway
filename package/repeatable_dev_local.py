@@ -487,6 +487,72 @@ SDK_OBJECTS = {
 }
 SDK_ROLES = {module+':'+name for module,names in SDK_OBJECTS.items() for name in names}
 SDK_API_MODULES = set(SDK_OBJECTS)|{'mcp'}
+SDK_SPLIT_PROFILE = 'RC119_MCP_IDENTITY_V2_SPLIT_TYPES'
+SDK_TYPES_ROLES = {'mcp.types:'+name for name in SDK_OBJECTS['mcp.types']}
+SDK_SPLIT_MODULES = {'mcp_types','mcp_types._types','httpx2._client'}
+
+
+def sdk_module_name(name):
+    return type(name) is str and len(name)<=240 and re.fullmatch(
+        r'(mcp|httpx2|mcp_types)(\.[A-Za-z_][A-Za-z_0-9]*)*',name) is not None
+
+
+def sdk_owner_ok(role,owner,split):
+    if not sdk_module_name(owner):
+        return False
+    if split and role in SDK_TYPES_ROLES:
+        return owner=='mcp_types._types'
+    if split and role=='httpx2:AsyncClient':
+        return owner=='httpx2'
+    return owner.split('.')[0]==role.split(':')[0].split('.')[0]
+
+
+def sdk_dist_dirs(site,*,types_dist=False):
+    def types_name(q):
+        return re.fullmatch(r'mcp[-_]types(?:-.*)?\.(?:dist-info|egg-info)',q.name,re.I) is not None
+    return [q for q in site.iterdir() if (types_name(q) if types_dist else
+            not types_name(q) and re.fullmatch(r'mcp(?:-.*)?\.(?:dist-info|egg-info)',q.name,re.I))]
+
+
+def sdk_split_source_check(sources,split):
+    """Only inspect selected, digest-checked bytes, never import candidates."""
+    import ast
+    mirror=ast.parse(sources['mcp.types'])
+    mirrored=any(isinstance(n,ast.ImportFrom) and n.level==0
+                 and n.module=='mcp_types' for n in mirror.body)
+    c.require(split==mirrored,'selected MCP types layout/profile mismatch')
+    if not split:
+        return
+    c.require(any(isinstance(n,ast.ImportFrom) and n.level==0
+                  and n.module=='mcp_types' and any(a.name=='*' for a in n.names)
+                  for n in mirror.body),'missing official MCP types mirror')
+    exports=ast.parse(sources['mcp_types'])
+    definitions=ast.parse(sources['mcp_types._types'])
+    for role in SDK_TYPES_ROLES:
+        name=role.split(':')[1]
+        imported=[a for n in exports.body if isinstance(n,ast.ImportFrom)
+                  and n.level==0 and n.module=='mcp_types._types'
+                  for a in n.names if a.name==name and a.asname in (None,name)]
+        declared=[n for n in definitions.body if isinstance(n,ast.ClassDef) and n.name==name]
+        c.require(len(imported)==len(declared)==1,'missing or ambiguous selected MCP type definition/export')
+    http_entry=ast.parse(sources['httpx2'])
+    c.require(any(isinstance(n,ast.ImportFrom) and n.level==1 and n.module=='_client'
+                  and any(a.name=='*' or (a.name=='AsyncClient' and a.asname in (None,'AsyncClient'))
+                          for a in n.names) for n in http_entry.body),'missing selected httpx2 client export')
+    clients=[n for n in ast.parse(sources['httpx2._client']).body
+             if isinstance(n,ast.ClassDef) and n.name=='AsyncClient']
+    c.require(len(clients)==1 and sum(isinstance(n,ast.FunctionDef) and n.name=='__init__'
+              for n in clients[0].body)==1,'missing selected httpx2 AsyncClient definition')
+    sessions=[n for n in ast.parse(sources['mcp.client.session']).body
+              if isinstance(n,ast.ClassDef) and n.name=='ClientSession']
+    c.require(len(sessions)==1,'missing selected ClientSession definition')
+    def overload(n):
+        return any((isinstance(d,ast.Name) and d.id=='overload')
+                   or (isinstance(d,ast.Attribute) and d.attr=='overload')
+                   for d in n.decorator_list)
+    implementations=[n for n in sessions[0].body if isinstance(n,ast.AsyncFunctionDef)
+                     and n.name=='call_tool' and not overload(n)]
+    c.require(len(implementations)==1,'missing or ambiguous ClientSession.call_tool implementation')
 
 
 def sdk_input_shape(inputs, *, required=False):
@@ -495,27 +561,30 @@ def sdk_input_shape(inputs, *, required=False):
         c.require(not required,'prospective SDK identity input required')
         return None
     value=inputs['sdk_identity']
-    c.require(type(value) is dict and set(value)=={'profile','design','name','version','metadata','modules','objects'}
-              and value['profile']==SDK_PROFILE and value['design']==SDK_DESIGN
+    c.require(type(value) is dict and value.get('profile') in (SDK_PROFILE,SDK_SPLIT_PROFILE),
+              'wrong prospective SDK profile/release')
+    split=value['profile']==SDK_SPLIT_PROFILE
+    keys={'profile','design','name','version','metadata','modules','objects'}
+    if split:
+        keys.add('types_metadata')
+    c.require(set(value)==keys and value['design']==SDK_DESIGN
               and value['name']=='mcp' and value['version']==SDK_VERSION,
               'wrong prospective SDK profile/release')
     modules=value['modules']; objects=value['objects']
     c.require(type(modules) is dict and type(objects) is dict and set(objects)==SDK_ROLES,
               'incomplete selected SDK role inventory')
-    def module_name(name):
-        return type(name) is str and len(name)<=240 and re.fullmatch(
-            r'(mcp|httpx2)(\.[A-Za-z_][A-Za-z_0-9]*)*',name) is not None
     for role,owner in objects.items():
-        c.require(module_name(owner) and owner.split('.')[0]==role.split(':')[0].split('.')[0],
-                  'unqualified SDK definition module')
-    c.require(set(modules)==SDK_API_MODULES|set(objects.values()),'wrong selected SDK module set')
+        c.require(sdk_owner_ok(role,owner,split),'unqualified SDK definition module')
+    extra=SDK_SPLIT_MODULES if split else set()
+    c.require(set(modules)==SDK_API_MODULES|set(objects.values())|extra,'wrong selected SDK module set')
     def valid_pin(pin):
         return (type(pin) is dict and set(pin)=={'path','sha256'}
                 and type(pin['path']) is str and Path(pin['path']).is_absolute()
                 and str(Path(pin['path']))==pin['path'] and '..' not in Path(pin['path']).parts
                 and c.is_digest(pin['sha256']))
-    c.require(valid_pin(value['metadata']) and all(module_name(n) and valid_pin(v)
-                  for n,v in modules.items()),'invalid selected SDK source pin')
+    c.require(valid_pin(value['metadata']) and (not split or valid_pin(value['types_metadata']))
+              and all(sdk_module_name(n) and valid_pin(v) for n,v in modules.items()),
+              'invalid selected SDK source pin')
     for name,role in (('mcp','mcp'),('httpx2','httpx2')):
         pin=inputs['pins'][role]
         c.require(modules[name]=={'path':pin['resolved'],'sha256':pin['sha256']},
@@ -561,11 +630,9 @@ def collect_sdk_identity(inputs, scope, objects):
     """
     c.require('sdk_identity' not in inputs and type(objects) is dict and set(objects)==SDK_ROLES,
               'exact selected SDK role mapping required')
+    split=any(name=='mcp_types._types' for name in objects.values())
     for role,name in objects.items():
-        c.require(type(name) is str and len(name)<=240 and re.fullmatch(
-            r'(mcp|httpx2)(\.[A-Za-z_][A-Za-z_0-9]*)*',name)
-            and name.split('.')[0]==role.split(':')[0].split('.')[0],
-            'unqualified selected SDK role module')
+        c.require(sdk_owner_ok(role,name,split),'unqualified selected SDK role module')
     roots={}
     for root in ('mcp','httpx2'):
         entry=Path(inputs['pins'][root]['resolved'])
@@ -577,19 +644,26 @@ def collect_sdk_identity(inputs, scope, objects):
         c.require(path.resolve(strict=True)==path and not scope.protected(path)
                   and not scope.protected_alias(path,path.lstat()),'unsafe selected SDK binding source')
         return {'path':str(path),'sha256':scope.read(path,limit,lexical=path)}
-    matches=[q for q in roots['mcp'].iterdir()
-             if re.fullmatch(r'mcp(?:-.*)?\.(?:dist-info|egg-info)',q.name,re.I)]
+    matches=sdk_dist_dirs(roots['mcp'])
     c.require(len(matches)==1 and matches[0].name.lower().endswith('.dist-info'),
               'missing or ambiguous selected MCP distribution')
+    if split:
+        roots['mcp_types']=roots['mcp']
     modules={}
-    for name in sorted(SDK_API_MODULES|set(objects.values())):
+    for name in sorted(SDK_API_MODULES|set(objects.values())|(SDK_SPLIT_MODULES if split else set())):
         stem=roots[name.split('.')[0]].joinpath(*name.split('.'))
         choices=[q for q in (stem.with_suffix('.py'),stem/'__init__.py') if os.path.lexists(q)]
         c.require(len(choices)==1,'missing or ambiguous selected SDK binding module')
         modules[name]=pin(choices[0],16*1024**2)
-    candidate={'profile':SDK_PROFILE,'design':SDK_DESIGN,'name':'mcp','version':SDK_VERSION,
+    candidate={'profile':SDK_SPLIT_PROFILE if split else SDK_PROFILE,
+               'design':SDK_DESIGN,'name':'mcp','version':SDK_VERSION,
                'metadata':pin(matches[0]/'METADATA',2*1024**2),
                'modules':modules,'objects':dict(objects)}
+    if split:
+        types_matches=sdk_dist_dirs(roots['mcp'],types_dist=True)
+        c.require(len(types_matches)==1 and types_matches[0].name.lower().endswith('.dist-info'),
+                  'missing or ambiguous selected MCP types distribution')
+        candidate['types_metadata']=pin(types_matches[0]/'METADATA',2*1024**2)
     return verify_sdk_files(dict(inputs,sdk_identity=candidate),scope,required=True)
 
 
@@ -612,9 +686,11 @@ def verify_sdk_files(inputs, scope, *, required=False):
                   'SDK package outside selected venv')
         sites[root]=entry.parent.parent
     site=sites['mcp']
-    # Only the selected installation directory, never an account-wide scan.
-    matches=[q for q in site.iterdir()
-             if re.fullmatch(r'mcp(?:-.*)?\.(?:dist-info|egg-info)',q.name,re.I)]
+    split=expected['profile']==SDK_SPLIT_PROFILE
+    if split:
+        sites['mcp_types']=site
+        c.require(sites['httpx2']==site,'split SDK roles outside selected site')
+    matches=sdk_dist_dirs(site)
     metadata=Path(expected['metadata']['path'])
     c.require(len(matches)==1 and matches[0]==metadata.parent
               and metadata.name=='METADATA' and metadata.parent.name.lower().endswith('.dist-info')
@@ -630,12 +706,32 @@ def verify_sdk_files(inputs, scope, *, required=False):
     headers=BytesParser().parsebytes(bytes(raw),headersonly=True)
     c.require(not headers.defects and headers.get_all('Name')==['mcp']
               and headers.get_all('Version')==[SDK_VERSION],'actual selected SDK metadata mismatch')
+    if split:
+        types_matches=sdk_dist_dirs(site,types_dist=True)
+        types_metadata=Path(expected['types_metadata']['path'])
+        c.require(len(types_matches)==1 and types_matches[0]==types_metadata.parent
+                  and types_metadata.name=='METADATA'
+                  and types_metadata.parent.name.lower().endswith('.dist-info'),
+                  'missing or ambiguous selected MCP types distribution')
+        raw=bytearray()
+        read_pin(expected['types_metadata'],2*1024**2,raw)
+        headers=BytesParser().parsebytes(bytes(raw),headersonly=True)
+        c.require(not headers.defects and headers.get_all('Name')==['mcp-types']
+                  and headers.get_all('Version')==[SDK_VERSION],
+                  'actual selected MCP types metadata mismatch')
+    sources={}
+    inspect={'mcp.types'}|({'mcp_types','mcp_types._types','httpx2','httpx2._client',
+                           'mcp.client.session'} if split else set())
     for name,pin in expected['modules'].items():
         stem=sites[name.split('.')[0]].joinpath(*name.split('.'))
         candidates=[q for q in (stem.with_suffix('.py'),stem/'__init__.py') if os.path.lexists(q)]
         c.require(len(candidates)==1 and str(candidates[0])==pin['path'],
                   'missing, redirected or ambiguous selected SDK module source')
-        read_pin(pin,16*1024**2)
+        raw=bytearray() if name in inspect else None
+        read_pin(pin,16*1024**2,raw)
+        if raw is not None:
+            sources[name]=bytes(raw)
+    sdk_split_source_check(sources,split)
     return expected
 
 
@@ -644,23 +740,27 @@ def sdk_runtime_sample(adapter, *, before_use=False, actual_objects=None):
     import importlib.metadata
     expected=verify_sdk_files(adapter.inputs,
         InstalledInputScope(adapter.prepared,adapter.package_root,adapter.bundle_path),required=True)
-    candidates=list(importlib.metadata.distributions(name='mcp'))
-    c.require(len(candidates)==1,'runtime SDK distribution missing or ambiguous')
-    dist=candidates[0]
-    c.require(dist.metadata.get_all('Name')==['mcp']
-              and dist.metadata.get_all('Version')==[SDK_VERSION] and dist.version==SDK_VERSION,
-              'runtime SDK release mismatch')
-    metadata=Path(expected['metadata']['path'])
-    root=metadata.parent.parent
-    files=dist.files
-    c.require(files is not None,'selected SDK distribution membership unavailable')
-    relevant={metadata}|{Path(pin['path']) for name,pin in expected['modules'].items()
-                         if name=='mcp' or name.startswith('mcp.')}
-    for path in relevant:
-        rel=path.relative_to(root).as_posix()
-        rows=[row for row in files if str(row)==rel]
-        c.require(len(rows)==1 and Path(dist.locate_file(rows[0])).resolve(strict=True)==path,
-                  'actual SDK distribution/source membership mismatch')
+    split=expected['profile']==SDK_SPLIT_PROFILE
+    root=Path(expected['metadata']['path']).parent.parent
+    def distribution(name,pin_key,module_root):
+        candidates=list(importlib.metadata.distributions(name=name))
+        c.require(len(candidates)==1,'runtime SDK distribution missing or ambiguous')
+        dist=candidates[0]
+        c.require(dist.metadata.get_all('Name')==[name]
+                  and dist.metadata.get_all('Version')==[SDK_VERSION] and dist.version==SDK_VERSION,
+                  'runtime SDK release mismatch')
+        files=dist.files
+        c.require(files is not None,'selected SDK distribution membership unavailable')
+        relevant={Path(expected[pin_key]['path'])}|{Path(pin['path']) for mod,pin in expected['modules'].items()
+                         if mod==module_root or mod.startswith(module_root+'.')}
+        for path in relevant:
+            rel=path.relative_to(root).as_posix()
+            rows=[row for row in files if str(row)==rel]
+            c.require(len(rows)==1 and Path(dist.locate_file(rows[0])).resolve(strict=True)==path,
+                      'actual SDK distribution/source membership mismatch')
+    distribution('mcp','metadata','mcp')
+    if split:
+        distribution('mcp-types','types_metadata','mcp_types')
     loaded={}
     for name,pin in expected['modules'].items():
         if name not in sys.modules:
@@ -676,10 +776,11 @@ def sdk_runtime_sample(adapter, *, before_use=False, actual_objects=None):
     # A known loaded SDK module outside the selected installation is a
     # contradiction, even when its full dynamic graph was not requested.
     for name,mod in tuple(sys.modules.items()):
-        if name=='mcp' or name.startswith('mcp.'):
+        package=name.split('.')[0]
+        if package=='mcp' or (split and package=='mcp_types'):
             origin=getattr(mod,'__file__',None)
             if type(origin) is str:
-                c.require(Path(origin).resolve(strict=True).is_relative_to(root/'mcp'),
+                c.require(Path(origin).resolve(strict=True).is_relative_to(root/package),
                           'known foreign loaded SDK origin')
     observed={}
     if before_use:
@@ -691,6 +792,19 @@ def sdk_runtime_sample(adapter, *, before_use=False, actual_objects=None):
                 obj=getattr(obj,attr)
             c.require(callable(obj) and getattr(obj,'__module__',None)==owner and owner in loaded,
                       'actual SDK API object definition mismatch')
+            if split and role in SDK_TYPES_ROLES:
+                c.require(isinstance(obj,type)
+                          and getattr(sys.modules['mcp_types'],name,None) is obj
+                          and getattr(sys.modules['mcp_types._types'],name,None) is obj,
+                          'actual MCP types reexport/definition mismatch')
+            if split and role=='httpx2:AsyncClient':
+                c.require(isinstance(obj,type)
+                          and getattr(sys.modules['httpx2._client'],'AsyncClient',None) is obj,
+                          'actual httpx2 AsyncClient export/definition mismatch')
+                init_code=getattr(obj.__dict__.get('__init__'),'__code__',None)
+                c.require(init_code is not None and Path(init_code.co_filename).is_absolute()
+                          and Path(init_code.co_filename).resolve(strict=True)==Path(loaded['httpx2._client']['path']),
+                          'actual httpx2 AsyncClient implementation origin mismatch')
             code=getattr(obj,'__code__',None)
             if code is not None and (not Path(code.co_filename).is_absolute()
                     or Path(code.co_filename).resolve(strict=False)!=Path(loaded[owner]['path'])):
@@ -732,13 +846,19 @@ def sdk_runtime_sample(adapter, *, before_use=False, actual_objects=None):
         c.require(multi.StrictWorkspaceMCP.__mro__[1] is multi.MCPServer,
                   'actual SDK service base mismatch')
     return {'identity_sha256':c.digest(expected),'name':'mcp','version':SDK_VERSION,
-            'metadata':expected['metadata'],'loaded':loaded,'objects':observed}
+            'metadata':expected['metadata'],'loaded':loaded,'objects':observed,
+            **({'types_metadata':expected['types_metadata']} if split else {})}
 
 
 def verify_sdk_sample(inputs,sample,*,used):
     """Read-only evidence oracle; no historical installation access/import."""
     expected=sdk_input_shape(inputs,required=True)
-    c.require(type(sample) is dict and set(sample)=={'identity_sha256','name','version','metadata','loaded','objects'}
+    split=expected['profile']==SDK_SPLIT_PROFILE
+    keys={'identity_sha256','name','version','metadata','loaded','objects'}
+    if split:
+        keys.add('types_metadata')
+    c.require(type(sample) is dict and set(sample)==keys
+              and (not split or sample['types_metadata']==expected['types_metadata'])
               and sample['identity_sha256']==c.digest(expected) and sample['name']=='mcp'
               and sample['version']==SDK_VERSION and sample['metadata']==expected['metadata']
               and type(sample['loaded']) is dict and set(sample['loaded'])<=set(expected['modules'])
@@ -999,7 +1119,7 @@ def sdk_phase_envelope(path,start,phase,stage,previous,sample,pid,observed_ns,ob
               and worker['binding']==binding and worker['raw']['phase']==phase
               and worker['raw']['pid']==pid and type(pid) is int and pid>0
               and pid!=dispatch['parent_pid'],'SDK actual phase/worker mismatch')
-    return {'binding':binding,'raw':{'profile':SDK_PROFILE,'design':SDK_DESIGN,
+    return {'binding':binding,'raw':{'profile':sdk_input_shape(pre['inputs'],required=True)['profile'],'design':SDK_DESIGN,
             'phase':phase,'stage':stage,'pid':pid,
             'inputs_sha256':start['inputs_sha256'],
             'package_sha256':pre['inputs']['package_sha256'],

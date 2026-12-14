@@ -59,7 +59,9 @@ class SDKIdentityTests(unittest.TestCase):
         return {'identity_sha256':c.digest(self.expected),'name':'mcp','version':'2.3.0',
                 'metadata':copy.deepcopy(self.expected['metadata']),
                 'loaded':copy.deepcopy(self.expected['modules']) if used else {},
-                'objects':copy.deepcopy(self.objects) if used else {}}
+                'objects':copy.deepcopy(self.objects) if used else {},
+                **({'types_metadata':copy.deepcopy(self.expected['types_metadata'])}
+                   if 'types_metadata' in self.expected else {})}
 
     def fake_loaded(self):
         modules={}
@@ -133,6 +135,11 @@ class SDKIdentityTests(unittest.TestCase):
     def split_layout_inputs(self):
         # Exact relevant v2.3.0 export topology, synthetic bytes only.
         self.paths['mcp.types'].write_text('from mcp_types import *\n')
+        self.paths['mcp.client.session'].write_text(
+            'from typing import overload\nclass ClientSession:\n'
+            '    @overload\n    async def call_tool(self, name: str): ...\n'
+            '    @overload\n    async def call_tool(self, name: int): ...\n'
+            '    async def call_tool(self, name): return None\n')
         for name, rel, source in (
             ('mcp_types','mcp_types/__init__.py','from mcp_types._types import CallToolResult, TextContent, ToolAnnotations\n'),
             ('mcp_types._types','mcp_types/_types.py','class CallToolResult: pass\nclass TextContent: pass\nclass ToolAnnotations: pass\n'),
@@ -158,6 +165,154 @@ class SDKIdentityTests(unittest.TestCase):
         self.assertEqual(set(value['modules']),l.SDK_API_MODULES|{'mcp_types','mcp_types._types','httpx2._client'})
         self.assertEqual(value['types_metadata']['path'],str(self.types_meta))
         self.assertEqual(l.verify_sdk_files(dict(inputs,sdk_identity=value),self.scope,required=True),value)
+
+    def activate_split_layout(self):
+        self.inputs,self.objects=self.split_layout_inputs()
+        self.expected=l.collect_sdk_identity(self.inputs,self.scope,self.objects)
+        self.inputs['sdk_identity']=self.expected
+        self.adapter.inputs=self.inputs
+
+    def split_loaded(self):
+        modules,refs=self.fake_loaded()
+        defined=modules['mcp_types._types']
+        exec(compile(self.paths['mcp_types._types'].read_bytes(),
+                     str(self.paths['mcp_types._types']),'exec'),defined.__dict__)
+        for role in l.SDK_TYPES_ROLES:
+            name=role.split(':')[1];obj=getattr(defined,name)
+            for module in ('mcp_types','mcp.types','gateway.mcp_multi'):
+                setattr(modules[module],name,obj)
+        impl=modules['httpx2._client']
+        exec(compile(self.paths['httpx2._client'].read_bytes(),
+                     str(self.paths['httpx2._client']),'exec'),impl.__dict__)
+        obj=impl.AsyncClient;obj.__module__='httpx2'
+        modules['httpx2'].AsyncClient=obj;refs['httpx2:AsyncClient']=obj
+        return modules,refs
+
+    def split_distributions(self,name):
+        if name=='mcp':
+            return [self.fake_dist()]
+        if name=='mcp-types':
+            return [types.SimpleNamespace(version='2.3.0',
+                metadata=Parser().parsestr('Name: mcp-types\nVersion: 2.3.0\n\n'),
+                files=[self.types_meta.relative_to(self.site)]+[
+                    self.paths[k].relative_to(self.site) for k in ('mcp_types','mcp_types._types')],
+                locate_file=lambda p:self.site/p)]
+        raise AssertionError('unexpected selected distribution')
+
+    def test_split_layout_runtime_and_phase_binding(self):
+        self.activate_split_layout()
+        modules,refs=self.split_loaded()
+        with patch.dict(sys.modules,modules),patch('importlib.metadata.distributions',
+                                                   side_effect=self.split_distributions):
+            sample=l.sdk_runtime_sample(self.adapter,before_use=True,actual_objects=refs)
+            self.assertEqual(sample,self.sample(True))
+            l.verify_sdk_sample(self.inputs,sample,used=True)
+        path,start=self.phase()
+        self.assertEqual(len(l.verify_sdk_phase_records(path,start,'SIX')),3)
+        self.phase('MIXED',start,path)
+        self.assertEqual(len(l.verify_sdk_phase_records(path,start,'MIXED')),2)
+        self.assertEqual(c.read(path/'six-sdk-pre-use.json')['raw']['profile'],self.expected['profile'])
+
+    def test_split_layout_wrong_namespace_and_partial_roles(self):
+        self.activate_split_layout()
+        for role,owner in (('mcp.types:TextContent','mcp.types'),
+                           ('mcp.client.session:ClientSession','mcp_types._types'),
+                           ('mcp.types:CallToolResult','mcp_types.unrelated'),
+                           ('httpx2:AsyncClient','httpx2._client')):
+            bad=copy.deepcopy(self.inputs);bad['sdk_identity']['objects'][role]=owner
+            with self.assertRaises(ValueError):l.sdk_input_shape(bad)
+        bad=copy.deepcopy(self.inputs);bad['sdk_identity']['modules'].pop('httpx2._client')
+        with self.assertRaises(ValueError):l.sdk_input_shape(bad)
+
+    def test_split_layout_metadata_drift_duplicate_and_wrong_version(self):
+        self.activate_split_layout()
+        duplicate=self.site/'mcp_types-2.3.1.dist-info';duplicate.mkdir()
+        with self.assertRaises(ValueError):l.verify_sdk_files(self.inputs,self.scope)
+        duplicate.rmdir()
+        self.types_meta.write_bytes(b'Name: mcp-types\nVersion: 2.3.1\n\n')
+        with self.assertRaises(ValueError):l.verify_sdk_files(self.inputs,self.scope)
+        inputs=dict(self.inputs);inputs.pop('sdk_identity')
+        with self.assertRaises(ValueError):l.collect_sdk_identity(inputs,self.scope,self.objects)
+
+    def test_split_layout_missing_or_shadowed_definition(self):
+        self.activate_split_layout()
+        shadow=self.site/'mcp_types/_types/__init__.py'
+        shadow.parent.mkdir();shadow.write_text('# ambiguous')
+        with self.assertRaises(ValueError):l.verify_sdk_files(self.inputs,self.scope)
+        shadow.unlink();shadow.parent.rmdir()
+        self.paths['httpx2._client'].unlink()
+        with self.assertRaises((OSError,ValueError)):l.verify_sdk_files(self.inputs,self.scope)
+
+    def test_split_layout_rejects_legacy_downgrade_before_use(self):
+        inputs,objects=self.split_layout_inputs()
+        legacy=dict(objects)
+        for role in l.SDK_TYPES_ROLES:legacy[role]='mcp.types'
+        with self.assertRaisesRegex(ValueError,'layout/profile mismatch'):
+            l.collect_sdk_identity(inputs,self.scope,legacy)
+
+    def test_split_layout_mismatched_runtime_distribution(self):
+        self.activate_split_layout()
+        for fault in ('missing','duplicate','membership','version','origin'):
+            def distributions(name):
+                values=self.split_distributions(name)
+                if name=='mcp-types':
+                    if fault=='missing':return []
+                    if fault=='duplicate':return values*2
+                    if fault=='membership':values[0].files=values[0].files[:-1]
+                    if fault=='version':values[0].version='2.3.1'
+                    if fault=='origin':values[0].locate_file=lambda p:self.site/'other'/p
+                return values
+            with self.subTest(fault=fault),patch('importlib.metadata.distributions',side_effect=distributions):
+                with self.assertRaises((ValueError,OSError)):l.sdk_runtime_sample(self.adapter)
+
+    def test_split_layout_forged_aliases_and_httpx_code_origin(self):
+        self.activate_split_layout()
+        for fault in ('type-owner','types-export','httpx-export','httpx-code'):
+            modules,refs=self.split_loaded()
+            if fault=='type-owner':
+                modules['mcp_types._types'].TextContent=type('TextContent',(),{})
+            elif fault=='types-export':
+                modules['mcp_types'].TextContent=type('TextContent',(),{})
+            elif fault=='httpx-export':
+                modules['httpx2._client'].AsyncClient=type('AsyncClient',(),{})
+            else:
+                modules['httpx2'].AsyncClient.__init__=lambda self:None
+            with self.subTest(fault=fault),patch.dict(sys.modules,modules),patch(
+                    'importlib.metadata.distributions',side_effect=self.split_distributions):
+                with self.assertRaises(ValueError):
+                    l.sdk_runtime_sample(self.adapter,before_use=True,actual_objects=refs)
+
+    def test_split_layout_bad_static_export_or_overload(self):
+        self.activate_split_layout()
+        inputs=dict(self.inputs);inputs.pop('sdk_identity')
+        for module,body in (
+                ('mcp_types','from mcp_types._types import TextContent, ToolAnnotations\n'),
+                ('mcp_types._types','class TextContent: pass\nclass ToolAnnotations: pass\n'),
+                ('mcp.client.session','class ClientSession:\n    @overload\n    async def call_tool(self): ...\n'),
+                ('httpx2._client','class AsyncClient: pass\n')):
+            p=self.paths[module];old=p.read_bytes()
+            try:
+                p.write_text(body)
+                with self.subTest(module=module),self.assertRaises(ValueError):
+                    l.collect_sdk_identity(inputs,self.scope,self.objects)
+            finally:p.write_bytes(old)
+
+    def test_split_layout_sample_and_one_use_not_mixed(self):
+        self.activate_split_layout()
+        sample=self.sample(True);sample.pop('types_metadata')
+        with self.assertRaises(ValueError):l.verify_sdk_sample(self.inputs,sample,used=True)
+        grant=self.grant()
+        pre={'inputs_sha256':c.digest(self.inputs),'inputs':self.inputs,'sdk_preflight':self.expected,
+             'one_use':grant,'host_sha256':'1'*64,'qualification_sha256':'2'*64,
+             'owner_decision_sha256':'3'*64,'legacy_effects_sha256':'4'*64,
+             'live_checks_sha256':'5'*64,'prior_outputs':{},'reconciled':{}}
+        session={k:pre[k] for k in ('inputs_sha256','host_sha256','qualification_sha256',
+                                    'owner_decision_sha256','one_use')}
+        self.assertEqual(w.bound_preflight(pre,session,{}),c.digest(pre))
+        bad=dict(session);bad.pop('one_use')
+        with self.assertRaises(ValueError):w.bound_preflight(pre,bad,{})
+        bad=copy.deepcopy(pre);bad['sdk_preflight']['profile']=l.SDK_PROFILE
+        with self.assertRaises(ValueError):w.bound_preflight(bad,session,{})
 
     def test_selected_binding_matches_original_entry(self):
         self.assertEqual(l.verify_sdk_files(self.inputs,self.scope,required=True),self.expected)
@@ -409,6 +564,7 @@ class SDKLifecycleTests(unittest.TestCase):
         self.live.setUp();self.addCleanup(self.live.doCleanups)
         self.sdk=SDKIdentityTests('test_selected_binding_matches_original_entry')
         self.sdk.setUp();self.addCleanup(self.sdk.doCleanups)
+        if getattr(self,'SPLIT_LAYOUT',False):self.sdk.activate_split_layout()
         self.b=self.live.b;self.a=self.live.a;self.h=self.live.h
         self.path=self.live.path
         self.before_calls=list(self.live.client.calls)
@@ -595,6 +751,11 @@ class SDKLifecycleTests(unittest.TestCase):
         self.assert_unsealed()
         self.assertFalse(list(self.path.glob('six-intent-*.json')))
         self.assertEqual(self.live.client.calls,self.before_calls)
+
+
+class SDKSplitLifecycleTests(SDKLifecycleTests):
+    """Same worker/ledger lifecycle with the split identity schema."""
+    SPLIT_LAYOUT=True
 
 
 class ExactFix003OracleTests(unittest.TestCase):

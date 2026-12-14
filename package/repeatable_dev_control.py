@@ -270,7 +270,7 @@ def check_one_use_preflight(session, value):
         require(value is None or 'one_use' not in value,'mixed legacy/one-use preflight')
         return None
     sdk=inputs['sdk_identity']
-    require(type(sdk) is dict and sdk.get('profile')=='RC119_MCP_IDENTITY_V1'
+    require(type(sdk) is dict and sdk.get('profile') in ('RC119_MCP_IDENTITY_V1','RC119_MCP_IDENTITY_V2_SPLIT_TYPES')
             and sdk.get('design')==ONE_USE_DESIGN and value.get('sdk_preflight')==sdk
             and value.get('one_use')==grant and digest(inputs)==session['inputs_sha256']
             and all(value.get(k)==session[k] for k in

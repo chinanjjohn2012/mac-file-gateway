@@ -130,6 +130,35 @@ class SDKIdentityTests(unittest.TestCase):
     def replace_record(self,path,change):
         row=c.read(path);change(row);path.unlink();c.save(path,row)
 
+    def split_layout_inputs(self):
+        # Exact relevant v2.3.0 export topology, synthetic bytes only.
+        self.paths['mcp.types'].write_text('from mcp_types import *\n')
+        for name, rel, source in (
+            ('mcp_types','mcp_types/__init__.py','from mcp_types._types import CallToolResult, TextContent, ToolAnnotations\n'),
+            ('mcp_types._types','mcp_types/_types.py','class CallToolResult: pass\nclass TextContent: pass\nclass ToolAnnotations: pass\n'),
+            ('httpx2._client','httpx2/_client.py','class AsyncClient:\n    def __init__(self): pass\n')):
+            p=self.site/rel;p.parent.mkdir(parents=True,exist_ok=True)
+            p.write_text(source);self.paths[name]=p
+        self.paths['httpx2'].write_text('from ._client import *\n__all__=["AsyncClient"]\nfor name in __all__: setattr(locals()[name],"__module__","httpx2")\n')
+        self.types_meta=self.site/'mcp_types-2.3.0.dist-info/METADATA'
+        self.types_meta.parent.mkdir()
+        self.types_meta.write_bytes(b'Metadata-Version: 2.1\nName: mcp-types\nVersion: 2.3.0\n\n')
+        inputs=copy.deepcopy(self.inputs);inputs.pop('sdk_identity')
+        inputs['pins']['httpx2']['sha256']=hashlib.sha256(self.paths['httpx2'].read_bytes()).hexdigest()
+        objects=dict(self.objects)
+        for role in objects:
+            if role.startswith('mcp.types:'):
+                objects[role]='mcp_types._types'
+        return inputs,objects
+
+    def test_official_split_types_layout_collects_exact_definitions(self):
+        inputs,objects=self.split_layout_inputs()
+        value=l.collect_sdk_identity(inputs,self.scope,objects)
+        self.assertEqual(value['objects'],objects)
+        self.assertEqual(set(value['modules']),l.SDK_API_MODULES|{'mcp_types','mcp_types._types','httpx2._client'})
+        self.assertEqual(value['types_metadata']['path'],str(self.types_meta))
+        self.assertEqual(l.verify_sdk_files(dict(inputs,sdk_identity=value),self.scope,required=True),value)
+
     def test_selected_binding_matches_original_entry(self):
         self.assertEqual(l.verify_sdk_files(self.inputs,self.scope,required=True),self.expected)
 

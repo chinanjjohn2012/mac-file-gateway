@@ -234,6 +234,48 @@ class SDKIdentityTests(unittest.TestCase):
         inputs=dict(self.inputs);inputs.pop('sdk_identity')
         with self.assertRaises(ValueError):l.collect_sdk_identity(inputs,self.scope,self.objects)
 
+    def test_split_layout_normalized_distribution_discovery(self):
+        # Only the selected synthetic site; compare with real stdlib
+        # metadata discovery, not a mocked distribution or an SDK import.
+        self.activate_split_layout()
+        inputs=dict(self.inputs);inputs.pop('sdk_identity')
+        def compare():
+            importlib.metadata.MetadataPathFinder.invalidate_caches()
+            for name,is_types in (('mcp',False),('mcp-types',True)):
+                actual={d._path.name for d in importlib.metadata.distributions(
+                    name=name,path=[str(self.site)])}
+                selected={p.name for p in l.sdk_dist_dirs(self.site,types_dist=is_types)}
+                self.assertEqual(selected,actual,name)
+        compare()
+        self.assertEqual(l.verify_sdk_files(self.inputs,self.scope),self.expected)
+        cases=(
+            ('mcp.types-2.3.0.dist-info','mcp-types','MCP types'),
+            ('mcp__types-2.3.0.dist-info','mcp-types','MCP types'),
+            ('MCP_TYPES-2.3.1.dist-info','mcp-types','MCP types'),
+            ('mcp...types-2.3.0.egg-info','mcp-types','MCP types'),
+            # A noncanonical hyphen in the filename is a version
+            # separator to stdlib discovery, not an unrelated package.
+            ('mcp-types-2.3.0.dist-info','mcp-types','MCP'),
+            ('MCP-2.3.1.egg-info','mcp','MCP'),
+        )
+        for filename,name,kind in cases:
+            with self.subTest(filename=filename):
+                folder=self.site/filename;folder.mkdir()
+                metadata=folder/('PKG-INFO' if filename.endswith('.egg-info') else 'METADATA')
+                metadata.write_text('Metadata-Version: 2.1\nName: '+name+'\nVersion: 2.3.0\n\n')
+                try:
+                    compare()
+                    reason='missing or ambiguous selected '+kind+' distribution'
+                    with self.assertRaisesRegex(ValueError,reason):
+                        l.verify_sdk_files(self.inputs,self.scope,required=True)
+                    with self.assertRaisesRegex(ValueError,reason):
+                        l.collect_sdk_identity(inputs,self.scope,self.objects)
+                finally:
+                    metadata.unlink();folder.rmdir()
+        compare()
+        # Independent legitimate mcp and mcp-types remain selectable.
+        self.assertEqual(l.verify_sdk_files(self.inputs,self.scope),self.expected)
+
     def test_split_layout_missing_or_shadowed_definition(self):
         self.activate_split_layout()
         shadow=self.site/'mcp_types/_types/__init__.py'
@@ -756,6 +798,54 @@ class SDKLifecycleTests(unittest.TestCase):
 class SDKSplitLifecycleTests(SDKLifecycleTests):
     """Same worker/ledger lifecycle with the split identity schema."""
     SPLIT_LAYOUT=True
+
+    def put_normalized_duplicate(self,name):
+        folder=self.sdk.site/name;folder.mkdir()
+        metadata=folder/'METADATA'
+        metadata.write_bytes(b'Metadata-Version: 2.1\nName: mcp-types\nVersion: 2.3.0\n\n')
+        return metadata
+
+    def assert_pre_start_unchanged(self,ledger,paths):
+        self.assertEqual((self.h.coord/c.JOURNAL).read_bytes(),ledger)
+        self.assertEqual({p.name for p in (self.h.coord/'runs').iterdir()},paths)
+        self.assertFalse(self.path.exists())
+        self.assertEqual(self.worker_phases,[])
+        self.assertEqual(self.live.client.calls,self.before_calls)
+
+    def test_normalized_duplicates_refused_before_workflow_start(self):
+        ledger=(self.h.coord/c.JOURNAL).read_bytes()
+        paths={p.name for p in (self.h.coord/'runs').iterdir()}
+        for name in ('mcp.types-2.3.0.dist-info','mcp__types-2.3.0.dist-info'):
+            with self.subTest(name=name):
+                metadata=self.put_normalized_duplicate(name)
+                try:
+                    # If the static guard is bypassed, trap the workflow
+                    # at allocation entry before even a synthetic START.
+                    with patch.object(w,'new_run',side_effect=AssertionError(
+                            'ambiguous distribution reached START entry')) as allocate:
+                        with self.assertRaisesRegex(ValueError,'missing or ambiguous selected MCP types distribution'):
+                            self.live.execute()
+                        allocate.assert_not_called()
+                    self.assert_pre_start_unchanged(ledger,paths)
+                finally:
+                    metadata.unlink();metadata.parent.rmdir()
+
+    def test_normalized_duplicate_drift_refused_under_lock_before_start(self):
+        ledger=(self.h.coord/c.JOURNAL).read_bytes()
+        paths={p.name for p in (self.h.coord/'runs').iterdir()}
+        allocate=w.new_run
+        def inject_then_allocate(*args,**kwargs):
+            self.assertGreater(self.static_checks,0)
+            self.put_normalized_duplicate('mcp__types-2.3.0.dist-info')
+            return allocate(*args,**kwargs)
+        # Initial preflight was valid. The actual new_run lock and second
+        # preflight must refuse a newly appeared same-site distribution.
+        with patch.object(w,'new_run',side_effect=inject_then_allocate), \
+                patch.object(self.b,'g05',side_effect=AssertionError('unexpected setup after ambiguous distribution')) as setup:
+            with self.assertRaisesRegex(ValueError,'missing or ambiguous selected MCP types distribution'):
+                self.live.execute()
+            setup.assert_not_called()
+        self.assert_pre_start_unchanged(ledger,paths)
 
 
 class ExactFix003OracleTests(unittest.TestCase):

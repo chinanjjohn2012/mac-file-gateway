@@ -21,14 +21,14 @@ import repeatable_dev_workflow as w
 
 
 class SDKIdentityTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self, site_name='site-packages'):
         self.temp=tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root=Path(self.temp.name).resolve()
         self.prepared=self.root/'prepared';self.prepared.mkdir(mode=0o700)
         self.pkg=self.root/'controller';self.pkg.mkdir(mode=0o700)
         self.scope=l.InstalledInputScope(self.prepared,self.pkg)
-        self.site=self.root/'venv/lib/python/site-packages'
+        self.site=self.root/'venv/lib/python'/site_name
         self.site.mkdir(parents=True)
         self.meta=self.site/'mcp-2.3.0.dist-info/METADATA'
         self.meta.parent.mkdir()
@@ -275,6 +275,69 @@ class SDKIdentityTests(unittest.TestCase):
         compare()
         # Independent legitimate mcp and mcp-types remain selectable.
         self.assertEqual(l.verify_sdk_files(self.inputs,self.scope),self.expected)
+
+    def test_legacy_site_discovery_and_admission(self):
+        # Compare both stdlib discovery branches on the selected directory.
+        # No SDK import, global site search, or actual installed package.
+        cases=(
+            ('site-packages','EGG-INFO',None,False),
+            ('mcp-2.3.0.egg','EGG-INFO','mcp',False),
+            ('mcp_types-2.3.0.egg','EGG-INFO','mcp-types',False),
+            ('MCP_TYPES.EGG','egg-info','mcp-types',True),
+            ('MCP-2.3.0.EGG','EgG-InFo','mcp',True),
+            ('mcp-types-2.3.0.egg','EGG-INFO','mcp',False),
+            ('mcp.types-2.3.0.egg','EGG-INFO',None,False),
+            ('mcp__types-2.3.0.egg','EGG-INFO',None,False),
+            ('other-2.3.0.egg','EGG-INFO',None,False),
+            ('mcp-2.3.0.egg.extra','EGG-INFO',None,False),
+        )
+        for site_name,child,duplicate,as_file in cases:
+            with self.subTest(site=site_name,child=child,as_file=as_file):
+                fixture=SDKIdentityTests('test_selected_binding_matches_original_entry')
+                try:
+                    fixture.setUp(site_name)
+                    fixture.activate_split_layout()
+                    inputs=dict(fixture.inputs);inputs.pop('sdk_identity')
+                    def compare(extra=None):
+                        importlib.metadata.MetadataPathFinder.invalidate_caches()
+                        for name,is_types in (('mcp',False),('mcp-types',True)):
+                            actual={d._path.name for d in importlib.metadata.distributions(
+                                name=name,path=[str(fixture.site)])}
+                            selected={p.name for p in l.sdk_dist_dirs(fixture.site,types_dist=is_types)}
+                            self.assertEqual(len(actual),1+int(extra==name),name)
+                            self.assertEqual(selected,actual,name)
+                    compare()
+                    self.assertEqual(l.verify_sdk_files(fixture.inputs,fixture.scope),fixture.expected)
+                    legacy=fixture.site/child
+                    if as_file:
+                        metadata=legacy
+                    else:
+                        legacy.mkdir();metadata=legacy/'PKG-INFO'
+                    metadata.write_text('Metadata-Version: 2.1\nName: '+(duplicate or 'mcp-types')+
+                                        '\nVersion: 2.3.0\n\n')
+                    compare(duplicate)
+                    if duplicate:
+                        kind='MCP types' if duplicate=='mcp-types' else 'MCP'
+                        reason='missing or ambiguous selected '+kind+' distribution'
+                        with self.assertRaisesRegex(ValueError,reason):
+                            l.verify_sdk_files(fixture.inputs,fixture.scope,required=True)
+                        with self.assertRaisesRegex(ValueError,reason):
+                            l.collect_sdk_identity(inputs,fixture.scope,fixture.objects)
+                        # A sole legacy candidate cannot substitute for the
+                        # required canonical dist-info metadata either.
+                        key='types_metadata' if duplicate=='mcp-types' else 'metadata'
+                        canonical=Path(fixture.expected[key]['path'])
+                        canonical.unlink();canonical.parent.rmdir()
+                        with self.assertRaisesRegex(ValueError,reason):
+                            l.verify_sdk_files(fixture.inputs,fixture.scope,required=True)
+                        with self.assertRaisesRegex(ValueError,reason):
+                            l.collect_sdk_identity(inputs,fixture.scope,fixture.objects)
+                    else:
+                        self.assertEqual(l.verify_sdk_files(fixture.inputs,fixture.scope),fixture.expected)
+                        self.assertEqual(l.collect_sdk_identity(inputs,fixture.scope,fixture.objects),
+                                         fixture.expected)
+                finally:
+                    fixture.doCleanups()
 
     def test_split_layout_missing_or_shadowed_definition(self):
         self.activate_split_layout()
@@ -600,12 +663,12 @@ class SDKLifecycleTests(unittest.TestCase):
     the synthetic sampler represents those selected identities while actual
     worker callbacks, full original result oracles and the ledger stay real.
     """
-    def setUp(self):
+    def setUp(self, site_name='site-packages'):
         from test_stop_recovery_v11 import StopRecoveryLive
         self.live=StopRecoveryLive('test_live_zero_stop_and_empty_sample')
         self.live.setUp();self.addCleanup(self.live.doCleanups)
         self.sdk=SDKIdentityTests('test_selected_binding_matches_original_entry')
-        self.sdk.setUp();self.addCleanup(self.sdk.doCleanups)
+        self.sdk.setUp(site_name);self.addCleanup(self.sdk.doCleanups)
         if getattr(self,'SPLIT_LAYOUT',False):self.sdk.activate_split_layout()
         self.b=self.live.b;self.a=self.live.a;self.h=self.live.h
         self.path=self.live.path
@@ -846,6 +909,56 @@ class SDKSplitLifecycleTests(SDKLifecycleTests):
                 self.live.execute()
             setup.assert_not_called()
         self.assert_pre_start_unchanged(ledger,paths)
+
+
+class SDKLegacySiteLifecycleTests(unittest.TestCase):
+    """Actual synthetic controller preflight/lock, with legacy site aliases."""
+    def check_refusal(self,locked):
+        for site,name,kind in (('mcp-2.3.0.egg','mcp','MCP'),
+                               ('mcp_types-2.3.0.egg','mcp-types','MCP types')):
+            with self.subTest(site=site,locked=locked):
+                fixture=SDKSplitLifecycleTests('test_normalized_duplicates_refused_before_workflow_start')
+                try:
+                    fixture.setUp(site)
+                    ledger=(fixture.h.coord/c.JOURNAL).read_bytes()
+                    paths={p.name for p in (fixture.h.coord/'runs').iterdir()}
+                    def inject():
+                        folder=fixture.sdk.site/'EGG-INFO'
+                        folder.mkdir()
+                        (folder/'PKG-INFO').write_text('Metadata-Version: 2.1\nName: '+name+
+                                                      '\nVersion: 2.3.0\n\n')
+                        importlib.metadata.MetadataPathFinder.invalidate_caches()
+                        self.assertEqual(len(list(importlib.metadata.distributions(
+                            name=name,path=[str(fixture.sdk.site)]))),2)
+                    reason='missing or ambiguous selected '+kind+' distribution'
+                    if locked:
+                        allocate=w.new_run
+                        def inject_then_allocate(*args,**kwargs):
+                            self.assertGreater(fixture.static_checks,0)
+                            inject()
+                            return allocate(*args,**kwargs)
+                        with patch.object(w,'new_run',side_effect=inject_then_allocate), \
+                                patch.object(fixture.b,'g05',side_effect=AssertionError(
+                                    'unexpected setup after legacy distribution ambiguity')) as setup:
+                            with self.assertRaisesRegex(ValueError,reason):
+                                fixture.live.execute()
+                            setup.assert_not_called()
+                    else:
+                        inject()
+                        with patch.object(w,'new_run',side_effect=AssertionError(
+                                'legacy distribution ambiguity reached START entry')) as allocate:
+                            with self.assertRaisesRegex(ValueError,reason):
+                                fixture.live.execute()
+                            allocate.assert_not_called()
+                    fixture.assert_pre_start_unchanged(ledger,paths)
+                finally:
+                    fixture.doCleanups()
+
+    def test_legacy_duplicates_refused_before_workflow_start(self):
+        self.check_refusal(False)
+
+    def test_legacy_duplicate_drift_refused_under_lock_before_start(self):
+        self.check_refusal(True)
 
 
 class ExactFix003OracleTests(unittest.TestCase):

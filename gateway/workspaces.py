@@ -2360,12 +2360,15 @@ class WorkspaceService:
         nonspawning preview and actual positive admission status separately.
         The result is status, never an execution token or new authority.
         """
+        return self._list_workspace_status()
+
+    def _list_workspace_status(self, *, durability: str | None = None) -> dict[str, Any]:
         with self._lifecycle:
             v2 = self.settings.schema_version == 2
             from .lbe_mvp_readiness import has_supported_six_command_scope
-            old_state_healthy = bool(
-                v2 and self._exec_state is not None
-                and self._exec_state.durability_state == "healthy")
+            if v2 and durability is None and self._exec_state is not None:
+                durability = self._exec_state.durability_state
+            old_state_healthy = v2 and durability == "healthy"
             preview_capacity = bool(
                 old_state_healthy and not self._closing
                 and not self._sync_exec_full())
@@ -2516,7 +2519,8 @@ class WorkspaceService:
                             or (mvp_configured and mvp_scope_ready
                                 and self._mvp_tools is not None)))),
                     "file_read_only": not self.any_write, "path_base": ".",
-                    "workspaces": self.list_workspaces()["workspaces"],
+                    "workspaces": self._list_workspace_status(
+                        durability=durability)["workspaces"],
                     "exec_policy": {
                         # V1 F1 fields remain unchanged; V2 advertises only
                         # the explicitly weaker local_best_effort capability.

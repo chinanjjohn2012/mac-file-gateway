@@ -68,7 +68,7 @@ def create_multi_app(service: WorkspaceService, *, enable_mcp: bool = True,
             if route in {'/health', '/info', '/workspaces'}:
                 _params(request, set())
                 if route == '/health':
-                    info = service.info()
+                    info = await run_in_threadpool(service.info)
                     value = {'status': 'ok', 'mode': 'multi',
                              'workspace_count': info['workspace_count'],
                              'read_only': info['read_only'],
@@ -76,9 +76,9 @@ def create_multi_app(service: WorkspaceService, *, enable_mcp: bool = True,
                              'mcp_enabled': enable_mcp,
                              'exec_policy': info['exec_policy']}
                 elif route == '/info':
-                    value = service.info()
+                    value = await run_in_threadpool(service.info)
                 else:
-                    value = service.list_workspaces()
+                    value = await run_in_threadpool(service.list_workspaces)
                 return JSONResponse(value)
             operation, allowed, required = _GET_ROUTES[route]
             p = _params(request, allowed, required)

@@ -88,9 +88,12 @@ Gateway; those cases remain blocked for separate operator investigation.
 ## Read-only six-command status diagnostics (usability milestone 001)
 
 Schema-v2 `GET /info`, `GET /health`, and existing MCP `gateway_info`
-now expose the same `exec_policy.mvp_readiness` fields. They derive from
-one service status snapshot, perform no file probing, do not mutate
-permissions, and launch NO Python/Pipenv/Go child.
+expose the same `exec_policy.mvp_readiness` fields. Status is a
+point-in-time diagnostic. When existing-only Exec state is healthy, the
+service rechecks the configured private state directory and existing owner
+lock against its held lease. If that check fails, Exec is marked unavailable.
+Status does not create or reset state, change permissions, or launch a
+Python/Pipenv/Go child.
 
 For an already authorized local status read, `GET /info` (or official MCP
 `gateway_info`) includes, for example:
@@ -107,8 +110,12 @@ Fixed codes are `exec_paths_disabled`,
 `selected_tools_unavailable`,
 `historical_state_quarantined`, `historical_state_unavailable`,
 `original_child_owner_unavailable`,
-`original_child_capacity_exhausted`, `service_closing`, and
-`workspace_original_child_slot_unavailable`. Codes are non-sensitive:
+`sync_request_capacity_exhausted`, `original_child_capacity_exhausted`,
+`service_closing`, and `workspace_original_child_slot_unavailable`.
+`sync_request_capacity_exhausted` means all four synchronous request slots
+are occupied; preview and apply requests share those slots.
+`original_child_capacity_exhausted` refers to the separate original-child
+slots. Codes are non-sensitive:
 they never reveal absolute roots, tool paths, process identifiers, files,
 secret values or private owner state. A blocked status may list several
 causes. Do not erase/recreate an old Exec state or lock to clear a code.

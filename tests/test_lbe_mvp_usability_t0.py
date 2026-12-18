@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import subprocess
+import threading
 
 import pytest
 
@@ -116,6 +117,74 @@ def test_rest_and_sdk_server_gateway_info_have_identical_readiness(
             assert r.status_code == 200
             assert r.json()["result"]["structuredContent"]["exec_policy"][
                 "mvp_readiness"] == info["exec_policy"]["mvp_readiness"]
+    finally:
+        service.close()
+
+
+@pytest.mark.parametrize("route,method", [
+    ("/health", "info"),
+    ("/info", "info"),
+    ("/workspaces", "list_workspaces"),
+    ("gateway_info", "info"),
+    ("list_workspaces", "list_workspaces"),
+])
+def test_async_discovery_offloads_sync_status(mvp, monkeypatch, route, method):
+    from httpx import ASGITransport, AsyncClient
+
+    make, *_ = mvp
+    service = make()
+    original = getattr(service, method)
+    status_threads = []
+
+    def observe_status():
+        status_threads.append(threading.get_ident())
+        return original()
+
+    monkeypatch.setattr(service, method, observe_status)
+    monkeypatch.setattr(subprocess, "Popen",
+                        lambda *_a, **_kw: pytest.fail("native spawn"))
+
+    async def exercise():
+        event_loop_thread = threading.get_ident()
+        if route.startswith("/"):
+            async with AsyncClient(
+                    transport=ASGITransport(app=create_multi_app(service, enable_mcp=False)),
+                    base_url="http://127.0.0.1:8765") as client:
+                result = await client.get(route)
+            assert result.status_code == 200
+        else:
+            async with Client(build_multi_mcp(service)) as client:
+                result = await client.session.call_tool(route, {})
+            assert result.is_error is not True
+        assert status_threads
+        assert event_loop_thread not in status_threads
+
+    try:
+        asyncio.run(exercise())
+    finally:
+        service.close()
+
+
+def test_info_reuses_durability_observation_for_embedded_workspaces(mvp, monkeypatch):
+    make, *_ = mvp
+    service = make()
+    observations = []
+
+    def observe(_state):
+        status = "healthy" if not observations else "unavailable"
+        observations.append(status)
+        return status
+
+    monkeypatch.setattr(type(service._exec_state), "durability_state",
+                        property(observe))
+    try:
+        info = service.info()
+        assert observations == ["healthy"]
+        assert info["exec_policy"]["durability_state"] == "healthy"
+        assert info["exec_policy"]["preview_available"] is True
+        assert info["workspaces"][0]["exec_preview_available"] is True
+        assert service.list_workspaces()["workspaces"][0]["exec_preview_available"] is False
+        assert observations == ["healthy", "unavailable"]
     finally:
         service.close()
 

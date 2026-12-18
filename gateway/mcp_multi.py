@@ -148,12 +148,12 @@ def build_multi_mcp(service: WorkspaceService, *, port: int = 8765) -> MCPServer
     @mcp.tool(annotations=readonly)
     async def gateway_info() -> dict[str, Any]:
         """Return sanitized gateway-wide Phase-1 capabilities and mode."""
-        return service.info()
+        return await run_in_threadpool(service.info)
 
     @mcp.tool(annotations=readonly)
     async def list_workspaces() -> dict[str, Any]:
         """List authorized Workspace IDs; never display absolute root paths."""
-        return service.list_workspaces()
+        return await run_in_threadpool(service.list_workspaces)
 
     @mcp.tool(annotations=readonly)
     async def list_files(

@@ -22,9 +22,9 @@ from .core import GatewayError
 from .private_fs import PrivateFileError, open_pinned_directory
 
 _DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
-_READ = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
+_READ = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC
 _CREATE = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
-_LOCK = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC
+_LOCK = os.O_RDWR | os.O_NONBLOCK | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC
 _ID = re.compile(r"[a-f0-9]{32}\Z")
 _RECORD_NAME = re.compile(r"r-([a-f0-9]{32})\.json\Z")
 _WORKSPACE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
@@ -150,6 +150,7 @@ class ExecStateStore:
                 a, b = os.path.realpath(raw), os.path.realpath(root)
                 if os.path.commonpath((a, b)) in (a, b):
                     raise PrivateFileError("Exec state intersects a Workspace.")
+            self._live_path = raw if existing_only else None
             parent = open_pinned_directory(os.path.dirname(raw), private_leaf=True)
             try:
                 if not existing_only:
@@ -159,6 +160,7 @@ class ExecStateStore:
                     except FileExistsError:
                         pass
                 self._fd = os.open("exec-state", _DIR, dir_fd=parent.fd)
+                self._parents = parent.ancestor_ids
             finally:
                 parent.close()
             st = os.fstat(self._fd)
@@ -181,6 +183,7 @@ class ExecStateStore:
                     self._reason = "owner_lock_unavailable"
                     return
                 raise
+            self._root_stat, self._lock_stat = st, lock
             os.fsync(self._fd)  # persist the fixed owner-lock object
             self._state, self._reason = "healthy", None
             self._boot_scan()
@@ -198,11 +201,52 @@ class ExecStateStore:
             if not initialized or self._state == "unavailable":
                 self._release_fds()
 
+    def _check_live_owner(self) -> None:
+        """Under _gate, challenge the existing lease without repairing it."""
+        if self._state != "healthy" or self._live_path is None:
+            return
+        try:
+            root = open_pinned_directory(self._live_path, private_leaf=True)
+            try:
+                st = os.fstat(self._fd)
+                if (root.ancestor_ids[:-1] != self._parents
+                        or not os.path.samestat(st, self._root_stat)
+                        or not os.path.samestat(st, os.fstat(root.fd))
+                        or st.st_uid != os.geteuid()
+                        or stat.S_IMODE(st.st_mode) != 0o700):
+                    raise PrivateFileError("Exec root changed.")
+                self._check_lock(root.fd)
+            finally:
+                root.close()
+        except (OSError, ValueError):
+            self._unavailable()
+
+    def _check_lock(self, root_fd: int) -> None:
+        probe = os.open(_LOCK_NAME, _READ, dir_fd=root_fd)
+        try:
+            lock = os.fstat(probe)
+            if (not os.path.samestat(lock, self._lock_stat)
+                    or not os.path.samestat(lock, os.fstat(self._lock_fd))
+                    or lock.st_nlink != 1 or lock.st_uid != os.geteuid()
+                    or stat.S_IMODE(lock.st_mode) != 0o600):
+                raise PrivateFileError("Exec lock changed.")
+            # A separate shared lock must conflict with our exclusive one.
+            # Reassert on the original FD to reject a foreign exclusive holder.
+            try:
+                fcntl.flock(probe, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                fcntl.flock(self._lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            else:
+                raise PrivateFileError("Exec owner lost its exclusive lock.")
+        finally:
+            os.close(probe)
+
     @property
     def durability_state(self) -> str:
         with self._gate:
             if self._closed or os.getpid() != self._pid:
                 return "unavailable"
+            self._check_live_owner()
             return self._state
 
     @property
@@ -229,6 +273,7 @@ class ExecStateStore:
             if self._closed or os.getpid() != self._pid:
                 raise GatewayError(
                     "exec_state_unavailable", "Exec state owner is unavailable.")
+            self._check_live_owner()
             if self._state == "quarantined":
                 raise GatewayError(
                     "exec_quarantined", "Exec requires offline safety review.")

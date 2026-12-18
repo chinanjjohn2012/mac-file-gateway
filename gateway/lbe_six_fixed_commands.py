@@ -59,7 +59,10 @@ def match_fixed_six_command(
     """
     if (type(workspace) is not str or not workspace
             or type(cwd) is not str or type(runner) is not str
-            or type(runner_project) is not str or runner_project != cwd
+            or type(runner_project) is not str
+            # All fixed cwd rows are single components. Only Direct may
+            # inherit the enclosing Workspace grant instead of an exact one.
+            or (runner_project != cwd and not (runner == "direct" and runner_project == "."))
             or type(timeout_seconds) is not int
             or not 1 <= timeout_seconds <= 300
             or type(requested_argv) is not tuple

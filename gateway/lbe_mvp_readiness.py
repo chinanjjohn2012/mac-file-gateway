@@ -52,7 +52,7 @@ def has_supported_six_command_scope(
             # With auto_pipenv=False, nearest grant is the runner_project.
             runner_project = max(granted, key=len)
             selected = "direct"
-        if (selected == row.runner and runner_project == cwd):
+        if selected == row.runner and (selected == "direct" or runner_project == cwd):
             return True
     return False
 
@@ -60,7 +60,7 @@ def summarize_mvp_readiness(
     *, enabled: bool, apply_configured: bool, scope_ready: bool,
     tools_ready: bool,
     durability: str, owner_unavailable: bool, capacity_exhausted: bool,
-    closing: bool, apply_eligible: bool, preview_eligible: bool,
+    closing: bool, apply_eligible: bool, preview_eligible: bool, sync_full: bool = False,
 ) -> dict[str, object]:
     """Only aggregate runtime status; not per-command or native-test proof."""
     reasons: list[str] = []
@@ -78,6 +78,8 @@ def summarize_mvp_readiness(
         reasons.append("historical_state_unavailable")
     if owner_unavailable:
         reasons.append("original_child_owner_unavailable")
+    if sync_full:
+        reasons.append("sync_request_capacity_exhausted")
     if capacity_exhausted:
         reasons.append("original_child_capacity_exhausted")
     if closing:

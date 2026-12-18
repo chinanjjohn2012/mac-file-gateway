@@ -83,6 +83,7 @@ class DirectChildOwner:
         # Bound delayed output-only readers after original child exit. New
         # reservations stop when this bounded grace backlog is saturated.
         self._retired_drains: list[BoundedPipeDrain] = []
+        self._reader_fault = threading.Event()
         self._unavailable = False
         self._closing = False
 
@@ -93,21 +94,23 @@ class DirectChildOwner:
             return False
         return True
 
+    def _prune_readers(self) -> None:
+        # Under the owner condition. Only inspect completion events, never
+        # wait for a callback or acquire the drain mutex.
+        self._retired_drains = [drain for drain in self._retired_drains
+                                if not drain.wait_finished(0)]
+
     def reserve(self, workspace: str) -> _Reservation:
         """Reserve one slot with a preallocated daemon reaper; no spawn."""
         with self._condition:
-            if not self._valid_process() or self._unavailable:
+            self._prune_readers()
+            if (not self._valid_process() or self._unavailable
+                    or self._reader_fault.is_set()):
                 raise LbeOwnerError("exec_state_unavailable")
             if self._closing:
                 raise LbeOwnerError("service_closing")
             if type(workspace) is not str or not workspace:
                 raise LbeOwnerError("workspace_required")
-            # A child exit releases its original slot, but its pipe reader
-            # may need a short bounded EOF grace. Cap stale readers separately
-            # so very fast repeated child exits cannot accumulate threads.
-            self._retired_drains = [
-                drain for drain in self._retired_drains
-                if not drain.wait_finished(0)]
             if (workspace in self._by_workspace
                     or len(self._by_workspace) >= self._TOTAL
                     or len(self._retired_drains) >= self._TOTAL):
@@ -144,7 +147,8 @@ class DirectChildOwner:
             # Always install the owner's admission latch BEFORE permitted spawn,
             # irrespective of whether a caller supplied its own callback.
             try:
-                drain.add_fault_callback(lambda: self.latch_unavailable(item))
+                drain.add_fault_callback(lambda: self.latch_unavailable(item),
+                                         owner_fault=self._reader_fault)
             except BaseException:
                 self._unavailable = True
                 raise LbeOwnerError("exec_state_unavailable") from None
@@ -286,8 +290,9 @@ class DirectChildOwner:
         if type(workspaces) is not tuple:
             return False
         with self._condition:
+            self._prune_readers()
             return bool(
-                self._valid_process()
+                self._valid_process() and not self._reader_fault.is_set()
                 and not self._unavailable and not self._closing
                 and len(self._by_workspace) < self._TOTAL
                 and len(self._retired_drains) < self._TOTAL
@@ -308,7 +313,7 @@ class DirectChildOwner:
                     for item in self._by_workspace.values()),
                 "reserved_slots": len(self._by_workspace),
                 "capacity_exhausted": len(self._by_workspace) >= self._TOTAL,
-                "unavailable": self._unavailable or not valid,
+                "unavailable": self._unavailable or self._reader_fault.is_set() or not valid,
                 "closing": self._closing,
             }
 

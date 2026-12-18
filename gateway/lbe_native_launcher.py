@@ -1,18 +1,17 @@
 """Original-child launcher: legacy Python T1 or exact-six reviewed MVP.
 
-Ordinary public schema-v2 apply is fail-closed in WorkspaceService. Its
-private hosted Python-only T1 fixture can reach this launcher; unqualified
-Go/Pipenv primary executions are denied immediately before Popen even for
-an internal plan. No shell, OS signal, retry or descendant-cleanup proof.
+WorkspaceService gates ordinary schema-v2 apply before this final recheck.
+The separate hosted Python-only route cannot launch Go or Pipenv.
+No shell, OS signal, retry or descendant-cleanup proof.
 """
 from __future__ import annotations
 
 import os
-import stat
 import subprocess
 from typing import TYPE_CHECKING, Callable
 
 from .core import GatewayError, _parts
+from .private_fs import open_pinned_directory
 from .executor import _SAFE_ENV_KEYS
 from .lbe_worker import (LbeNoChildStarted, LbeWorkPlan, OriginalChild,
                          LbeWorker, LbeWorkerError)
@@ -55,40 +54,53 @@ def make_trusted_lbe_launcher(
         from .lbe_plan import prepare_lbe_work_plan
 
         try:
-            checked = prepare_lbe_work_plan(
-                ctx, cwd=plan.cwd, argv=list(plan.requested_argv),
-                timeout_seconds=plan.timeout_seconds,
-            )
-            if checked != plan:
-                raise LbeNoChildStarted("no child: plan changed")
-            executor = ctx.gateway._executor
-            if executor is None:
-                raise LbeNoChildStarted("no child: executor unavailable")
-            _, cwd_path = executor._cwd(checked.cwd)
-            if mvp_tools is not None:
-                # Re-run the reviewed exact-six predicate immediately before
-                # Popen, regardless of an earlier service-side plan match.
-                # A broad preview-valid command must never execute here.
-                if match_fixed_six_command(**vars(checked)) is None:
-                    raise LbeNoChildStarted(
-                        "no child: command not in fixed MVP execution matrix")
-                argv_to_launch, env = mvp_tools.select_launch(
-                    checked, workspace_root=ctx.gateway._root_path)
-            else:
-                # Keep the older separately authorized hosted Python-only
-                # T1 behavior unchanged for its private, non-public route.
-                if (checked.runner == "pipenv"
-                        or (checked.effective_argv
-                            and checked.effective_argv[0] in {"go", "pipenv"})):
-                    raise LbeNoChildStarted(
-                        "no child: Go/Pipenv executable and dependency identity "
-                        "not qualified at the real launch boundary")
-                env = {key: value for key in _SAFE_ENV_KEYS
-                       if (value := os.environ.get(key))}
-                env["PATH"] = os.environ.get(
-                    "PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
-                env["PYTHONUNBUFFERED"] = "1"
-                argv_to_launch = list(checked.effective_argv)
+            parts = _parts(plan.cwd)
+            # Keep the selected directory alive across plan and tool checks.
+            # Popen takes a pathname, so re-open every component without
+            # following links before handing it off. Later races remain possible.
+            with ctx.gateway._directory(parts) as pinned:
+                checked = prepare_lbe_work_plan(
+                    ctx, cwd=plan.cwd, argv=list(plan.requested_argv),
+                    timeout_seconds=plan.timeout_seconds,
+                )
+                if checked != plan:
+                    raise LbeNoChildStarted("no child: plan changed")
+                executor = ctx.gateway._executor
+                if executor is None:
+                    raise LbeNoChildStarted("no child: executor unavailable")
+                _, cwd_path = executor._cwd(checked.cwd)
+                if mvp_tools is not None:
+                    # Re-run the reviewed exact-six predicate immediately before
+                    # Popen, regardless of an earlier service-side plan match.
+                    # A broad preview-valid command must never execute here.
+                    if match_fixed_six_command(**vars(checked)) is None:
+                        raise LbeNoChildStarted(
+                            "no child: command not in fixed MVP execution matrix")
+                    argv_to_launch, env = mvp_tools.select_launch(
+                        checked, workspace_root=ctx.gateway._root_path)
+                else:
+                    # Keep the older separately authorized hosted Python-only
+                    # T1 behavior unchanged for its private, non-public route.
+                    if (checked.runner == "pipenv"
+                            or (checked.effective_argv
+                                and checked.effective_argv[0] in {"go", "pipenv"})):
+                        raise LbeNoChildStarted(
+                            "no child: Go/Pipenv executable and dependency identity "
+                            "not qualified at the real launch boundary")
+                    env = {key: value for key in _SAFE_ENV_KEYS
+                           if (value := os.environ.get(key))}
+                    env["PATH"] = os.environ.get(
+                        "PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+                    env["PYTHONUNBUFFERED"] = "1"
+                    argv_to_launch = list(checked.effective_argv)
+                named = open_pinned_directory(cwd_path)
+                try:
+                    root_chain = ctx.pinned_root.ancestor_ids
+                    if (named.ancestor_ids[:len(root_chain)] != root_chain
+                            or not os.path.samestat(os.fstat(pinned), os.fstat(named.fd))):
+                        raise LbeNoChildStarted("no child: Workspace path changed")
+                finally:
+                    named.close()
         except (GatewayError, OSError, ValueError):
             raise LbeNoChildStarted("no child: prelaunch validation refused") from None
 

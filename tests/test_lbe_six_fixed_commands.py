@@ -50,6 +50,8 @@ def test_fixture_matrix_and_ids_stay_exact():
 @pytest.mark.parametrize("row", SIX_FIXED_COMMANDS, ids=lambda row: row.command_id)
 def test_noncanonical_runner_workspace_and_effective_argv_refused(row):
     good = _candidate(row)
+    if row.runner == "pipenv":
+        assert match_fixed_six_command(**(good | {"runner_project": "."})) is None
     bad_cases = (
         {"workspace": ""},
         {"cwd": "."},

@@ -330,7 +330,8 @@ def test_v2_empty_exec_paths_do_not_initialize_old_state(scene):
 
 
 @pytest.mark.parametrize("phase", ["PREPARED", "UNKNOWN", "RUNNING", "RETIRED"])
-def test_v2_refuses_and_preserves_every_old_attempt_phase(scene, phase):
+@pytest.mark.parametrize("enabled", [False, True])
+def test_v2_refuses_and_preserves_every_old_attempt_phase(scene, phase, enabled):
     a, b, private, _runtime = scene
     state = private / "exec-state"
     old = ExecStateStore(state, workspace_roots=(str(a), str(b)))
@@ -347,7 +348,11 @@ def test_v2_refuses_and_preserves_every_old_attempt_phase(scene, phase):
         original["cleanup_scope"] = "original_group_only"
     record.write_text(json.dumps(original, sort_keys=True) + "\n")
     before = record.read_bytes()
-    svc = service(scene, v2_config(a, b))
+    config = v2_config(a, b)
+    if enabled:
+        config["server"]["exec"] = {"enabled": True}
+        config["workspaces"]["a"]["exec"]["enabled"] = True
+    svc = service(scene, config)
     try:
         policy = svc.info()["exec_policy"]
         assert policy["quarantined"] is True
@@ -356,7 +361,8 @@ def test_v2_refuses_and_preserves_every_old_attempt_phase(scene, phase):
             with pytest.raises(GatewayError) as exc:
                 svc.invoke_exec("a", "python-project",
                                 ["python", "hello.py"], dry_run=dry)
-            assert exc.value.code == "exec_quarantined"
+            assert exc.value.code == (
+                "exec_quarantined" if dry or enabled else "exec_disabled")
         assert record.read_bytes() == before
         assert svc.invoke("b", "read_file", "safe.txt", 1, 5)["workspace"] == "b"
     finally:

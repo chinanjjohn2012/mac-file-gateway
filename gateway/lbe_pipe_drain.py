@@ -89,6 +89,14 @@ class BoundedPipeDrain:
         self._armed = False
         self._closed = False
         self._fault = False
+        self._owner_fault: threading.Event | None = None
+
+    def _mark_fault(self) -> None:
+        # Publish to admission before completion, even if cleanup or an
+        # optional callback stalls. Never acquire the owner condition here.
+        if self._owner_fault is not None:
+            self._owner_fault.set()
+        self._fault = True
 
     def attach(self, stdout: Any, stderr: Any) -> None:
         """Adopt both PIPE objects; register no-follow FD read interest.
@@ -116,7 +124,7 @@ class BoundedPipeDrain:
                 self._thread.start()
                 return
             except BaseException:
-                self._fault = True
+                self._mark_fault()
                 self._release_resources()
                 self._done.set()
         # Post-spawn attachment failures must independently latch the owner,
@@ -124,7 +132,8 @@ class BoundedPipeDrain:
         self._signal_fault()
         raise LbePipeError("pipe_setup_unavailable")
 
-    def add_fault_callback(self, callback: Callable[[], None]) -> None:
+    def add_fault_callback(self, callback: Callable[[], None], *,
+                           owner_fault: threading.Event | None = None) -> None:
         """Install the service owner's fail-closed latch before any spawn.
 
         An optional caller callback cannot replace the mandatory owner
@@ -135,15 +144,19 @@ class BoundedPipeDrain:
         with self._mutex:
             if self._armed or self._closed:
                 raise LbePipeError("invalid_pipe_state")
+            if owner_fault is not None:
+                if self._owner_fault is not None:
+                    raise LbePipeError("invalid_pipe_state")
+                self._owner_fault = owner_fault
             previous = self._on_fault
             if previous is None:
                 self._on_fault = callback
             else:
                 def chained() -> None:
                     try:
-                        previous()
-                    finally:
                         callback()
+                    finally:
+                        previous()
                 self._on_fault = chained
 
     @property
@@ -168,12 +181,12 @@ class BoundedPipeDrain:
         try:
             self._selector.close()
         except Exception:
-            self._fault = True
+            self._mark_fault()
         for pipe in self._pipes.values():
             try:
                 pipe.close()
             except Exception:
-                self._fault = True
+                self._mark_fault()
         self._pipes.clear()
         self._closed = True
 
@@ -212,7 +225,7 @@ class BoundedPipeDrain:
                 # A descendant may hold pipe FDs after the direct child
                 # exited; the deadline closes them without inferring EOF.
         except BaseException:
-            self._fault = True
+            self._mark_fault()
         finally:
             with self._mutex:
                 self._release_resources()

@@ -211,7 +211,10 @@ def test_v2_same_instance_real_git_and_file_write_after_disabled_denial_and_unkn
                 svc.invoke_exec(
                     "a", "src", ["python", "ok.py"],
                     timeout_seconds=5, dry_run=False)
-            assert denied.value.code == "exec_quarantined"
+            assert denied.value.code == "exec_disabled"
+            with pytest.raises(GatewayError) as preview:
+                svc.invoke_exec("a", "src", ["python", "ok.py"], dry_run=True)
+            assert preview.value.code == "exec_quarantined"
 
         git_unknown = svc.invoke_git(
             "a", "status", dry_run=False, timeout_seconds=30)

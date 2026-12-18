@@ -34,16 +34,25 @@ def run_multi(args) -> int:
                                    port=settings.port, token=os.environ.get('GATEWAY_TOKEN'))
             print(f'Mac File Gateway: multi mode, {len(settings.workspaces)} workspaces, '
                   f'listening on 127.0.0.1:{settings.port}', file=sys.stderr)
-            policy = service.info()['git_policy']
+            info = service.info()
+            policy = info['git_policy']
             if policy['adapter_exposed']:
                 git_state = ('API registered (separate opt-in; preview default)'
                              if policy['available']
                              else 'API registered (state unavailable; apply denied)')
             else:
                 git_state = 'disabled by policy or unavailable'
-            exec_policy = service.info()['exec_policy']
+            exec_policy = info['exec_policy']
             if not exec_policy['adapter_exposed']:
                 exec_state = 'disabled by policy'
+            elif settings.schema_version == 2:
+                readiness = exec_policy['mvp_readiness']
+                if readiness['six_command_apply'] == 'eligible':
+                    apply = 'eligible (best effort, original child only)'
+                else:
+                    apply = 'blocked (' + ', '.join(readiness['blocking_codes']) + ')'
+                exec_state = (f"API registered (preview {readiness['preview']}, "
+                              f"six-command apply {apply})")
             elif exec_policy['durability_state'] == 'healthy':
                 # F1 advertises an available *preview*, not a runnable
                 # command. A disabled apply is not a disabled opt-in.

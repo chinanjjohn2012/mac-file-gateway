@@ -114,6 +114,9 @@ def test_four_sync_previews_block_fifth_apply_and_discovery(mvp, monkeypatch):
             assert service._lbe_owner.snapshot()["reserved_slots"] == 0
             policy = direct["exec_policy"]
             assert policy["available"] is expected
+            reasons = policy["mvp_readiness"]["blocking_codes"]
+            assert reasons == ([] if expected else ["sync_request_capacity_exhausted"])
+            assert not policy["capacity_exhausted"]
             assert policy["completion_capability"] == ("best_effort" if expected else "none")
             assert next(w for w in direct["workspaces"] if w["id"] == "e")[
                 "exec_apply_available"] is expected
@@ -200,7 +203,7 @@ def test_exec_error_whitelists_only_literal_boolean():
 
 @pytest.mark.parametrize("change", [
     "lock_missing", "lock_replaced", "root_missing", "root_replaced",
-    "root_mode", "lock_mode", "lock_unlocked",
+    "root_mode", "lock_mode", "lock_unlocked", "lock_shared", "foreign_lock",
 ])
 def test_existing_only_live_root_and_lock_are_checked_before_apply(mvp, monkeypatch, change):
     make, _, private, *_ = mvp
@@ -209,6 +212,7 @@ def test_existing_only_live_root_and_lock_are_checked_before_apply(mvp, monkeypa
     lock = state / "owner.lock"
     monkeypatch.setattr(subprocess, "Popen", _deny_spawn)
     monkeypatch.setattr(LbeWorker, "run", _deny_spawn)
+    competitor = None
     try:
         assert service.info()["exec_policy"]["available"]
         if change.startswith("lock_") and change in {"lock_missing", "lock_replaced"}:
@@ -226,6 +230,11 @@ def test_existing_only_live_root_and_lock_are_checked_before_apply(mvp, monkeypa
             lock.chmod(0o644)
         else:
             fcntl.flock(service._exec_state._lock_fd, fcntl.LOCK_UN)
+            if change == "lock_shared":
+                fcntl.flock(service._exec_state._lock_fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            elif change == "foreign_lock":
+                competitor = lock.open("rb")
+                fcntl.flock(competitor, fcntl.LOCK_EX | fcntl.LOCK_NB)
         with pytest.raises(GatewayError) as error:
             _invoke(service)
         assert error.value.code == "exec_state_unavailable"
@@ -238,6 +247,8 @@ def test_existing_only_live_root_and_lock_are_checked_before_apply(mvp, monkeypa
             with pytest.raises(GatewayError, match="unavailable"):
                 service._exec_state.require_healthy()
     finally:
+        if competitor is not None:
+            competitor.close()
         service.close()
 
 
@@ -349,6 +360,7 @@ def test_retired_reader_fault_blocks_before_delayed_owner_callback():
         assert owner.observe(token, wait_seconds=2).status == "exited"
         selector.put(71, OSError("synthetic reader fault"))
         assert callback_entered.wait(2)
+        assert owner.snapshot()["unavailable"]
         assert not owner.can_admit_any(("b",))
         with pytest.raises(LbeOwnerError, match="exec_state_unavailable"):
             owner.reserve("b")
@@ -444,5 +456,92 @@ def test_real_git_add_status_and_file_write_with_adverse_exec_state(mvp, monkeyp
         assert {p.name: p.read_bytes() for p in preserved.iterdir()} == before_state
         assert state.exists() is (state_kind == "unknown")
         assert not service.info()["exec_policy"]["available"]
+    finally:
+        service.close()
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_v2_cli_matches_apply_readiness(mvp, monkeypatch, capsys, enabled):
+    from types import SimpleNamespace
+    import uvicorn
+    from gateway import multi_cli, sensitive_grants
+
+    make, _, private, *_ = mvp
+    service = make(workspace_enabled=enabled)
+    monkeypatch.setattr(multi_cli, "read_workspace_config", lambda _: service.settings)
+    monkeypatch.setattr(multi_cli, "WorkspaceService", lambda *a, **kw: service)
+    monkeypatch.setattr(uvicorn, "run", lambda *a, **kw: None)
+    monkeypatch.setattr(sensitive_grants, "ApprovalListener", lambda _:
+                        SimpleNamespace(start=lambda: None, close=lambda: None))
+    monkeypatch.setattr(subprocess, "Popen", _deny_spawn)
+    assert service.info()["exec_policy"]["available"] is enabled
+    args = SimpleNamespace(config=str(private / "gateway.json"), check=False, http_only=True)
+    assert multi_cli.run_multi(args) == 0
+    out = capsys.readouterr()
+    assert not out.out and "preview eligible" in out.err
+    assert "cleanup proof" not in out.err
+    if enabled:
+        assert "six-command apply eligible (best effort, original child only)" in out.err
+    else:
+        assert "six-command apply blocked (dual_opt_in_or_scope_missing)" in out.err
+
+
+def test_parent_direct_transport_and_exact_pipenv_project(mvp, monkeypatch):
+    _, root, *_ = mvp
+    service = _service(mvp, {"a": _ws(root, (".",), (".=direct",))})
+    monkeypatch.setattr(subprocess, "Popen", _deny_spawn)
+    calls = []
+
+    def fake_run(_worker, plan, **kwargs):
+        calls.append((plan.cwd, plan.runner, plan.runner_project))
+        return {"status": "exited", "executed": True, "exit_code": 0}
+
+    monkeypatch.setattr(LbeWorker, "run", fake_run)
+
+    async def exercise(http, sdk):
+        local = _invoke(service)
+        rest = await http.post("/run", json=ARGS)
+        result = await sdk.call_tool("run_command", ARGS)
+        assert not result.is_error and local == rest.json() == result.structured_content
+        wrong = {**ARGS, "cwd": "py-pipenv"}
+        assert (await http.post("/run", json=wrong)).json()["error"] == "command_not_allowed"
+        denied = await sdk.call_tool("run_command", wrong)
+        assert denied.is_error and denied.structured_content == {"error": "command_not_allowed"}
+
+    try:
+        with _f1_real_tcp_listener(service) as port:
+            asyncio.run(asyncio.wait_for(_wire(port, exercise), 15))
+        assert calls == [("py-direct", "direct", ".")] * 3
+    finally:
+        service.close()
+
+
+def test_official_mcp_ambiguous_spawn_latches_real_worker(mvp, monkeypatch):
+    make, *_ = mvp
+    service = make()
+    attempts = []
+
+    def ambiguous(*args, **kwargs):
+        attempts.append(args)
+        raise OSError("private launcher detail")
+
+    monkeypatch.setattr(subprocess, "Popen", ambiguous)
+
+    async def exercise(http, sdk):
+        result = await sdk.call_tool("run_command", ARGS)
+        assert result.is_error
+        assert result.structured_content == {
+            "error": "exec_state_unavailable",
+            "details": {"process_may_be_running": True},
+        }
+        assert "private launcher detail" not in str(result.content)
+        policy = (await http.get("/info")).json()["exec_policy"]
+        assert policy["owner_unavailable"] and not policy["available"]
+        assert service._lbe_owner.snapshot()["reserved_slots"] == 1
+        assert len(attempts) == 1
+
+    try:
+        with _f1_real_tcp_listener(service) as port:
+            asyncio.run(asyncio.wait_for(_wire(port, exercise), 15))
     finally:
         service.close()

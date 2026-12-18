@@ -22,9 +22,14 @@ def _exec_error_result(exc: GatewayError) -> CallToolResult:
     Never return private state paths, PIDs, argv or raw request contents.
     This is a protocol error result, not authorization to retry the command.
     """
+    result: dict[str, Any] = {"error": exc.code}
+    if type(exc.details) is dict:
+        may_run = exc.details.get("process_may_be_running")
+        if type(may_run) is bool:
+            result["details"] = {"process_may_be_running": may_run}
     return CallToolResult(
         content=[TextContent(type="text", text=exc.code)],
-        structured_content={"error": exc.code},
+        structured_content=result,
         is_error=True,
     )
 

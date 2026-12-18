@@ -254,7 +254,10 @@ def test_r005_v2_rest_mcp_denial_and_real_git_file_both_old_state_modes(
 
             _verify_no_exec_intent(
                 client, svc, monkeypatch, state_root,
-                "exec_quarantined", first_id=3)
+                "exec_disabled", first_id=3)
+            preview = client.post("/run", json={**_EXEC, "dry_run": True})
+            assert preview.status_code == 503
+            assert preview.json()["error"] == "exec_quarantined"
             _real_rest_git(client)
             _real_mcp_git(client)
             _real_rest_write(client, svc, a, "SECOND", "THIRD\n")

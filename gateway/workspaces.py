@@ -150,6 +150,13 @@ class WorkspaceContext:
 
 class WorkspaceService:
     """Immutable per-root Gateway objects; no global write lock or fallback."""
+
+    _SYNC_EXEC_LIMIT = 4
+
+    def _sync_exec_full(self) -> bool:
+        # Caller holds _lifecycle. Previews also occupy synchronous slots.
+        return len(self._exec_active) >= self._SYNC_EXEC_LIMIT
+
     def __init__(self, settings: GatewaySettings, *, config_dir: str | Path,
                  gateway_factory: Callable[..., Gateway] = Gateway,
                  inventory: ActiveRuntimeInventory | None = None,
@@ -553,8 +560,6 @@ class WorkspaceService:
             if (not dry_run and self.settings.schema_version == 2
                     and not self._lbe_positive_authorized
                     and self._r006_pending is None
-                    and (self._exec_state is None or
-                         self._exec_state.durability_state != "quarantined")
                     and not (self.settings.exec_apply_enabled
                              and ctx.settings.exec_apply_enabled)):
                 raise GatewayError(
@@ -613,7 +618,7 @@ class WorkspaceService:
                         "Schema-v2 Exec apply needs separately approved operative "
                         "authority; configured paths permit preview only.")
             if r006 is None:
-                if name in self._exec_active or len(self._exec_active) >= 4:
+                if name in self._exec_active or self._sync_exec_full():
                     raise GatewayError(
                         "busy",
                         "A controlled command already occupies this execution slot.")
@@ -674,7 +679,7 @@ class WorkspaceService:
             if self._exec_state is None or self._d4_attempt_journal is None:
                 raise GatewayError("runner_unavailable", "Durable owner ledger unavailable.")
             self._exec_state.require_healthy()
-            if plan.workspace in self._exec_active or len(self._exec_active) >= 4:
+            if plan.workspace in self._exec_active or self._sync_exec_full():
                 raise GatewayError("busy", "R006 executable slot is not eligible.")
             try:
                 fresh = prepare_lbe_work_plan(
@@ -729,7 +734,7 @@ class WorkspaceService:
                 raise GatewayError("invalid_argument", "Invalid internal cancellation token.")
             if cancelled is not None and cancelled.is_set():
                 raise GatewayError("waiter_disconnected", "R006 preparation cancelled.")
-            if name in self._exec_active or len(self._exec_active) >= 4:
+            if name in self._exec_active or self._sync_exec_full():
                 raise GatewayError("busy", "R006 Workspace is executing.")
             self._active_operations += 1
         try:
@@ -787,7 +792,7 @@ class WorkspaceService:
             self._exec_state.require_healthy()
             if cancelled is not None and type(cancelled) is not threading.Event:
                 raise GatewayError("invalid_argument", "Invalid internal cancellation token.")
-            if plan.workspace in self._exec_active or len(self._exec_active) >= 4:
+            if plan.workspace in self._exec_active or self._sync_exec_full():
                 raise GatewayError("busy", "R006 executable slot is not eligible.")
             owner = self._lbe_owner
             if owner is None:
@@ -1618,7 +1623,7 @@ class WorkspaceService:
             if cancelled is not None and cancelled.is_set():
                 raise GatewayError(
                     "waiter_disconnected", "Request was cancelled before source preparation.")
-            if name in self._exec_active or len(self._exec_active) >= 4:
+            if name in self._exec_active or self._sync_exec_full():
                 raise GatewayError(
                     "busy", "A controlled command already occupies this slot.")
             owner = self._lbe_owner
@@ -1685,7 +1690,7 @@ class WorkspaceService:
             if cancelled is not None and cancelled.is_set():
                 raise GatewayError(
                     "waiter_disconnected", "Request cancelled before source staging.")
-            if name in self._exec_active or len(self._exec_active) >= 4:
+            if name in self._exec_active or self._sync_exec_full():
                 raise GatewayError(
                     "busy", "A controlled command already occupies this slot.")
             owner = self._lbe_owner
@@ -2363,7 +2368,7 @@ class WorkspaceService:
                 and self._exec_state.durability_state == "healthy")
             preview_capacity = bool(
                 old_state_healthy and not self._closing
-                and len(self._exec_active) < 4)
+                and not self._sync_exec_full())
             pending_plan = (
                 self._r006_pending[0].plan
                 if self._r006_pending is not None else None)
@@ -2425,6 +2430,7 @@ class WorkspaceService:
             lbe_state = (self._lbe_owner.snapshot()
                          if self._lbe_owner is not None else None)
             is_v2 = self.settings.schema_version == 2
+            sync_full = self._sync_exec_full()
             eligible_names = tuple(
                 ctx.name for ctx in self._workspaces.values()
                 if ctx.settings.exec_enabled
@@ -2439,12 +2445,12 @@ class WorkspaceService:
                 self._r006_pending[0].plan
                 if self._r006_pending is not None else None)
             r006_one_shot_ready = bool(
-                v2_state_healthy and pending_plan is not None
+                v2_state_healthy and not sync_full and pending_plan is not None
                 and pending_plan.workspace in eligible_names
                 and self._lbe_owner.can_admit_any(
                     (pending_plan.workspace,)))
             ordinary_positive_ready = bool(
-                v2_state_healthy and self._lbe_positive_authorized
+                v2_state_healthy and not sync_full and self._lbe_positive_authorized
                 and self._lbe_owner.can_admit_any(eligible_names))
             mvp_configured = bool(
                 is_v2 and self.settings.exec_apply_enabled
@@ -2462,7 +2468,7 @@ class WorkspaceService:
             mvp_names = tuple(name for name in mvp_scoped_names
                               if name not in self._exec_active)
             mvp_positive_ready = bool(
-                v2_state_healthy and mvp_configured and mvp_names
+                v2_state_healthy and not sync_full and mvp_configured and mvp_names
                 and self._mvp_tools is not None
                 and self._lbe_owner.can_admit_any(mvp_names))
             v2_available = bool(
@@ -2477,8 +2483,7 @@ class WorkspaceService:
             # durable state and free synchronous request slots are needed.
             v2_preview_available = bool(
                 is_v2 and effective and durability == "healthy"
-                and not self._closing and eligible_names
-                and len(self._exec_active) < 4)
+                and not self._closing and eligible_names and not sync_full)
             # Pure read-only explanation: never an execution authorization.
             from .lbe_mvp_readiness import summarize_mvp_readiness
             mvp_readiness = (
@@ -2491,7 +2496,7 @@ class WorkspaceService:
                     capacity_exhausted=bool(
                         lbe_state and lbe_state["capacity_exhausted"]),
                     closing=self._closing, apply_eligible=mvp_positive_ready,
-                    preview_eligible=v2_preview_available,
+                    sync_full=sync_full, preview_eligible=v2_preview_available,
                 ) if is_v2 else None
             )
             return {"name": "Mac File Gateway", "version": "2.5.0", "mode": "multi",
@@ -2541,7 +2546,7 @@ class WorkspaceService:
                         "quarantined": durability == "quarantined",
                         "quarantine_reason_code": reason,
                         "max_concurrent_per_workspace": 1,
-                        "max_concurrent_total": 4,
+                        "max_concurrent_total": self._SYNC_EXEC_LIMIT,
                         "dry_run_default": True,
                         # Discovery is for NONSPAWNING validated commands only.
                         # It is not an operative Exec grant and does not mean

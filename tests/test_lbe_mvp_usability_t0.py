@@ -382,35 +382,44 @@ def _make_scope_variant(mvp, *, paths, runners, excludes=()):
                                 paths=(private.parent / "runtime",)))
 
 
-@pytest.mark.parametrize("excludes,runners,eligible", [
-    pytest.param(("PY-*", "GO-PROJECT"), ("py-pipenv=pipenv",), False,
+@pytest.mark.parametrize("paths,excludes,runners,eligible", [
+    pytest.param((".",), ("PY-*", "GO-PROJECT"), ("py-pipenv=pipenv",), False,
                  id="all-cwds-excluded"),
-    pytest.param(("py-*",), ("py-pipenv=pipenv",), True,
+    pytest.param((".",), ("py-*",), ("py-pipenv=pipenv",), True,
                  id="go-cwd-still-visible"),
-    pytest.param(("py-direct", "go-project"), ("py-pipenv=pipenv",), True,
+    pytest.param((".",), ("py-direct", "go-project"), ("py-pipenv=pipenv",), True,
                  id="pipenv-cwd-still-visible"),
-    pytest.param(("py-direct", "go-project"), (), False,
+    pytest.param((".",), ("py-direct", "go-project"), (), False,
                  id="only-visible-cwd-has-no-matching-runner"),
-    pytest.param(("py-direct/src", "go-project/bin"), (), True,
+    pytest.param((".",), ("py-direct/src", "go-project/bin"), (), True,
                  id="excluded-descendants-not-cwds"),
+    pytest.param(("py-pipenv",), ("py-pipenv/Pipfile",), ("py-pipenv=pipenv",),
+                 False, id="pipfile-excluded-only-candidate"),
+    pytest.param(("py-pipenv", "go-project"), ("py-pipenv/Pipfile",),
+                 ("py-pipenv=pipenv",), True, id="pipfile-excluded-go-available"),
+    pytest.param(("py-pipenv",), ("py-pipenv/Pipfile.lock",),
+                 ("py-pipenv=pipenv",), True, id="unrelated-pipenv-file-excluded"),
 ])
-def test_excluded_fixed_cwds_only_affect_apply_status(
-        mvp, monkeypatch, excludes, runners, eligible):
+def test_excluded_fixed_paths_only_affect_apply_status(
+        mvp, monkeypatch, paths, excludes, runners, eligible):
     from httpx import ASGITransport, AsyncClient
     from gateway.core import Gateway
 
     def no_effects(*_a, **_kw):
-        pytest.fail("status must neither spawn nor open a working directory")
+        pytest.fail("status must neither spawn nor inspect a candidate path")
 
     monkeypatch.setattr(subprocess, "Popen", no_effects)
     service = _make_scope_variant(
-        mvp, paths=(".",), runners=runners, excludes=excludes)
+        mvp, paths=paths, runners=runners, excludes=excludes)
     monkeypatch.setattr(Gateway, "_directory", no_effects)
+    monkeypatch.setattr(Gateway, "_snapshot", no_effects)
+    monkeypatch.setattr(Gateway, "_snapshot_at", no_effects)
 
     def policy_status(payload):
         policy = payload["exec_policy"]
         return {name: policy[name] for name in (
             "available", "apply_configured", "preview_available",
+            "completion_capability",
             "mvp_readiness",
         )}
 
@@ -441,6 +450,8 @@ def test_excluded_fixed_cwds_only_affect_apply_status(
         assert policy["apply_configured"] is True
         assert policy["tool_selection_ready"] is True
         assert policy["available"] is eligible
+        assert policy["completion_capability"] == (
+            "best_effort" if eligible else "none")
         assert readiness["six_command_apply"] == ("eligible" if eligible else "blocked")
         assert readiness["blocking_codes"] == (
             [] if eligible else ["six_command_scope_unavailable"])

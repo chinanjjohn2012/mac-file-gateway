@@ -2366,10 +2366,10 @@ class WorkspaceService:
     def _mvp_scope_supported(ctx: WorkspaceContext) -> bool:
         from .lbe_mvp_readiness import has_supported_six_command_scope
 
-        # Reuse the configured lexical policy without resolving or opening cwd.
+        # Apply the same lexical policy as the plan without opening any paths.
         return has_supported_six_command_scope(
             ctx.settings.exec_paths, ctx.settings.exec_runners,
-            directory_visible=lambda cwd: ctx.gateway._allowed(cwd, is_file=False),
+            path_visible=lambda parts: ctx.gateway._allowed(parts, is_file=False),
         )
 
     def _list_workspace_status(self, *, durability: str | None = None) -> dict[str, Any]:

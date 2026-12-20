@@ -2362,10 +2362,19 @@ class WorkspaceService:
         """
         return self._list_workspace_status()
 
+    @staticmethod
+    def _mvp_scope_supported(ctx: WorkspaceContext) -> bool:
+        from .lbe_mvp_readiness import has_supported_six_command_scope
+
+        # Reuse the configured lexical policy without resolving or opening cwd.
+        return has_supported_six_command_scope(
+            ctx.settings.exec_paths, ctx.settings.exec_runners,
+            directory_visible=lambda cwd: ctx.gateway._allowed(cwd, is_file=False),
+        )
+
     def _list_workspace_status(self, *, durability: str | None = None) -> dict[str, Any]:
         with self._lifecycle:
             v2 = self.settings.schema_version == 2
-            from .lbe_mvp_readiness import has_supported_six_command_scope
             if v2 and durability is None and self._exec_state is not None:
                 durability = self._exec_state.durability_state
             old_state_healthy = v2 and durability == "healthy"
@@ -2386,9 +2395,7 @@ class WorkspaceService:
                     v2 and self.settings.exec_apply_enabled
                     and ctx.settings.exec_apply_enabled
                     and ctx.settings.exec_paths)
-                mvp_supported = bool(
-                    mvp_configured and has_supported_six_command_scope(
-                        ctx.settings.exec_paths, ctx.settings.exec_runners))
+                mvp_supported = mvp_configured and self._mvp_scope_supported(ctx)
                 apply = bool(
                     preview
                     and (self._lbe_positive_authorized
@@ -2460,13 +2467,11 @@ class WorkspaceService:
                 and any(ctx.settings.exec_apply_enabled
                         and ctx.settings.exec_paths
                         for ctx in self._workspaces.values()))
-            from .lbe_mvp_readiness import has_supported_six_command_scope
             mvp_scoped_names = tuple(
                 ctx.name for ctx in self._workspaces.values()
                 if (ctx.settings.exec_enabled
                     and ctx.settings.exec_apply_enabled
-                    and has_supported_six_command_scope(
-                        ctx.settings.exec_paths, ctx.settings.exec_runners)))
+                    and self._mvp_scope_supported(ctx)))
             mvp_scope_ready = bool(mvp_scoped_names)
             mvp_names = tuple(name for name in mvp_scoped_names
                               if name not in self._exec_active)

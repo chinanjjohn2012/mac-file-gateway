@@ -5,16 +5,19 @@ request admission and the pre-Popen recheck remain in WorkspaceService.
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 
 
 def has_supported_six_command_scope(
     exec_paths: tuple[str, ...],
     exec_runners: tuple[str, ...],
+    *, directory_visible: Callable[[tuple[str, ...]], bool] | None = None,
 ) -> bool:
     """Does a trusted v2 Workspace configuration support ANY fixed row?
 
     This is a conservative, PURE metadata-only feasibility predicate, not
     authorization or a proof that a real cwd/Pipfile/toolchain is usable.
+    If supplied, directory_visible checks only the configured lexical policy.
     The per-request nofollow/denylist/exact-six/owner/launcher checks remain
     authoritative. No filesystem reads, imports of foreign code or child run.
     """
@@ -35,7 +38,9 @@ def has_supported_six_command_scope(
     for row in SIX_FIXED_COMMANDS:
         cwd = tuple(row.cwd.split("/"))
         granted = [scope for scope in scopes if within(cwd, scope)]
-        if not granted:
+        if not granted or (
+            directory_visible is not None and not directory_visible(cwd)
+        ):
             continue
         # Go in schema-v2 is always Direct even if a Python runner is
         # configured for the same directory. S4/S5 offer no output artifact

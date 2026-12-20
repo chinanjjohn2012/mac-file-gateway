@@ -361,7 +361,7 @@ def test_independent_literal_six_command_scope_matrix(paths, runners, expected):
     assert has_supported_six_command_scope(paths, runners) is expected
 
 
-def _make_scope_variant(mvp, *, paths, runners):
+def _make_scope_variant(mvp, *, paths, runners, excludes=()):
     """Real parser and same disposable historical private state/tools."""
     from gateway.workspaces import ActiveRuntimeInventory, WorkspaceService
     from gateway.workspaces_config import parse_workspace_config
@@ -372,6 +372,7 @@ def _make_scope_variant(mvp, *, paths, runners):
                    "exec": {"enabled": True}},
         "workspaces": {
             "a": {"root": str(root),
+                  "read": {"excludes": list(excludes)},
                   "exec": {"enabled": True, "paths": list(paths),
                            "runners": list(runners)}},
         },
@@ -379,6 +380,80 @@ def _make_scope_variant(mvp, *, paths, runners):
     return WorkspaceService(parsed, config_dir=private,
                             inventory=ActiveRuntimeInventory(
                                 paths=(private.parent / "runtime",)))
+
+
+@pytest.mark.parametrize("excludes,runners,eligible", [
+    pytest.param(("PY-*", "GO-PROJECT"), ("py-pipenv=pipenv",), False,
+                 id="all-cwds-excluded"),
+    pytest.param(("py-*",), ("py-pipenv=pipenv",), True,
+                 id="go-cwd-still-visible"),
+    pytest.param(("py-direct", "go-project"), ("py-pipenv=pipenv",), True,
+                 id="pipenv-cwd-still-visible"),
+    pytest.param(("py-direct", "go-project"), (), False,
+                 id="only-visible-cwd-has-no-matching-runner"),
+    pytest.param(("py-direct/src", "go-project/bin"), (), True,
+                 id="excluded-descendants-not-cwds"),
+])
+def test_excluded_fixed_cwds_only_affect_apply_status(
+        mvp, monkeypatch, excludes, runners, eligible):
+    from httpx import ASGITransport, AsyncClient
+    from gateway.core import Gateway
+
+    def no_effects(*_a, **_kw):
+        pytest.fail("status must neither spawn nor open a working directory")
+
+    monkeypatch.setattr(subprocess, "Popen", no_effects)
+    service = _make_scope_variant(
+        mvp, paths=(".",), runners=runners, excludes=excludes)
+    monkeypatch.setattr(Gateway, "_directory", no_effects)
+
+    def policy_status(payload):
+        policy = payload["exec_policy"]
+        return {name: policy[name] for name in (
+            "available", "apply_configured", "preview_available",
+            "mvp_readiness",
+        )}
+
+    def info_status(payload):
+        return payload["read_only"], payload["workspaces"], policy_status(payload)
+
+    async def status_over_transports(info, listed):
+        async with AsyncClient(
+                transport=ASGITransport(create_multi_app(service, enable_mcp=False)),
+                base_url="http://127.0.0.1:8765") as http:
+            assert info_status((await http.get("/info")).json()) == info_status(info)
+            assert policy_status((await http.get("/health")).json()) == policy_status(info)
+            assert (await http.get("/workspaces")).json() == listed
+        async with Client(build_multi_mcp(service)) as client:
+            result = await client.session.call_tool("gateway_info", {})
+            assert result.is_error is not True
+            assert info_status(result.structured_content) == info_status(info)
+            result = await client.session.call_tool("list_workspaces", {})
+            assert result.is_error is not True
+            assert result.structured_content == listed
+
+    try:
+        info = service.info()
+        listed = service.list_workspaces()
+        assert info["workspaces"] == listed["workspaces"]
+        policy = info["exec_policy"]
+        readiness = policy["mvp_readiness"]
+        assert policy["apply_configured"] is True
+        assert policy["tool_selection_ready"] is True
+        assert policy["available"] is eligible
+        assert readiness["six_command_apply"] == ("eligible" if eligible else "blocked")
+        assert readiness["blocking_codes"] == (
+            [] if eligible else ["six_command_scope_unavailable"])
+        assert policy["preview_available"] is True
+        assert readiness["preview"] == "eligible"
+        assert info["read_only"] is not eligible
+        row = listed["workspaces"][0]
+        assert row["exec_apply_configured"] is True
+        assert row["exec_apply_available"] is eligible
+        assert row["exec_preview_available"] is True
+        asyncio.run(status_over_transports(info, listed))
+    finally:
+        service.close()
 
 
 @pytest.mark.parametrize("paths,runners,eligible", [
